@@ -1,0 +1,14 @@
+{
+  "jsonrpc": "2.0",
+  "id": "zens-{{uuid}}",
+  "result": {
+    "protocolVersion": "2025-06-18",
+    "capabilities": {
+      "tools": {}
+    },
+    "serverInfo": {
+      "name": "{{str}}",
+      "version": "{{str}}"
+    }
+  }
+}

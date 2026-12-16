@@ -1,0 +1,15 @@
+{
+  "iss": "zens",
+  "sub": "{{uuid}}",
+  "tid": "{{uuid}}",
+  "aud": [
+    "zens-api"
+  ],
+  "cid": "{{uuid}}",
+  "ext": "sample",
+  "iid": "{{uuid}}",
+  "scope": "org.read ontology.read records.read records.write authz.check agent.tools agent.actions app.menu",
+  "iat": "{{int}}",
+  "exp": "{{int}}",
+  "jti": "{{uuid}}"
+}

@@ -1,0 +1,44 @@
+{
+  "match": "$identity",
+  "items": [
+    {
+      "data": {
+        "code": "IT-0001",
+        "name": "样例条目一"
+      },
+      "links": [
+        {
+          "link": "item_owner",
+          "target_unique": {
+            "property": "owner_code",
+            "value": "OW-88"
+          }
+        }
+      ]
+    },
+    {
+      "data": {
+        "code": "IT-0002",
+        "name": "样例条目二(改名)"
+      }
+    },
+    {
+      "data": {
+        "code": "IT-0003",
+        "name": "样例条目三"
+      }
+    },
+    {
+      "data": {
+        "code": "IT-0004",
+        "internal_note": "扩展不该改的字段"
+      }
+    },
+    {
+      "data": {
+        "name": "缺识别键的一条"
+      }
+    }
+  ],
+  "dry_run": false
+}

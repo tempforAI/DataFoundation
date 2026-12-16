@@ -1,0 +1,44 @@
+{
+  "summary": {
+    "created": 1,
+    "updated": 1,
+    "unchanged": 1,
+    "failed": 2
+  },
+  "results": [
+    {
+      "index": 0,
+      "status": "created",
+      "id": "{{uuid}}",
+      "version": "{{int}}"
+    },
+    {
+      "index": 1,
+      "status": "updated",
+      "id": "{{uuid}}",
+      "version": "{{int}}"
+    },
+    {
+      "index": 2,
+      "status": "unchanged",
+      "id": "{{uuid}}",
+      "version": "{{int}}"
+    },
+    {
+      "index": 3,
+      "status": "failed",
+      "error": {
+        "code": "field_forbidden",
+        "message": "{{str}}"
+      }
+    },
+    {
+      "index": 4,
+      "status": "failed",
+      "error": {
+        "code": "match_key_missing",
+        "message": "{{str}}"
+      }
+    }
+  ]
+}

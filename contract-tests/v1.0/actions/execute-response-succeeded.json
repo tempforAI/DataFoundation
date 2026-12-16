@@ -1,0 +1,6 @@
+{
+  "status": "succeeded",
+  "summary": "{{str}}",
+  "affected_rows": 1,
+  "completed_at": "{{ts}}"
+}

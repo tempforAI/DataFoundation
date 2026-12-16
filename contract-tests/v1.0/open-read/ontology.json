@@ -1,0 +1,12 @@
+{
+  "seq": "{{int}}",
+  "at": "{{ts}}",
+  "doc": {
+    "format": 1,
+    "groups": [],
+    "object_types": [],
+    "link_types": [],
+    "terms": [],
+    "metrics": []
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "jsonrpc": "2.0",
+  "id": "zens-{{uuid}}",
+  "result": {
+    "tools": [
+      {
+        "name": "lookup_items",
+        "title": "条目查询",
+        "description": "按关键字查询样例条目,结果已按提问人的权限过滤。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "keyword": {
+              "type": "string",
+              "description": "关键字"
+            },
+            "limit": {
+              "type": "integer",
+              "description": "最多返回几行"
+            },
+            "tenant_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "keyword"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false
+        },
+        "_meta": {
+          "zens/side_effect": "none"
+        }
+      }
+    ]
+  }
+}

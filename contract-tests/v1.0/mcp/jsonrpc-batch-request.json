@@ -1,0 +1,21 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": "zens-{{uuid}}",
+    "method": "initialize",
+    "params": {
+      "protocolVersion": "2025-06-18",
+      "capabilities": {},
+      "clientInfo": {
+        "name": "zens",
+        "version": "{{str}}"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": "zens-{{uuid}}",
+    "method": "tools/list",
+    "params": {}
+  }
+]

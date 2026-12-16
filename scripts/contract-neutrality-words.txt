@@ -1,0 +1,56 @@
+# 共用协议样例(contract-tests/)的中立性词表:《16》§3.2 硬禁词的逐字抄录(16:SEP-1.9)。
+# 主程序侧词表是同一份内容;两边任一侧改词,另一侧同步改。本文件在 scripts/ 下,不随样例集导出。
+#
+# 格式:每行「类型<TAB>模式[<TAB>自测样本]」,# 开头与空行忽略。
+#   literal-ci  字面,不区分大小写(英文);中文字面同样按此类型写
+#   literal-cs  字面,区分大小写
+#   regex       正则(ASCII 语义的 \b,区分大小写);第三列是自测植入用的命中样本
+#
+# 名称
+literal-ci	数据基座
+literal-ci	数据底座
+literal-ci	DataFoundation
+# 业务概念
+literal-ci	湖仓
+literal-ci	数据湖
+literal-ci	lakehouse
+literal-ci	宽表
+literal-ci	SQL 网关
+literal-ci	SQL网关
+literal-ci	指标拟定
+literal-ci	智能问数
+literal-ci	智能面板
+literal-ci	智能编目
+literal-ci	智能建模
+literal-ci	同步入湖
+literal-ci	本体镜像
+literal-ci	随本体可见
+literal-ci	数据服务接口
+literal-ci	直连挂载
+literal-ci	拉取路由
+literal-ci	已验证问答
+literal-ci	数据集
+# 技术栈
+literal-ci	DuckDB
+literal-ci	DuckLake
+literal-ci	sqlglot
+literal-ci	Parquet
+literal-ci	Iceberg
+# 部署单元
+literal-ci	df-server
+literal-ci	df-worker
+literal-ci	df-postgres
+# 标识
+regex	df__	"name": "df__lookup"
+regex	\bDF_[A-Z]	value=DF_TOKEN
+regex	\bdf\.[a-z_]+\.[a-z_]+\b	feature df.sample.view
+regex	["'`]df["'`]	"key": "df"
+# 工具名(区分大小写)
+literal-cs	catalog_search
+literal-cs	dataset_describe
+literal-cs	sql_query
+literal-cs	api_fetch
+literal-cs	action_propose
+literal-cs	metric_query
+literal-cs	metric_draft
+literal-cs	dashboard_draft

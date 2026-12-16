@@ -1,0 +1,16 @@
+# gitleaks 误报登记(按指纹;16 §1.4 F4:每条写理由,变更随评审)。
+#
+# docs/09-指标与语义层.md 第 532 行是语义层 YAML 示例里的指标键 failure_count_30d,
+# 不是密钥(generic-api-key 规则把冒号后的标识符当成了 API Key)。历史与工作区各一条指纹。
+89cd66101c3f2748e7ab87f6af1c15d29c32e1fa:docs/09-指标与语义层.md:generic-api-key:532
+docs/09-指标与语义层.md:generic-api-key:532
+
+# contract-tests/cases.json(P0-18 产出)第 2560、2689、2717 行是 Idempotency-Key 请求头的
+# 示例值(一个固定 UUID,13 §2 幂等约定的样例),不是凭据;generic-api-key 规则因键名含 Key 误报。
+# 历史(引入提交 b75f2a8)与工作区各三条。
+b75f2a841e503f089b73fc831dabe71b6a1a0452:contract-tests/cases.json:generic-api-key:2560
+b75f2a841e503f089b73fc831dabe71b6a1a0452:contract-tests/cases.json:generic-api-key:2689
+b75f2a841e503f089b73fc831dabe71b6a1a0452:contract-tests/cases.json:generic-api-key:2717
+contract-tests/cases.json:generic-api-key:2560
+contract-tests/cases.json:generic-api-key:2689
+contract-tests/cases.json:generic-api-key:2717

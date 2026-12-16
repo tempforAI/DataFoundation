@@ -17,3 +17,11 @@ dist/
 # 本机与密钥
 .env
 .DS_Store
+.mypy_cache/
+.gate-out/
+.coverage
+.coverage.*
+deploy/.test-deps.env
+deploy/.test-deps.urls
+web/test-results/
+web/playwright-report/

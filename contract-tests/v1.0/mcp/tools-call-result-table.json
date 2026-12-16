@@ -1,0 +1,26 @@
+{
+  "jsonrpc": "2.0",
+  "id": "zens-{{uuid}}",
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{{str}}"
+      }
+    ],
+    "structuredContent": {
+      "columns": [
+        "条目编号",
+        "名称"
+      ],
+      "rows": [
+        [
+          "IT-0001",
+          "样例条目一"
+        ]
+      ],
+      "total": 1
+    },
+    "isError": false
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "iss": "zens",
+  "sub": "{{uuid}}",
+  "tid": "{{uuid}}",
+  "aud": "{{uuid}}",
+  "tenant_name": "测试租户",
+  "name": "测试成员甲",
+  "ext": "sample",
+  "iid": "{{uuid}}",
+  "iat": "{{int}}",
+  "exp": "{{int}}",
+  "jti": "{{uuid}}",
+  "nonce": "{{str}}",
+  "auth_time": "{{int}}"
+}

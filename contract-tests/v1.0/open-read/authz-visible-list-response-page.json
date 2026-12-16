@@ -1,0 +1,15 @@
+{
+  "mode": "list",
+  "object": "sample_item",
+  "match": "record_id",
+  "authz_version": "{{int}}",
+  "unrestricted": false,
+  "hidden_properties": [
+    "internal_note"
+  ],
+  "items": [
+    "{{uuid}}",
+    "{{uuid}}"
+  ],
+  "next_cursor": "{{str}}"
+}

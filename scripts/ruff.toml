@@ -1,0 +1,10 @@
+# 闸门脚本沿用服务端的 ruff 规则(server/pyproject.toml),只放宽一处:
+# 这些脚本只以固定参数调 git、docker、bash(不拼外部输入),S603、S607 不适用。
+extend = "../server/pyproject.toml"
+
+# check_contract_neutrality.py 归 P0-18 所有(随 work/P0-18 合入),其格式与规则口径由该包定;
+# 本包不改他包文件,先排除在 ruff 范围外,统一格式留给 P0-18 维护者(见 docs/progress/P1-02.md 遗留)。
+extend-exclude = ["check_contract_neutrality.py"]
+
+[lint.per-file-ignores]
+"*.py" = ["S603", "S607"]

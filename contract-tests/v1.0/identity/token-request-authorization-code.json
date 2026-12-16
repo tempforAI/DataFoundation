@@ -1,0 +1,6 @@
+{
+  "grant_type": "authorization_code",
+  "code": "{{b64url:43}}",
+  "redirect_uri": "https://ext.example.com/sso/callback",
+  "code_verifier": "{{str}}"
+}

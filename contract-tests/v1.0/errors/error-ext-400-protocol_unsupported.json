@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "protocol_unsupported",
+    "message": "{{str}}"
+  }
+}

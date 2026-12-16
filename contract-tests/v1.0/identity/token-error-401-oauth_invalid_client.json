@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "oauth_invalid_client",
+    "message": "{{str}}"
+  }
+}
