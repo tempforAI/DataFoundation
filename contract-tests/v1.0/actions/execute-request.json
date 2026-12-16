@@ -1,0 +1,9 @@
+{
+  "proposal_id": "{{uuid}}",
+  "tool": "propose_change",
+  "confirmed_by": {
+    "id": "{{uuid}}",
+    "name": "测试成员甲"
+  },
+  "confirmed_at": "{{ts}}"
+}

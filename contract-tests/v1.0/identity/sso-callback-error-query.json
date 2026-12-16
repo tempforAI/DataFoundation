@@ -1,0 +1,6 @@
+{
+  "error": "access_denied",
+  "error_description": "{{str}}",
+  "state": "{{str}}",
+  "iss": "zens"
+}

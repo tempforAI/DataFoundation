@@ -1,0 +1,17 @@
+{
+  "mode": "list",
+  "object": "sample_item",
+  "match": "identity",
+  "authz_version": "{{int}}",
+  "unrestricted": false,
+  "hidden_properties": [],
+  "items": [
+    [
+      "IT-0001"
+    ],
+    [
+      "IT-0002"
+    ]
+  ],
+  "next_cursor": null
+}

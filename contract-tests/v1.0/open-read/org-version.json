@@ -1,0 +1,4 @@
+{
+  "authz_version": "{{int}}",
+  "timezone": "Asia/Shanghai"
+}

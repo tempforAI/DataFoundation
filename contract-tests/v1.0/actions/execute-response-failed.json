@@ -1,0 +1,5 @@
+{
+  "status": "failed",
+  "summary": "{{str}}",
+  "completed_at": "{{ts}}"
+}

@@ -1,0 +1,7 @@
+{
+  "access_token": "{{jwt}}",
+  "token_type": "Bearer",
+  "expires_in": 300,
+  "scope": "openid records.read",
+  "id_token": "{{jwt}}"
+}

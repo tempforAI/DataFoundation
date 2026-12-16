@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "oauth_unsupported_grant_type",
+    "message": "{{str}}"
+  }
+}

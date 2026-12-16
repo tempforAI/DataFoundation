@@ -1,0 +1,25 @@
+{
+  "items": [
+    {
+      "tenant_id": "{{uuid}}",
+      "tenant_name": "测试租户",
+      "installation_id": "{{uuid}}",
+      "key": "sample",
+      "status": "active",
+      "scopes": [
+        "openid",
+        "org.read",
+        "ontology.read",
+        "records.read",
+        "records.write",
+        "authz.check",
+        "agent.tools",
+        "agent.actions",
+        "app.menu"
+      ],
+      "service_account_id": "{{uuid}}",
+      "updated_at": "{{ts}}"
+    }
+  ],
+  "total": 1
+}

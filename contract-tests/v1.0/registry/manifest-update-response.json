@@ -1,0 +1,29 @@
+{
+  "protocol_version": "1.0",
+  "status": "active",
+  "scopes": {
+    "requested": [
+      "openid",
+      "org.read",
+      "ontology.read",
+      "records.read",
+      "records.write",
+      "authz.check",
+      "agent.tools",
+      "agent.actions",
+      "app.menu"
+    ],
+    "allowed": [
+      "openid",
+      "org.read",
+      "ontology.read",
+      "records.read",
+      "records.write",
+      "authz.check",
+      "agent.tools",
+      "agent.actions",
+      "app.menu"
+    ]
+  },
+  "manifest_warnings": []
+}

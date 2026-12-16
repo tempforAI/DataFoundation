@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": "zens-{{uuid}}",
+  "error": {
+    "code": -32602,
+    "message": "{{str}}"
+  }
+}

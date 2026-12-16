@@ -1,0 +1,10 @@
+{
+  "response_type": "code",
+  "client_id": "{{uuid}}",
+  "redirect_uri": "https://ext.example.com/sso/callback",
+  "scope": "openid",
+  "state": "{{str}}",
+  "nonce": "{{str}}",
+  "code_challenge": "{{b64url:43}}",
+  "code_challenge_method": "S256"
+}

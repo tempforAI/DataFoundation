@@ -1,0 +1,18 @@
+{
+  "iss": "zens",
+  "sub": "{{uuid}}",
+  "tid": "{{uuid}}",
+  "aud": [
+    "zens-api",
+    "{{uuid}}"
+  ],
+  "cid": "{{uuid}}",
+  "ext": "sample",
+  "iid": "{{uuid}}",
+  "scope": "openid records.read",
+  "iat": "{{int}}",
+  "exp": "{{int}}",
+  "jti": "{{uuid}}",
+  "pur": "sso",
+  "av": "{{int}}"
+}

@@ -1,0 +1,20 @@
+{
+  "iss": "zens",
+  "sub": "{{uuid}}",
+  "tid": "{{uuid}}",
+  "aud": [
+    "zens-api",
+    "{{uuid}}"
+  ],
+  "cid": "{{uuid}}",
+  "ext": "sample",
+  "iid": "{{uuid}}",
+  "scope": "openid ontology.read records.read authz.check",
+  "iat": "{{int}}",
+  "exp": "{{int}}",
+  "jti": "{{uuid}}",
+  "pur": "action",
+  "prv": "{{ref}}",
+  "act": "execute",
+  "av": "{{int}}"
+}

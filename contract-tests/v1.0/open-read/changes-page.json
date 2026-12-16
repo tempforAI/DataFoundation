@@ -1,0 +1,36 @@
+{
+  "items": [
+    {
+      "op": "upsert",
+      "id": "{{uuid}}",
+      "version": "{{int}}",
+      "updated_at": "{{ts}}",
+      "record": {
+        "id": "{{uuid}}",
+        "object_type": "sample_item",
+        "title": "样例条目二",
+        "data": {
+          "code": "IT-0002",
+          "name": "样例条目二"
+        },
+        "state": "",
+        "state_label": "",
+        "version": "{{int}}",
+        "created_by": "{{uuid}}",
+        "created_by_name": "测试成员甲",
+        "created_at": "{{ts}}",
+        "updated_at": "{{ts}}",
+        "updated_by": null,
+        "updated_by_name": "系统"
+      }
+    },
+    {
+      "op": "delete",
+      "id": "{{uuid}}",
+      "at": "{{ts}}"
+    }
+  ],
+  "next_cursor": "{{str}}",
+  "has_more": true,
+  "watermark": "{{ts}}"
+}

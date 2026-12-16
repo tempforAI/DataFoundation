@@ -1,0 +1,26 @@
+{
+  "sub": "{{uuid}}",
+  "tid": "{{uuid}}",
+  "tenant_name": "测试租户",
+  "name": "测试成员甲",
+  "email": "member-a@example.com",
+  "kind": "member",
+  "identity": "admin",
+  "department": {
+    "id": "{{uuid}}",
+    "name": "测试部门"
+  },
+  "roles": [
+    {
+      "key": "admin",
+      "name": "管理员",
+      "builtin": "admin"
+    },
+    {
+      "key": "sample_reader",
+      "name": "样例只读",
+      "builtin": null
+    }
+  ],
+  "authz_version": "{{int}}"
+}

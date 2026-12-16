@@ -1,0 +1,10 @@
+{
+  "mode": "list",
+  "object": "sample_item",
+  "match": "record_id",
+  "authz_version": "{{int}}",
+  "unrestricted": true,
+  "hidden_properties": [],
+  "items": [],
+  "next_cursor": null
+}
