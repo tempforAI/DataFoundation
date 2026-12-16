@@ -1,0 +1,1 @@
+{"mode": "offline", "platform": "linux_arm64", "loaded_offline": ["ducklake", "mysql_scanner", "postgres_scanner"], "install_without_network": "失败(符合预期):IOException"}

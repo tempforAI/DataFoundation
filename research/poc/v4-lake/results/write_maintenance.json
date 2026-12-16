@@ -1,0 +1,258 @@
+{
+  "t1": {
+    "steps": [
+      {
+        "step": "插入100万行",
+        "elapsed_s": 0.234,
+        "rows": 1000000,
+        "snapshots": 3,
+        "live": {
+          "data_files": 1,
+          "delete_files": 0,
+          "data_mb": 16.46
+        },
+        "disk": {
+          "files": 1,
+          "mb": 16.46
+        },
+        "metadata": {
+          "tables": 30,
+          "kb": 368.0
+        }
+      },
+      {
+        "step": "MERGE合并10万行变更",
+        "elapsed_s": 0.09,
+        "rows": 1050000,
+        "snapshots": 4,
+        "live": {
+          "data_files": 3,
+          "delete_files": 1,
+          "data_mb": 18.23
+        },
+        "disk": {
+          "files": 4,
+          "mb": 18.43
+        },
+        "metadata": {
+          "tables": 30,
+          "kb": 384.0
+        }
+      },
+      {
+        "step": "50个小批次各1000行",
+        "elapsed_s": 1.662,
+        "rows": 1100000,
+        "snapshots": 54,
+        "live": {
+          "data_files": 53,
+          "delete_files": 1,
+          "data_mb": 19.2
+        },
+        "disk": {
+          "files": 54,
+          "mb": 19.4
+        },
+        "metadata": {
+          "tables": 30,
+          "kb": 464.0
+        }
+      },
+      {
+        "step": "ducklake_merge_adjacent_files",
+        "elapsed_s": 0.063,
+        "rows": 1100000,
+        "snapshots": 55,
+        "live": {
+          "data_files": 2,
+          "delete_files": 1,
+          "data_mb": 19.44
+        },
+        "disk": {
+          "files": 55,
+          "mb": 22.38
+        },
+        "metadata": {
+          "tables": 30,
+          "kb": 472.0
+        }
+      },
+      {
+        "step": "ducklake_rewrite_data_files(阈值0.01)",
+        "elapsed_s": 0.125,
+        "rows": 1100000,
+        "snapshots": 56,
+        "live": {
+          "data_files": 2,
+          "delete_files": 0,
+          "data_mb": 22.19
+        },
+        "disk": {
+          "files": 56,
+          "mb": 41.59
+        },
+        "metadata": {
+          "tables": 30,
+          "kb": 472.0
+        }
+      },
+      {
+        "step": "ducklake_expire_snapshots(早于当前)",
+        "elapsed_s": 0.057,
+        "rows": 1100000,
+        "snapshots": 1,
+        "live": {
+          "data_files": 2,
+          "delete_files": 0,
+          "data_mb": 22.19
+        },
+        "disk": {
+          "files": 56,
+          "mb": 41.59
+        },
+        "metadata": {
+          "tables": 30,
+          "kb": 472.0
+        }
+      },
+      {
+        "step": "ducklake_cleanup_old_files(全部)",
+        "elapsed_s": 0.032,
+        "rows": 1100000,
+        "snapshots": 1,
+        "live": {
+          "data_files": 2,
+          "delete_files": 0,
+          "data_mb": 22.19
+        },
+        "disk": {
+          "files": 2,
+          "mb": 22.19
+        },
+        "metadata": {
+          "tables": 30,
+          "kb": 472.0
+        }
+      }
+    ],
+    "first_attach_s": 0.642,
+    "metadata_empty_catalog": {
+      "tables": 29,
+      "kb": 288.0
+    },
+    "pg_connections_idle_attached": 1,
+    "merge_check": {
+      "rows": 1050000,
+      "fixed": 50000,
+      "dup_ids": 0
+    },
+    "upsert_without_pk": {
+      "ok": false,
+      "error": "BinderException: Binder Error: There are no UNIQUE/PRIMARY KEY constraints that refer to this table, specify ON CONFLICT columns manually"
+    },
+    "snapshots_list": [
+      {
+        "snapshot_id": 0,
+        "changes": "{'schemas_created': ['main']}"
+      },
+      {
+        "snapshot_id": 1,
+        "changes": "{'tables_created': ['main.readings']}"
+      },
+      {
+        "snapshot_id": 2,
+        "changes": "{'tables_inserted_into': ['1']}"
+      },
+      {
+        "snapshot_id": 3,
+        "changes": "{'tables_inserted_into': ['1'], 'tables_deleted_from': ['1']}"
+      }
+    ],
+    "time_travel": {
+      "version": 2,
+      "rows": 1000000,
+      "sum_matches_pre_merge": true,
+      "fixed_rows": 0,
+      "query_s": 0.0089
+    },
+    "rewrite_result": [
+      [
+        "main",
+        "readings",
+        1,
+        1
+      ]
+    ],
+    "expired_snapshots": 55,
+    "time_travel_after_expire": {
+      "ok": false,
+      "error": "InvalidInputException: Invalid Input Error: No snapshot found at version 3"
+    },
+    "cleaned_files": 54,
+    "orphaned_files_dry_run": 0,
+    "data_unchanged_by_maintenance": true,
+    "pg_connections_after_work": 1
+  },
+  "t2_checkpoint": {
+    "before": {
+      "step": "30个小批次",
+      "elapsed_s": null,
+      "rows": 30000,
+      "snapshots": 32,
+      "live": {
+        "data_files": 30,
+        "delete_files": 0,
+        "data_mb": 0.35
+      },
+      "disk": {
+        "files": 30,
+        "mb": 0.35
+      },
+      "metadata": {
+        "tables": 30,
+        "kb": 360.0
+      }
+    },
+    "after": {
+      "step": "CHECKPOINT(默认选项)",
+      "elapsed_s": 0.098,
+      "rows": 30000,
+      "snapshots": 33,
+      "live": {
+        "data_files": 1,
+        "delete_files": 0,
+        "data_mb": 0.46
+      },
+      "disk": {
+        "files": 31,
+        "mb": 0.81
+      },
+      "metadata": {
+        "tables": 30,
+        "kb": 368.0
+      }
+    },
+    "per_extra_table": {
+      "tables_added": 9,
+      "metadata_before": {
+        "tables": 30,
+        "kb": 368.0
+      },
+      "metadata_after": {
+        "tables": 39,
+        "kb": 576.0
+      },
+      "parquet_files_added_by_5_row_inserts": 0
+    }
+  },
+  "metadata_final": {
+    "t1": {
+      "tables": 30,
+      "kb": 592.0
+    },
+    "t2": {
+      "tables": 39,
+      "kb": 576.0
+    }
+  }
+}

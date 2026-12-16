@@ -1,0 +1,4 @@
+# V4 只用到下面三个包;../v3-perf/.venv 是它的超集,可直接复用(见 README)。
+duckdb==2.0.1
+psycopg[binary]==3.3.10
+pytest==9.2.0

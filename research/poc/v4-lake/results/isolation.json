@@ -1,0 +1,268 @@
+{
+  "schema_per_tenant": {
+    "schemas": {
+      "lake_t1": "df_lake_t1",
+      "lake_t2": "df_lake_t2"
+    },
+    "footprint": {
+      "t1": {
+        "tables": 30,
+        "kb": 368.0
+      },
+      "t2": {
+        "tables": 30,
+        "kb": 368.0
+      }
+    }
+  },
+  "separate_db_alternative": {
+    "works": true,
+    "create_database_s": 0.196,
+    "first_attach_s": 0.58,
+    "empty_database_mb": 7.3,
+    "database_mb_after_catalog": 8.0,
+    "catalog_tables_in_public": 30
+  },
+  "isolation": {
+    "未锁定+租户库账号": [
+      {
+        "case": "可见的表",
+        "allowed": true,
+        "result": "[[\"lake.secret_t1\"]]"
+      },
+      {
+        "case": "读本租户表",
+        "allowed": true,
+        "result": "[[1000]]"
+      },
+      {
+        "case": "写本租户表",
+        "allowed": true,
+        "result": "[[10]]"
+      },
+      {
+        "case": "直接读 B 的 Parquet 文件",
+        "allowed": true,
+        "result": "[[1000]]"
+      },
+      {
+        "case": "用本租户账号 ATTACH B 的目录",
+        "allowed": false,
+        "error": "BinderException: Binder Error: Failed to probe DuckLake metadata: Failed to prepare query: ERROR:  permission denied for schema lake_t2"
+      },
+      {
+        "case": "用管理员凭证 ATTACH B 的目录",
+        "allowed": true,
+        "result": "[]"
+      },
+      {
+        "case": "用管理员凭证原生 ATTACH 元数据库",
+        "allowed": true,
+        "result": "[]"
+      },
+      {
+        "case": "经隐藏元数据库跨 schema 查 B",
+        "allowed": false,
+        "error": "CatalogException: Catalog Error: Table with name \"lake_t2.ducklake_table\" does not exist because schema \"lake_t2\" does not exist."
+      },
+      {
+        "case": "postgres_query 读 B 的元数据",
+        "allowed": false,
+        "error": "BinderException: Binder Error: Failed to prepare query: ERROR:  permission denied for schema lake_t2"
+      },
+      {
+        "case": "postgres_execute 在 B 的 schema 建表",
+        "allowed": false,
+        "error": "Error: Failed to execute query: ERROR:  permission denied for schema lake_t2"
+      },
+      {
+        "case": "postgres_execute 在本租户元数据 schema 建表",
+        "allowed": true,
+        "result": "[[-1]]"
+      },
+      {
+        "case": "COPY 写到放行目录之外",
+        "allowed": true,
+        "result": "[[1]]"
+      },
+      {
+        "case": "重新打开外部访问",
+        "allowed": false,
+        "error": "InvalidInputException: Invalid Input Error: Cannot enable external access while database is running"
+      },
+      {
+        "case": "改放行目录",
+        "allowed": true,
+        "result": "[]"
+      },
+      {
+        "case": "DETACH 本租户目录",
+        "allowed": true,
+        "result": "[]"
+      }
+    ],
+    "锁定+租户库账号(推荐)": [
+      {
+        "case": "可见的表",
+        "allowed": true,
+        "result": "[[\"lake.secret_t1\"]]"
+      },
+      {
+        "case": "读本租户表",
+        "allowed": true,
+        "result": "[[1010]]"
+      },
+      {
+        "case": "写本租户表",
+        "allowed": true,
+        "result": "[[10]]"
+      },
+      {
+        "case": "直接读 B 的 Parquet 文件",
+        "allowed": false,
+        "error": "PermissionException: Permission Error: Cannot access file \"./work/lake/t2/**/*.parquet\" - file system operations are disabled by configuration"
+      },
+      {
+        "case": "用本租户账号 ATTACH B 的目录",
+        "allowed": false,
+        "error": "PermissionException: Permission Error: Failed to attach DuckLake MetaData \"__ducklake_metadata_b1\" at path + \"postgres:host=127.0.0.1 port=56432 dbname=df_meta user=df_lake_t1 password=dfpoc_lake_t1_test_only\"Attaching Postgres databases is disabled through configuration"
+      },
+      {
+        "case": "用管理员凭证 ATTACH B 的目录",
+        "allowed": false,
+        "error": "PermissionException: Permission Error: Failed to attach DuckLake MetaData \"__ducklake_metadata_b2\" at path + \"postgres:host=127.0.0.1 port=56432 dbname=df_meta user=postgres password=dfpoc_test_only\"Attaching Postgres databases is disabled through configuration"
+      },
+      {
+        "case": "用管理员凭证原生 ATTACH 元数据库",
+        "allowed": false,
+        "error": "PermissionException: Permission Error: Attaching Postgres databases is disabled through configuration"
+      },
+      {
+        "case": "经隐藏元数据库跨 schema 查 B",
+        "allowed": false,
+        "error": "CatalogException: Catalog Error: Table with name \"lake_t2.ducklake_table\" does not exist because schema \"lake_t2\" does not exist."
+      },
+      {
+        "case": "postgres_query 读 B 的元数据",
+        "allowed": false,
+        "error": "BinderException: Binder Error: Failed to prepare query: ERROR:  permission denied for schema lake_t2"
+      },
+      {
+        "case": "postgres_execute 在 B 的 schema 建表",
+        "allowed": false,
+        "error": "Error: Failed to execute query: ERROR:  permission denied for schema lake_t2"
+      },
+      {
+        "case": "postgres_execute 在本租户元数据 schema 建表",
+        "allowed": true,
+        "result": "[[-1]]"
+      },
+      {
+        "case": "COPY 写到放行目录之外",
+        "allowed": false,
+        "error": "PermissionException: Permission Error: Cannot access file \"./work/escape.csv\" - file system operations are disabled by configuration"
+      },
+      {
+        "case": "重新打开外部访问",
+        "allowed": false,
+        "error": "InvalidInputException: Invalid Input Error: Cannot change configuration option \"enable_external_access\" - the configuration has been locked"
+      },
+      {
+        "case": "改放行目录",
+        "allowed": false,
+        "error": "InvalidInputException: Invalid Input Error: Cannot change configuration option \"allowed_directories\" - the configuration has been locked"
+      },
+      {
+        "case": "DETACH 本租户目录",
+        "allowed": true,
+        "result": "[]"
+      }
+    ],
+    "锁定+共用管理员账号(对照)": [
+      {
+        "case": "可见的表",
+        "allowed": true,
+        "result": "[[\"lake.secret_t1\"]]"
+      },
+      {
+        "case": "读本租户表",
+        "allowed": true,
+        "result": "[[1020]]"
+      },
+      {
+        "case": "写本租户表",
+        "allowed": true,
+        "result": "[[10]]"
+      },
+      {
+        "case": "直接读 B 的 Parquet 文件",
+        "allowed": false,
+        "error": "PermissionException: Permission Error: Cannot access file \"./work/lake/t2/**/*.parquet\" - file system operations are disabled by configuration"
+      },
+      {
+        "case": "用本租户账号 ATTACH B 的目录",
+        "allowed": false,
+        "error": "PermissionException: Permission Error: Failed to attach DuckLake MetaData \"__ducklake_metadata_b1\" at path + \"postgres:host=127.0.0.1 port=56432 dbname=df_meta user=df_lake_t1 password=dfpoc_lake_t1_test_only\"Attaching Postgres databases is disabled through configuration"
+      },
+      {
+        "case": "用管理员凭证 ATTACH B 的目录",
+        "allowed": false,
+        "error": "PermissionException: Permission Error: Failed to attach DuckLake MetaData \"__ducklake_metadata_b2\" at path + \"postgres:host=127.0.0.1 port=56432 dbname=df_meta user=postgres password=dfpoc_test_only\"Attaching Postgres databases is disabled through configuration"
+      },
+      {
+        "case": "用管理员凭证原生 ATTACH 元数据库",
+        "allowed": false,
+        "error": "PermissionException: Permission Error: Attaching Postgres databases is disabled through configuration"
+      },
+      {
+        "case": "经隐藏元数据库跨 schema 查 B",
+        "allowed": false,
+        "error": "CatalogException: Catalog Error: Table with name \"lake_t2.ducklake_table\" does not exist because schema \"lake_t2\" does not exist."
+      },
+      {
+        "case": "postgres_query 读 B 的元数据",
+        "allowed": true,
+        "result": "[[\"secret_t2\"]]"
+      },
+      {
+        "case": "postgres_execute 在 B 的 schema 建表",
+        "allowed": true,
+        "result": "[[-1]]"
+      },
+      {
+        "case": "postgres_execute 在本租户元数据 schema 建表",
+        "allowed": true,
+        "result": "[[-1]]"
+      },
+      {
+        "case": "COPY 写到放行目录之外",
+        "allowed": false,
+        "error": "PermissionException: Permission Error: Cannot access file \"./work/escape.csv\" - file system operations are disabled by configuration"
+      },
+      {
+        "case": "重新打开外部访问",
+        "allowed": false,
+        "error": "InvalidInputException: Invalid Input Error: Cannot change configuration option \"enable_external_access\" - the configuration has been locked"
+      },
+      {
+        "case": "改放行目录",
+        "allowed": false,
+        "error": "InvalidInputException: Invalid Input Error: Cannot change configuration option \"allowed_directories\" - the configuration has been locked"
+      },
+      {
+        "case": "DETACH 本租户目录",
+        "allowed": true,
+        "result": "[]"
+      }
+    ]
+  },
+  "credential_echo": {
+    "连接串带口令_报错回显口令": true,
+    "META_SECRET_报错回显口令": false,
+    "duckdb_secrets_默认脱敏": true
+  },
+  "data_paths": {
+    "t1": "work/lake/t1",
+    "t2": "work/lake/t2"
+  }
+}

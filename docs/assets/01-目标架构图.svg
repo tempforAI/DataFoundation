@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1647" height="632" viewBox="0 0 1647 632" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<title>数据基座目标架构</title>
+<desc>3 层 / 26 模块 / 8 条流转</desc>
+<defs><marker id="arrow-flow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L10,5 L0,10 Z" fill="#6B7280"/></marker><marker id="arrow-main" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L12,6 L0,12 Z" fill="#0072B2"/></marker></defs>
+<rect width="1647" height="632" fill="#ffffff"/>
+<rect x="376.0" y="16.0" width="900.0" height="100.0" rx="4" fill="#F3ECFB" stroke="none" stroke-width="1"/>
+<rect x="376.0" y="16.0" width="900.0" height="40.0" rx="4" fill="#E4D6F7" stroke="none" stroke-width="1"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="16" fill="#5B3A96" font-weight="bold"><tspan x="826.0" y="36.0">展现层</tspan></text>
+<rect x="388.0" y="68.0" width="433.0" height="36.0" rx="4" fill="#ffffff" stroke="#A97BEB" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="604.5" y="86.0">主程序网页、手机端、小程序(业务人员、管理者)</tspan></text>
+<rect x="831.0" y="68.0" width="433.0" height="36.0" rx="4" fill="#ffffff" stroke="#A97BEB" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="1047.5" y="86.0">数据基座页面(管理员、IT)</tspan></text>
+<rect x="376.0" y="164.0" width="900.0" height="236.0" rx="4" fill="#E9F3FB" stroke="none" stroke-width="1"/>
+<rect x="376.0" y="164.0" width="900.0" height="40.0" rx="4" fill="#D2E7F7" stroke="none" stroke-width="1"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="16" fill="#23639B" font-weight="bold"><tspan x="826.0" y="184.0">应用层</tspan></text>
+<rect x="388.0" y="216.0" width="164.0" height="172.0" rx="6" fill="#DDEDF9" stroke="none" stroke-width="1"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="15" fill="#23639B" font-weight="bold"><tspan x="470.0" y="233.0">接上数据</tspan></text>
+<rect x="398.0" y="250.0" width="144.0" height="36.0" rx="4" fill="#ffffff" stroke="#4FA5DC" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="470.0" y="268.0">数据接入</tspan></text>
+<rect x="398.0" y="296.0" width="144.0" height="36.0" rx="4" fill="#ffffff" stroke="#4FA5DC" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="470.0" y="314.0">数据目录与智能编目</tspan></text>
+<rect x="398.0" y="342.0" width="144.0" height="36.0" rx="4" fill="#ffffff" stroke="#4FA5DC" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="470.0" y="360.0">主数据进本体</tspan></text>
+<rect x="566.0" y="216.0" width="164.0" height="172.0" rx="6" fill="#DDEDF9" stroke="none" stroke-width="1"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="15" fill="#23639B" font-weight="bold"><tspan x="648.0" y="233.0">管好权限</tspan></text>
+<rect x="576.0" y="250.0" width="144.0" height="36.0" rx="4" fill="#ffffff" stroke="#4FA5DC" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="648.0" y="268.0">统一登录与数据权限</tspan></text>
+<rect x="744.0" y="216.0" width="164.0" height="172.0" rx="6" fill="#DDEDF9" stroke="none" stroke-width="1"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="15" fill="#23639B" font-weight="bold"><tspan x="826.0" y="233.0">问数算数</tspan></text>
+<rect x="754.0" y="250.0" width="144.0" height="36.0" rx="4" fill="#ffffff" stroke="#4FA5DC" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="826.0" y="268.0">智能体查数与算数</tspan></text>
+<rect x="922.0" y="216.0" width="164.0" height="172.0" rx="6" fill="#DDEDF9" stroke="none" stroke-width="1"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="15" fill="#23639B" font-weight="bold"><tspan x="1004.0" y="233.0">定口径</tspan></text>
+<rect x="932.0" y="250.0" width="144.0" height="36.0" rx="4" fill="#ffffff" stroke="#4FA5DC" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="1004.0" y="268.0">指标与智能拟定</tspan></text>
+<rect x="932.0" y="296.0" width="144.0" height="36.0" rx="4" fill="#ffffff" stroke="#4FA5DC" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="1004.0" y="314.0">智能面板与订阅</tspan></text>
+<rect x="1100.0" y="216.0" width="164.0" height="172.0" rx="6" fill="#DDEDF9" stroke="none" stroke-width="1"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="15" fill="#23639B" font-weight="bold"><tspan x="1182.0" y="233.0">确认写回</tspan></text>
+<rect x="1110.0" y="250.0" width="144.0" height="36.0" rx="4" fill="#ffffff" stroke="#4FA5DC" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="1182.0" y="268.0">智能体写回</tspan></text>
+<rect x="376.0" y="448.0" width="900.0" height="100.0" rx="4" fill="#EAF0F4" stroke="none" stroke-width="1"/>
+<rect x="376.0" y="448.0" width="900.0" height="40.0" rx="4" fill="#D5E2EA" stroke="none" stroke-width="1"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="16" fill="#33627C" font-weight="bold"><tspan x="826.0" y="468.0">服务层</tspan></text>
+<rect x="388.0" y="500.0" width="211.5" height="36.0" rx="4" fill="#ffffff" stroke="#6EA5C0" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="493.8" y="518.0">SQL 网关与访问审计</tspan></text>
+<rect x="609.5" y="500.0" width="211.5" height="36.0" rx="4" fill="#ffffff" stroke="#6EA5C0" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="715.2" y="518.0">湖仓留存与整合</tspan></text>
+<rect x="831.0" y="500.0" width="211.5" height="36.0" rx="4" fill="#ffffff" stroke="#6EA5C0" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="936.8" y="518.0">数据服务接口</tspan></text>
+<rect x="1052.5" y="500.0" width="211.5" height="36.0" rx="4" fill="#ffffff" stroke="#6EA5C0" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="1158.2" y="518.0">近实时与企业扩展</tspan></text>
+<rect x="16.0" y="16.0" width="220.0" height="532.0" rx="4" fill="#F2F3F5" stroke="none" stroke-width="1"/>
+<rect x="16.0" y="16.0" width="220.0" height="40.0" rx="4" fill="#E1E4E9" stroke="none" stroke-width="1"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="16" fill="#3F4856" font-weight="bold"><tspan x="126.0" y="36.0">主程序(始终在)</tspan></text>
+<rect x="28.0" y="68.0" width="196.0" height="36.0" rx="4" fill="#ffffff" stroke="#8C96A6" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="126.0" y="86.0">本体与记录</tspan></text>
+<rect x="28.0" y="114.0" width="196.0" height="36.0" rx="4" fill="#ffffff" stroke="#8C96A6" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="126.0" y="132.0">智能体</tspan></text>
+<rect x="28.0" y="160.0" width="196.0" height="36.0" rx="4" fill="#ffffff" stroke="#8C96A6" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="126.0" y="178.0">主程序扩展接入层</tspan></text>
+<rect x="1410.6" y="164.0" width="220.0" height="384.0" rx="4" fill="#F3F4F6" stroke="#6B7280" stroke-width="1.5" stroke-dasharray="4 3"/>
+<rect x="1410.6" y="164.0" width="220.0" height="40.0" rx="4" fill="#E5E7EB" stroke="none" stroke-width="1"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="16" fill="#1F2937" font-weight="bold"><tspan x="1520.6" y="184.0">客户系统(不改造)</tspan></text>
+<rect x="1422.6" y="216.0" width="196.0" height="36.0" rx="4" fill="#ffffff" stroke="#6B7280" stroke-width="1"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="1520.6" y="234.0">客户的数据库</tspan></text>
+<rect x="1422.6" y="262.0" width="196.0" height="36.0" rx="4" fill="#ffffff" stroke="#6B7280" stroke-width="1"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="1520.6" y="280.0">业务接口</tspan></text>
+<rect x="1422.6" y="308.0" width="196.0" height="36.0" rx="4" fill="#ffffff" stroke="#6B7280" stroke-width="1"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="1520.6" y="326.0">Excel 与文件</tspan></text>
+<rect x="1422.6" y="354.0" width="196.0" height="36.0" rx="4" fill="#ffffff" stroke="#6B7280" stroke-width="1"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="1520.6" y="372.0">客户已有数仓</tspan></text>
+<rect x="16.0" y="560.0" width="1614.6" height="56.0" rx="6" fill="#E9F3FB" stroke="none" stroke-width="1"/>
+<rect x="16.0" y="560.0" width="120.0" height="56.0" rx="4" fill="#D2E7F7" stroke="none" stroke-width="1"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="16" fill="#23639B" font-weight="bold"><tspan x="76.0" y="588.0">部署</tspan></text>
+<rect x="148.0" y="570.0" width="286.1" height="36.0" rx="4" fill="#ffffff" stroke="#4FA5DC" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="291.1" y="588.0">独立部署与分档</tspan></text>
+<rect x="444.1" y="570.0" width="286.1" height="36.0" rx="4" fill="#ffffff" stroke="#4FA5DC" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="587.2" y="588.0">不部署</tspan></text>
+<rect x="740.2" y="570.0" width="286.1" height="36.0" rx="4" fill="#ffffff" stroke="#4FA5DC" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="883.3" y="588.0">连接版</tspan></text>
+<rect x="1036.4" y="570.0" width="286.1" height="36.0" rx="4" fill="#ffffff" stroke="#4FA5DC" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="1179.4" y="588.0">留存版</tspan></text>
+<rect x="1332.5" y="570.0" width="286.1" height="36.0" rx="4" fill="#ffffff" stroke="#4FA5DC" stroke-width="1.5"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="14" fill="#1F2937"><tspan x="1475.5" y="588.0">企业版</tspan></text>
+<path d="M826.0,116.0 L826.0,164.0" fill="none" stroke="#6B7280" stroke-width="1.5" marker-end="url(#arrow-flow)"/>
+<rect x="834.0" y="131.0" width="128.0" height="18" rx="3" fill="#ffffff"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="12" fill="#374151"><tspan x="898.0" y="140.0">从主程序菜单一键登录</tspan></text>
+<path d="M826.0,448.0 L826.0,400.0" fill="none" stroke="#6B7280" stroke-width="1.5" marker-end="url(#arrow-flow)"/>
+<rect x="834.0" y="415.0" width="80.0" height="18" rx="3" fill="#ffffff"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="12" fill="#374151"><tspan x="874.0" y="424.0">取数都过网关</tspan></text>
+<path d="M236.0,282.0 L376.0,282.0" fill="none" stroke="#6B7280" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#arrow-flow)"/>
+<rect x="248.0" y="286.0" width="116.0" height="18" rx="3" fill="#ffffff"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="12" fill="#374151"><tspan x="306.0" y="295.0">登录、工具、确认卡</tspan></text>
+<path d="M1410.6,282.0 L1276.0,282.0" fill="none" stroke="#6B7280" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#arrow-flow)"/>
+<rect x="1288.0" y="286.0" width="110.6" height="18" rx="3" fill="#ffffff"/>
+<text text-anchor="middle" dominant-baseline="central" font-size="12" fill="#374151"><tspan x="1343.3" y="295.0">只读取;经确认写回</tspan></text>
+<path d="M552.0,302.0 L566.0,302.0" fill="none" stroke="#0072B2" stroke-width="3" marker-end="url(#arrow-main)"/>
+<path d="M730.0,302.0 L744.0,302.0" fill="none" stroke="#0072B2" stroke-width="3" marker-end="url(#arrow-main)"/>
+<path d="M908.0,302.0 L922.0,302.0" fill="none" stroke="#0072B2" stroke-width="3" marker-end="url(#arrow-main)"/>
+<path d="M1086.0,302.0 L1100.0,302.0" fill="none" stroke="#0072B2" stroke-width="3" marker-end="url(#arrow-main)"/>
+</svg>

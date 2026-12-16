@@ -1,0 +1,9 @@
+# V3/V4 实测环境(Python 3.12)。只钉直接依赖,传递依赖由 pip 解析;实测时的完整清单见 RESULT.md「环境与版本」。
+duckdb==2.0.1
+fastapi==0.168.1
+uvicorn==0.57.0
+httpx==0.29.0
+psutil==7.2.2
+psycopg[binary]==3.3.10
+pymysql==1.2.4
+pytest==9.2.0

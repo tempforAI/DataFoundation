@@ -1,0 +1,116 @@
+{
+  "S1_一写一读_60秒": {
+    "roles": [
+      {
+        "role": "writer1",
+        "attempts": 60,
+        "ok": 60,
+        "failed": 0,
+        "errors": {},
+        "commit_p50_s": 0.0323,
+        "commit_p95_s": 0.0556,
+        "commit_max_s": 0.0965
+      },
+      {
+        "role": "reader",
+        "reads": 5776,
+        "inconsistent_reads": 0,
+        "inconsistent_samples": [],
+        "batch_count_went_backwards": 0,
+        "errors": {},
+        "read_p50_s": 0.0086,
+        "read_p95_s": 0.018,
+        "last_batches_seen": 60,
+        "repeatable_read_in_txn": {
+          "first": 2000,
+          "second": 2000,
+          "after_commit": 5000
+        }
+      }
+    ],
+    "final_rows": 60000,
+    "final_sum_v": 0.0,
+    "final_live_data_files": 60,
+    "check_rows_match_ok_batches": true
+  },
+  "S2_两进程同时插入同表_30秒": {
+    "roles": [
+      {
+        "role": "writer1",
+        "attempts": 147,
+        "ok": 147,
+        "failed": 0,
+        "errors": {},
+        "commit_p50_s": 0.0557,
+        "commit_p95_s": 0.1984,
+        "commit_max_s": 0.3801
+      },
+      {
+        "role": "writer2",
+        "attempts": 147,
+        "ok": 147,
+        "failed": 0,
+        "errors": {},
+        "commit_p50_s": 0.0909,
+        "commit_p95_s": 0.2191,
+        "commit_max_s": 0.265
+      }
+    ],
+    "final_rows": 294000,
+    "final_sum_v": 0.0,
+    "final_live_data_files": 294,
+    "check_rows_match_ok_batches": true
+  },
+  "S3_两进程同时更新同表_20秒": {
+    "roles": [
+      {
+        "role": "updater1",
+        "attempts": 136,
+        "ok": 94,
+        "failed": 42,
+        "errors": {
+          "TransactionException: TransactionContext Error: Failed to commit: Failed to commit DuckLake transaction. | Transaction conflict - attempting to insert into table with index \"3\" - but another transaction has deleted from it": 42
+        }
+      },
+      {
+        "role": "updater2",
+        "attempts": 132,
+        "ok": 86,
+        "failed": 46,
+        "errors": {
+          "TransactionException: TransactionContext Error: Failed to commit: Failed to commit DuckLake transaction. | Transaction conflict - attempting to insert into table with index \"3\" - but another transaction has deleted from it": 46
+        }
+      }
+    ],
+    "final_rows": 20000,
+    "final_sum_v": 180000.0,
+    "final_live_data_files": 20,
+    "check_no_lost_update": true
+  },
+  "S4_插入与合并小文件并行_30秒": {
+    "roles": [
+      {
+        "role": "writer1",
+        "attempts": 30,
+        "ok": 30,
+        "failed": 0,
+        "errors": {},
+        "commit_p50_s": 0.0462,
+        "commit_p95_s": 0.1133,
+        "commit_max_s": 0.1649
+      },
+      {
+        "role": "compactor",
+        "attempts": 6,
+        "ok": 6,
+        "failed": 0,
+        "errors": {},
+        "merge_result_rows": 9
+      }
+    ],
+    "final_rows": 30000,
+    "final_sum_v": 0.0,
+    "final_live_data_files": 1,
+    "check_rows_match_ok_batches": true
+  }
+}

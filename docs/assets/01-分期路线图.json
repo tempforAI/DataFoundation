@@ -1,0 +1,30 @@
+{
+  "title": "数据基座分期路线",
+  "template": "columns",
+  "audience": "product-machine",
+  "theme": "color",
+  "legend": "off",
+  "columns": [
+    {"name": "第零期 主程序开门", "chevron": true, "color": "gray", "groups": [
+      {"name": "装得轻:默认关着的门", "items": ["扩展登记与配对", "服务账号", "统一登录", "外部应用菜单"], "columns": 1},
+      {"name": "给外部系统开的口子", "items": ["开放读取", "按识别键写入记录", "智能体外部工具与确认"], "columns": 1}
+    ]},
+    {"name": "第一期 骨架与对接", "chevron": true, "color": "blue", "groups": [
+      {"name": "接得上", "items": ["独立部署与分档", "数据接入", "数据目录与智能编目", "主数据进本体"], "columns": 1},
+      {"name": "管得住", "items": ["统一登录与数据权限", "SQL 网关与访问审计"], "columns": 1},
+      {"name": "问得到、改得了", "items": ["智能体查数与算数", "智能体写回"], "columns": 1}
+    ]},
+    {"name": "第二期 留存与整合", "chevron": true, "color": "teal", "groups": [
+      {"name": "留得下、合得起来", "items": ["湖仓留存与整合", "宽表", "来龙去脉与质量", "本体数据入湖", "备份恢复"], "columns": 1}
+    ]},
+    {"name": "第三期 分析与开放", "chevron": true, "color": "teal", "groups": [
+      {"name": "同一口径", "items": ["指标与智能拟定", "智能问数"], "columns": 1},
+      {"name": "一处看全", "items": ["智能面板与订阅", "主动提示", "站内通知投递"], "columns": 1},
+      {"name": "对外开放", "items": ["数据服务接口"], "columns": 1}
+    ]},
+    {"name": "第四期 扛量与企业", "chevron": true, "color": "purple", "groups": [
+      {"name": "接得住大客户", "items": ["近实时与企业扩展", "事件订阅", "近实时推送", "SaaS 连客户内网", "大引擎或客户已有数仓"], "columns": 1},
+      {"name": "接得更广", "items": ["更多数据源"], "columns": 1}
+    ]}
+  ]
+}

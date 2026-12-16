@@ -1,0 +1,4 @@
+# V1 权限改写实测。只钉直接依赖;实测时 pip freeze 的完整清单见 RESULT.md「环境与版本」。
+sqlglot==30.40.0
+duckdb==2.0.1
+pytest==9.2.0

@@ -1,0 +1,164 @@
+{
+  "title": "数据基座目标架构",
+  "template": "sandwich",
+  "audience": "product-machine",
+  "theme": "color",
+  "legend": "off",
+  "layers": [
+    {
+      "id": "view",
+      "name": "展现层",
+      "color": "purple",
+      "items": [
+        "主程序网页、手机端、小程序(业务人员、管理者)",
+        "数据基座页面(管理员、IT)"
+      ]
+    },
+    {
+      "id": "app",
+      "name": "应用层",
+      "color": "blue",
+      "per_row": 5,
+      "groups": [
+        {
+          "name": "接上数据",
+          "items": [
+            "数据接入",
+            "数据目录与智能编目",
+            "主数据进本体"
+          ],
+          "columns": 1
+        },
+        {
+          "name": "管好权限",
+          "items": [
+            "统一登录与数据权限"
+          ],
+          "columns": 1
+        },
+        {
+          "name": "问数算数",
+          "items": [
+            "智能体查数与算数"
+          ],
+          "columns": 1
+        },
+        {
+          "name": "定口径",
+          "items": [
+            "指标与智能拟定",
+            "智能面板与订阅"
+          ],
+          "columns": 1
+        },
+        {
+          "name": "确认写回",
+          "items": [
+            "智能体写回"
+          ],
+          "columns": 1
+        }
+      ]
+    },
+    {
+      "id": "svc",
+      "name": "服务层",
+      "color": "teal",
+      "items": [
+        "SQL 网关与访问审计",
+        "湖仓留存与整合",
+        "数据服务接口",
+        "近实时与企业扩展"
+      ]
+    }
+  ],
+  "sidebars": [
+    {
+      "name": "主程序(始终在)",
+      "side": "left",
+      "spans": [
+        "view",
+        "app",
+        "svc"
+      ],
+      "color": "gray",
+      "items": [
+        "本体与记录",
+        "智能体",
+        "主程序扩展接入层"
+      ]
+    }
+  ],
+  "external": [
+    {
+      "name": "客户系统(不改造)",
+      "spans": [
+        "app",
+        "svc"
+      ],
+      "items": [
+        "客户的数据库",
+        "业务接口",
+        "Excel 与文件",
+        "客户已有数仓"
+      ]
+    }
+  ],
+  "bands": [
+    {
+      "name": "部署",
+      "position": "bottom",
+      "items": [
+        "独立部署与分档",
+        "不部署",
+        "连接版",
+        "留存版",
+        "企业版"
+      ]
+    }
+  ],
+  "flows": [
+    {
+      "from": "layer:view",
+      "to": "layer:app",
+      "label": "从主程序菜单一键登录"
+    },
+    {
+      "from": "group:接上数据",
+      "to": "group:管好权限",
+      "main": true
+    },
+    {
+      "from": "group:管好权限",
+      "to": "group:问数算数",
+      "main": true
+    },
+    {
+      "from": "group:问数算数",
+      "to": "group:定口径",
+      "main": true
+    },
+    {
+      "from": "group:定口径",
+      "to": "group:确认写回",
+      "main": true
+    },
+    {
+      "from": "layer:svc",
+      "to": "layer:app",
+      "label": "取数都过网关"
+    },
+    {
+      "from": "sidebar:主程序(始终在)",
+      "to": "layer:app",
+      "label": "登录、工具、确认卡",
+      "style": "dashed"
+    },
+    {
+      "from": "external:客户系统(不改造)",
+      "to": "layer:app",
+      "label": "只读取;经确认写回",
+      "style": "dashed"
+    }
+  ]
+}

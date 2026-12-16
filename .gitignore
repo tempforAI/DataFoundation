@@ -1,0 +1,19 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+# 实测产生的数据与临时文件(只提交脚本与结果说明)
+research/poc/**/work/
+research/poc/**/data/
+*.duckdb
+*.duckdb.wal
+*.parquet
+*.log
+# 前端
+node_modules/
+dist/
+# 本机与密钥
+.env
+.DS_Store

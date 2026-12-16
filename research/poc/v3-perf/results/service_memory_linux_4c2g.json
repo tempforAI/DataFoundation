@@ -1,0 +1,98 @@
+{
+  "machine": {
+    "cpu": "",
+    "logical_cores": 10,
+    "physical_cores": 10,
+    "memory_gb": 7.8,
+    "os": "Linux-7.2.12-orbstack-00394-gbecdd6130068-aarch64-with-glibc2.41",
+    "arch": "aarch64",
+    "python": "3.12.16",
+    "duckdb": "2.0.1",
+    "extensions": {
+      "ducklake": "08089b16dc",
+      "mysql_scanner": "e04d8eef94",
+      "postgres_scanner": "8b9d0bbe8d"
+    },
+    "duckdb_defaults": {
+      "threads": "4",
+      "memory_limit": "1.5 GiB"
+    },
+    "cgroup": {
+      "cpu.max": "400000 100000",
+      "memory.max": "2147483648"
+    }
+  },
+  "concurrency": 10,
+  "rounds": 5,
+  "breakdown_rss_mb": {
+    "裸 Python": 12.5,
+    "+ 导入 FastAPI/Uvicorn": 46.6,
+    "+ 导入 DuckDB": 63.8,
+    "+ 建 DuckDB 实例": 97.5,
+    "+ LOAD postgres": 106.5,
+    "+ LOAD mysql": 115.4,
+    "+ LOAD ducklake": 127.5
+  },
+  "service": {
+    "默认(线程=逻辑核数,内存=物理内存80%)": {
+      "idle_rss_mb": 133.4,
+      "stages": {
+        "trivial": {
+          "peak_rss_mb": 137.3,
+          "n": 50,
+          "p50_s": 0.0061,
+          "p95_s": 0.0117,
+          "max_s": 0.0314,
+          "min_s": 0.0021
+        },
+        "agg_1m": {
+          "peak_rss_mb": 254.4,
+          "n": 50,
+          "p50_s": 0.0303,
+          "p95_s": 0.0686,
+          "max_s": 0.0695,
+          "min_s": 0.0142
+        },
+        "agg_10m": {
+          "peak_rss_mb": 643.9,
+          "n": 50,
+          "p50_s": 1.0959,
+          "p95_s": 1.4762,
+          "max_s": 1.5045,
+          "min_s": 0.298
+        }
+      },
+      "rss_after_load_mb": 538.1
+    },
+    "2线程,512MB(方案默认)": {
+      "idle_rss_mb": 132.3,
+      "stages": {
+        "trivial": {
+          "peak_rss_mb": 135.7,
+          "n": 50,
+          "p50_s": 0.0055,
+          "p95_s": 0.0214,
+          "max_s": 0.0228,
+          "min_s": 0.0023
+        },
+        "agg_1m": {
+          "peak_rss_mb": 274.2,
+          "n": 50,
+          "p50_s": 0.0304,
+          "p95_s": 0.0683,
+          "max_s": 0.0693,
+          "min_s": 0.0194
+        },
+        "agg_10m": {
+          "peak_rss_mb": 435.4,
+          "n": 50,
+          "p50_s": 1.0441,
+          "p95_s": 1.1552,
+          "max_s": 1.1998,
+          "min_s": 0.4903
+        }
+      },
+      "rss_after_load_mb": 398.6
+    }
+  }
+}

@@ -1,0 +1,4 @@
+# V2 引擎锁定实测。依赖是 V1 的子集,可直接复用 ../v1-rewrite/.venv(见 README)。
+# 另需 DuckDB 官方扩展 ducklake、httpfs:由 prepare.py 装进 work/extensions(版本见 RESULT.md)。
+duckdb==2.0.1
+pytest==9.2.0
