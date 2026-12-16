@@ -68,4 +68,8 @@ def test_export_app_serves_no_api_directory() -> None:
 def test_cli_writes_the_file(tmp_path: Path) -> None:
     out = tmp_path / "nested" / "openapi.json"
     assert export_openapi.main(["--out", str(out)]) == 0
-    assert json.loads(out.read_text(encoding="utf-8"))["paths"] == {}
+    written = out.read_text(encoding="utf-8")
+    assert "/api/v1/me" in json.loads(written)["paths"]  # P1-03 登记的第一条页面接口
+    # 与仓库里的前端类型来源一致(13-03:服务上有的接口,类型里也有)。
+    committed = Path(__file__).resolve().parents[3] / "web" / "src" / "api" / "openapi.json"
+    assert written == committed.read_text(encoding="utf-8")

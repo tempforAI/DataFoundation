@@ -28,6 +28,11 @@ dependencies = [
   "cryptography>=46,<47",
 ]
 
+[project.scripts]
+# 14-01:一个镜像三个入口;df-admin 归 P1-19。
+df-server = "datafoundation.entrypoints:server_main"
+df-worker = "datafoundation.entrypoints:worker_main"
+
 [project.optional-dependencies]
 # 开发与测试专用,不进产品镜像(18 K-10 推荐口径:单列登记,不按产品组件判定)。
 dev = [

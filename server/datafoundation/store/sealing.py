@@ -90,7 +90,7 @@ class MasterKeyMismatch(Exception):
 
 
 async def ensure_master_key_canary(
-    tx: Tx, master_key: Secret, previous: Secret | None = None
+    tx: Tx, master_key: Secret, previous: Secret | None = None, *, create_missing: bool = True
 ) -> bool:
     """首次启动写入金丝雀,之后核对。返回 True 表示本次新写入。
 
@@ -102,6 +102,9 @@ async def ensure_master_key_canary(
         " FROM df.platform_secrets WHERE name = $1",
         CANARY_NAME,
     )
+    if row is None and not create_missing:
+        # 运行期(/readyz)只核对:金丝雀被删不能悄悄换成当前密钥重写,否则换错密钥也能「通过」。
+        raise MasterKeyMismatch("master_key_mismatch")
     if row is None:
         sealed = seal(master_key, CANARY_PLAINTEXT, platform_aad(CANARY_NAME, 1))
         inserted = await tx.fetchval(
@@ -118,7 +121,7 @@ async def ensure_master_key_canary(
         )
         if inserted:
             return True
-        return await ensure_master_key_canary(tx, master_key, previous)
+        return await ensure_master_key_canary(tx, master_key, previous, create_missing=False)
     stored = Sealed(
         int(row["kek_id"]),
         bytes(row["wrapped_dek"]),
