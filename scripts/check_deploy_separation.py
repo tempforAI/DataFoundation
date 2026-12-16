@@ -231,6 +231,15 @@ def placeholder_env(example: Path) -> dict[str, str]:
     return env
 
 
+REQUIRED_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*):?\?")
+
+
+def required_placeholders(compose: Path) -> dict[str, str]:
+    """编排文件里写成 ${X:?…} 或 ${X?…} 的必填变量 → 占位值(D8 渲染用,不读任何真实值)。"""
+    names = REQUIRED_VAR.findall(compose.read_text(encoding="utf-8"))
+    return {name: "placeholder" for name in sorted(set(names))}
+
+
 def formal_combinations(root: Path) -> list[list[str]]:
     if not (root / BASE).exists():
         return []
@@ -283,6 +292,7 @@ def run(root: Path, zens_dir: Path | None, as_json: bool) -> int:
     )
     if zens_dir is not None:
         findings += check_disjoint(rendered, zens_dir)
+        notes.append(f"D8 已渲染主程序编排,与本仓 {len(rendered)} 个正式组合比对网络、卷、端口")
     if as_json:
         print(
             json.dumps(
@@ -324,7 +334,9 @@ def check_disjoint(ours: list[dict[str, object]], zens_dir: Path) -> list[Findin
     zens_compose = zens_dir / "deploy" / "docker-compose.yml"
     if not zens_compose.exists():
         raise UsageError("--zens-dir 下没有 deploy/docker-compose.yml")
-    theirs = render(zens_dir, ["deploy/docker-compose.yml"], {})
+    # 主程序编排里的必填变量(${X:?…})由它自己的 init-env.sh 生成,闸门机上没有;D8 只比网络、卷、
+    # 端口名,这些不依赖密钥值,故给必填变量填占位值即可渲染。只读主程序文件,不在其目录下写任何东西。
+    theirs = render(zens_dir, ["deploy/docker-compose.yml"], required_placeholders(zens_compose))
     findings = []
     zn, zv, zp = _names(theirs)
     for config in ours:
@@ -443,11 +455,21 @@ def self_test() -> int:
     a = copy.deepcopy(SAMPLE)
     if not any(f.rule == "D8" for f in _disjoint_pair(a, copy.deepcopy(SAMPLE))):
         failed.append("D8 重名")
+    if not _placeholders_ok():
+        failed.append("D8 必填变量占位")
     if failed:
         print("check_deploy_separation 自测失败:" + "、".join(failed))
         return 1
-    print(f"check_deploy_separation 自测通过({len(cases) + 5} 项)")
+    print(f"check_deploy_separation 自测通过({len(cases) + 6} 项)")
     return 0
+
+
+def _placeholders_ok() -> bool:
+    text = "x: ${A:?必填}\ny: ${B?必填}\nz: ${C:-8080}\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        compose = Path(tmp) / "c.yml"
+        compose.write_text(text, encoding="utf-8")
+        return set(required_placeholders(compose)) == {"A", "B"}
 
 
 def _disjoint_pair(ours: dict[str, object], theirs: dict[str, object]) -> list[Finding]:
