@@ -1,0 +1,48 @@
+{
+  "_说明": [
+    "check_separation.py 的允许清单与主程序标识清单(16 §3.5;标准库 json 可读,不用 YAML)。",
+    "zens_identifiers 随主程序变化走 16 §1.4 F4 流程更新;改动在提交说明里写理由。",
+    "zens_path_allow 是 16 §3.3 SEP-1.7 的允许清单(03 §1.3「谁调 = 扩展」的路径),末尾 * 表示前缀。",
+    "copy_allow 登记 R5 人工裁定为「通用写法、不算复制」的片段:只记窗口摘要与理由,不记代码原文。",
+    "image_allow 是 16 §5.4 D7 的公共基础镜像前缀允许清单(14 §2.1、§2.4);期四加 golang 等时在此追加。"
+  ],
+  "zens_identifiers": {
+    "python": [
+      "zens_agent"
+    ],
+    "npm": [
+      "zens-frontend"
+    ],
+    "go": [
+      "zens/backend"
+    ]
+  },
+  "zens_path_markers": [
+    "/api/v1/open/",
+    "/api/v1/oauth/",
+    "/oauth/authorize",
+    "/internal/"
+  ],
+  "zens_path_allow": [
+    "/api/v1/open/*",
+    "/api/v1/oauth/token",
+    "/api/v1/oauth/jwks",
+    "/api/v1/oauth/userinfo",
+    "/oauth/authorize"
+  ],
+  "client_package": "server/datafoundation/bridge/",
+  "path_constants_module": "server/datafoundation/bridge/paths.py",
+  "copy_exclude": [
+    "contract-tests/"
+  ],
+  "copy_allow": [],
+  "image_allow": [
+    "python:3.12-slim",
+    "node:22",
+    "pgvector/pgvector:pg16",
+    "caddy:2",
+    "debian:bookworm-slim"
+  ],
+  "zens_default_port": 8080,
+  "project_name": "datafoundation"
+}

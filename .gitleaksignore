@@ -1,0 +1,6 @@
+# gitleaks 误报登记(按指纹;16 §1.4 F4:每条写理由,变更随评审)。
+#
+# docs/09-指标与语义层.md 第 532 行是语义层 YAML 示例里的指标键 failure_count_30d,
+# 不是密钥(generic-api-key 规则把冒号后的标识符当成了 API Key)。历史与工作区各一条指纹。
+89cd66101c3f2748e7ab87f6af1c15d29c32e1fa:docs/09-指标与语义层.md:generic-api-key:532
+docs/09-指标与语义层.md:generic-api-key:532

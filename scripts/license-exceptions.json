@@ -1,0 +1,46 @@
+{
+  "_说明": [
+    "许可证例外清单(02 §9、17 §2.1 许可证扫描规格、00 §5.3)。只用标准库能读的 JSON。",
+    "packages:产品组件的例外。status 只取「待批」或「已批」;施工者只能登记「待批」,「已批」必须由法务角色填 approver 与 date(00 §5.3 第 3 条)。",
+    "  本机闸门(gate.sh commit)对「待批」放行但在报告里单列;发版前(--release)「待批」一律判失败(17 §9:期一发版前必须有结论)。",
+    "dev_only_policy、test_images:18 K-10 推荐口径【假设】——只在测试与联调中使用、不随产品分发的开发依赖与测试镜像单列登记,不按产品组件判定;一旦随产品分发即按产品组件判定。",
+    "变更本文件走评审;不得为让扫描通过而加例外(16 §1.4 F1)。"
+  ],
+  "packages": [
+    {
+      "ecosystem": "pypi",
+      "name": "pymssql",
+      "version": "2.4.8",
+      "license": "LGPL-2.1",
+      "kind": "lgpl_dynamic",
+      "note": "SQL Server 拉取路由驱动(02 §9、06 §2.5)。官方 wheel 静态捆绑 FreeTDS,是否符合「未修改的动态库」待法务确认;不批则换备选 python-tds(MIT,19 ADR-14)。",
+      "status": "待批",
+      "approver": "",
+      "date": "",
+      "ref": "18 K-09;17 §9"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "certifi",
+      "version": "2026.11.20",
+      "license": "MPL-2.0",
+      "kind": "not_in_allowlist",
+      "note": "httpx(02 §9 选定的接口读写客户端)的必需依赖,只提供 CA 证书包数据,不修改。MPL-2.0 不在 02 §9 允许类里,也不在禁止清单里;按「不在允许清单 = 拒绝」需法务裁定,裁定前登记待批。",
+      "status": "待批",
+      "approver": "",
+      "date": "",
+      "ref": "02 §9;P1-02 进度日志"
+    }
+  ],
+  "dev_only_policy": {
+    "judged": false,
+    "ref": "18 K-10 推荐口径【假设】;17 §9 B5"
+  },
+  "test_images": [
+    {"image": "pgvector/pgvector:pg16", "license": "PostgreSQL", "use": "元数据库测试容器(17 §2.3)"},
+    {"image": "postgres:16-alpine", "license": "PostgreSQL", "use": "源库 PostgreSQL 16 测试容器"},
+    {"image": "postgres:12-alpine", "license": "PostgreSQL", "use": "源库 PostgreSQL 12 测试容器(06 §2.4 最低版本)"},
+    {"image": "mysql:8.4", "license": "GPL-2.0-only WITH Universal-FOSS-exception-1.0", "use": "源库 MySQL 8.4 测试容器;只在测试中运行,不随产品分发"},
+    {"image": "mcr.microsoft.com/mssql/server:2022-latest", "license": "Microsoft SQL Server Developer Edition EULA", "use": "源库 SQL Server 2022 开发者版测试容器(17 §9 B7);只在测试中运行,不随产品分发"}
+  ]
+}

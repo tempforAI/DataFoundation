@@ -1,0 +1,6 @@
+# 闸门脚本沿用服务端的 ruff 规则(server/pyproject.toml),只放宽一处:
+# 这些脚本只以固定参数调 git、docker、bash(不拼外部输入),S603、S607 不适用。
+extend = "../server/pyproject.toml"
+
+[lint.per-file-ignores]
+"*.py" = ["S603", "S607"]
