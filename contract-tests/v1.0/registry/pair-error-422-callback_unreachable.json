@@ -1,0 +1,10 @@
+{
+  "error": {
+    "code": "callback_unreachable",
+    "message": "{{str}}",
+    "details": {
+      "reason": "http_status",
+      "status": 500
+    }
+  }
+}

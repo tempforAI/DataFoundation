@@ -1,0 +1,4 @@
+{
+  "X-Request-ID": "[\\x21-\\x7e]{1,200}",
+  "Content-Type": "application/json; charset=utf-8"
+}

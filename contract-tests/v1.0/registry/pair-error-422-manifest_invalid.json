@@ -1,0 +1,15 @@
+{
+  "error": {
+    "code": "manifest_invalid",
+    "message": "{{str}}",
+    "details": {
+      "problems": [
+        {
+          "path": "{{str}}",
+          "code": "reserved_key",
+          "message": "{{str}}"
+        }
+      ]
+    }
+  }
+}

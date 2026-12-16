@@ -1,0 +1,7 @@
+{
+  "mode": "list",
+  "user_id": "{{uuid}}",
+  "object": "sample_item",
+  "match": "record_id",
+  "limit": 5000
+}

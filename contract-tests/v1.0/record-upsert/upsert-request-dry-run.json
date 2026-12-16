@@ -1,0 +1,18 @@
+{
+  "match": "code",
+  "items": [
+    {
+      "data": {
+        "code": "IT-0001",
+        "name": "样例条目一"
+      },
+      "links": [
+        {
+          "link": "item_owner",
+          "clear": true
+        }
+      ]
+    }
+  ],
+  "dry_run": true
+}

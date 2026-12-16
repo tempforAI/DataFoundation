@@ -1,0 +1,37 @@
+{
+  "jsonrpc": "2.0",
+  "id": "zens-{{uuid}}",
+  "result": {
+    "tools": [
+      {
+        "name": "propose_change",
+        "title": "提议变更",
+        "description": "预演一次对样例条目的状态变更,生成待确认的预览;确认后才执行。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "item_code": {
+              "type": "string",
+              "description": "条目编号"
+            },
+            "new_status": {
+              "type": "string",
+              "description": "目标状态"
+            }
+          },
+          "required": [
+            "item_code",
+            "new_status"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true
+        },
+        "_meta": {
+          "zens/side_effect": "proposal"
+        }
+      }
+    ]
+  }
+}

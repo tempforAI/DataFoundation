@@ -1,0 +1,59 @@
+{
+  "client_id": "{{uuid}}",
+  "client_secret": "zcs_{{b64url:43}}",
+  "issuer": "zens",
+  "protocol_version": "1.0",
+  "scopes": {
+    "requested": [
+      "openid",
+      "org.read",
+      "ontology.read",
+      "records.read",
+      "records.write",
+      "authz.check",
+      "agent.tools",
+      "agent.actions",
+      "app.menu"
+    ],
+    "allowed": [
+      "openid",
+      "org.read",
+      "ontology.read",
+      "records.read",
+      "records.write",
+      "authz.check",
+      "agent.tools",
+      "agent.actions",
+      "app.menu"
+    ]
+  },
+  "endpoints": {
+    "token": "/api/v1/oauth/token",
+    "jwks": "/api/v1/oauth/jwks",
+    "userinfo": "/api/v1/oauth/userinfo",
+    "authorize_page": "/oauth/authorize",
+    "open_api": "/api/v1/open"
+  },
+  "timezone": "Asia/Shanghai",
+  "installations": [
+    {
+      "tenant_id": "{{uuid}}",
+      "installation_id": "{{uuid}}",
+      "key": "sample",
+      "scopes": [
+        "openid",
+        "org.read",
+        "ontology.read",
+        "records.read",
+        "records.write",
+        "authz.check",
+        "agent.tools",
+        "agent.actions",
+        "app.menu"
+      ],
+      "service_account_id": "{{uuid}}",
+      "status": "active"
+    }
+  ],
+  "manifest_warnings": []
+}

@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "extension_key_taken",
+    "message": "{{str}}"
+  }
+}

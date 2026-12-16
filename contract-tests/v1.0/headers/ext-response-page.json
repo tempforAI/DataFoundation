@@ -1,0 +1,5 @@
+{
+  "X-Request-ID": "[\\x21-\\x7e]{1,200}",
+  "Content-Security-Policy": ".*frame-ancestors 'none'.*",
+  "X-Frame-Options": "DENY"
+}

@@ -1,0 +1,39 @@
+{
+  "jsonrpc": "2.0",
+  "id": "zens-{{uuid}}",
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{{str}}"
+      }
+    ],
+    "isError": false,
+    "_meta": {
+      "zens/preview": {
+        "ref": "run_sample_0001",
+        "summary": "把条目 IT-0012 改为停用",
+        "affected_rows": 1,
+        "columns": [
+          "列0",
+          "列1",
+          "列2",
+          "列3",
+          "列4",
+          "列5",
+          "列6",
+          "列7",
+          "列8",
+          "列9",
+          "列10",
+          "列11",
+          "列12"
+        ],
+        "rows": [],
+        "irreversible": true,
+        "expires_at": "2027-01-05T10:30:00+08:00",
+        "detail_url": "https://ext.example.com/app/previews/run_sample_0001"
+      }
+    }
+  }
+}

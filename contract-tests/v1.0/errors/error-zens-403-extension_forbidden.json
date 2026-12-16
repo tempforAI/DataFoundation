@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "extension_forbidden",
+    "message": "{{str}}"
+  }
+}

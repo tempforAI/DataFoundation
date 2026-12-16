@@ -1,0 +1,5 @@
+{
+  "alg": "EdDSA",
+  "kid": "{{kid}}",
+  "typ": "zens-call+jwt"
+}

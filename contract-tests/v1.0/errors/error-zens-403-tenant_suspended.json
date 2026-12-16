@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "tenant_suspended",
+    "message": "{{str}}"
+  }
+}
