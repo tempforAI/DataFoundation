@@ -6,7 +6,7 @@
 >
 > 读者:施工智能体、研发、验收方。标记:【假设】带理由的取值;【待确认】要别的分册或主程序拍板;【待实测】未经实测的数字与可行性,以《21-技术实测报告》回填。
 >
-> **实测依据**(版本均为 sqlglot 30.40.0、DuckDB 2.0.1,汇总进《21》):「V1」= `research/poc/v1-rewrite/`(网关改写,181/181 通过);「V2」= `research/poc/v2-lockdown/`(引擎锁定,49/49 通过);「V3」= `research/poc/v3-perf/`(资源与性能、联邦下推);「V4」= `research/poc/v4-lake/`(湖仓多租户隔离)。网关的白名单、错误类别、体量上限、内部命名以 V1 `gateway.py` 顶部常量为**唯一来源**,本文与之冲突时以代码常量为准并回改本文。标「已探针」的是本文编写时另做的补充小验证(脱敏函数输出、与主程序脱敏值对拍、用 V1 网关跑本文附录用例等)。引擎实例的建立、锁定、缓存与资源细则以《08》§2 为准,本文只写网关必须依赖的结论。
+> **实测依据**(版本均为 sqlglot 30.40.0、DuckDB 2.0.1,汇总进《21》):「V1」= `research/poc/v1-rewrite/`(网关改写,181/181 通过);「V2」= `research/poc/v2-lockdown/`(引擎锁定,49/49 通过);「V3」= `research/poc/v3-perf/`(资源与性能、联邦下推);「V4」= `research/poc/v4-lake/`(湖仓多租户隔离)。网关的白名单、错误类别、体量上限、内部命名以 V1 `gateway.py` 顶部常量为**唯一来源**,本文与之冲突时以代码常量为准并回改本文;唯一的例外是 §17.8 明列的四处增补(`TIMESTAMPNTZ`、`PercentileCont`、`GenerateSeries`、`AtTimeZone`),它们以 §17.8 为准。V1 代码作为实测证据只在复测时改(《00》§5.1);网关移植进 `server/` 后(P1-09),以产品代码常量为准,且必须与本文一致(`07:D-04` 金标测试守住,《00》§2.2)。标「已探针」的是本文编写时另做的补充小验证(脱敏函数输出、与主程序脱敏值对拍、用 V1 网关跑本文附录用例等)。引擎实例的建立、锁定、缓存与资源细则以《08》§2 为准,本文只写网关必须依赖的结论。
 
 ## 0. 一页读懂
 
@@ -1084,7 +1084,7 @@ V1 实测:2000 个 AND、300 个 UNION、40 层子查询报 `too_complex`;10 层
 | `TIMESTAMP '…'` 字面量、`CAST(… AS TIMESTAMP)` | 放行 | `ALLOWED_TYPES` 增 `DataType.Type.TIMESTAMPNTZ`(V1 缺陷,见 §17.2) |
 | `timezone('<时区>', ts)` | **不放行**:落成 `Anonymous`(H7) | 替代写法 `ts AT TIME ZONE '<时区>'`(`exp.AtTimeZone`,增入白名单;已探针可执行,结果与 `timezone()` 相同)。**回改《09》§4.7「编译器产出的语法」清单与编译器实现**,把 `timezone` 换成 `AT TIME ZONE` |
 
-上表四处「增」都要回改 V1 `gateway.py` 常量并补用例(附录 A E-121 至 E-127);在回改之前,本节是施工依据。
+上表四处「增」在网关移植进 `server/` 时(P1-09)落进产品代码常量并补用例(附录 A E-121 至 E-127);`research/` 下的 V1 代码是实测证据,只在复测时随《21》一并改(《00》§5.1)。本节是施工依据。
 ## 18. S3 名称解析
 
 ### 18.1 标识符
@@ -1868,7 +1868,7 @@ LIMIT 10001
 
 | 对象 | 要求或不一致 |
 |---|---|
-| V1 `gateway.py` | 按 §17.8 回改常量:`ALLOWED_TYPES` 增 `DataType.Type.TIMESTAMPNTZ`(现状下 `TIMESTAMP` 转换与字面量全被拒,是缺陷);`ALLOWED_FUNCTIONS` 增 `PercentileCont`、`GenerateSeries`(仅限常量时间轴);节点增 `AtTimeZone`;`AnyValue` 与 `IgnoreNulls` 的取舍【待确认】;补 E-104 至 E-127 中的拒绝类用例 |
+| V1 `gateway.py` | **落点已定**(P1-01):`research/` 下的 V1 代码只在复测时改,不在此回改;下列常量与用例由 P1-09 在移植进 `server/` 的网关里落实,`AnyValue` 与 `IgnoreNulls` 的取舍由 P1-09 定案并登记 19(《18》P1-09 输入行、《00》§8.6 第 11 条)。原要求:按 §17.8 回改常量:`ALLOWED_TYPES` 增 `DataType.Type.TIMESTAMPNTZ`(现状下 `TIMESTAMP` 转换与字面量全被拒,是缺陷);`ALLOWED_FUNCTIONS` 增 `PercentileCont`、`GenerateSeries`(仅限常量时间轴);节点增 `AtTimeZone`;`AnyValue` 与 `IgnoreNulls` 的取舍【待确认】;补 E-104 至 E-127 中的拒绝类用例 |
 | 《03》 | **已解决**:已在《03》§2.2(可选声明 `av`)、§7.3(判定与列举两种模式)落实,本文 §7.5 已按其字段对齐;无新增要求 |
 | 《05》 | **已解决**(《05》§2.3、§4、§10 已成文):授权、功能点授予、用户属性、组织快照、访问审计(按月分区、只增、含 `result_refs`)、`policy_version` 的表结构与行级安全 |
 | 《06》 | **已解决**:§2.1 数据源 `key` 的保留字清单已加上 `result`(§18.2);`required_filters` 的判定口径以本文 §20.1 为准 |
@@ -1877,7 +1877,7 @@ LIMIT 10001
 | 《11》 | **已解决**(11 §3.4、§4.3 及验收要点已按本版改名并补措辞):§3.4、§4.3 引用的 07 错误码按本版改名:`sql_name_not_found`→`dataset_not_found`(404)、`sql_column_not_found`→`column_not_found`、`sql_parse_error`→`syntax_error`、`sql_multiple_statements`→`multiple_statements`、`sql_statement_not_allowed`→`statement_not_allowed`、`sql_syntax_not_allowed`→`syntax_not_allowed`、`sql_function_not_allowed`→`function_not_allowed`、`sql_reserved_name`→`reserved_name`、`sql_too_large`→`input_too_large`、`sql_too_complex`→`too_complex`、`sql_invalid`→`query_invalid`、`sql_runtime_error`→`query_runtime_error`、`query_concurrency_exceeded`→`engine_busy`、`source_unavailable`→`source_unreachable`(502);新增 `required_filter_missing`、`cross_source_too_large` 的给模型措辞 |
 | 《12》 | **已解决**(《12》§3.5、§3.6、§1.10 已成文):授权、功能点、用户属性、体检、取消查询的接口路径与请求体;应用的频率限制 |
 | 《14》 | **已解决**:`DF_ORG_POLL_SECONDS`、`DF_ORG_MAX_STALE_SECONDS`、`DF_INHERIT_TTL_SECONDS`、`DF_INHERIT_MAX_KEYS`、`DF_ACCESS_LOG_RETENTION_DAYS` 已在《14》§3.2 登记;限额平台上限不设环境变量,是代码常量(《14》§3.4,以 14 为准);容器内存按 §24 的口径留余量 |
-| 《17》 | 附录 A 与 V1 181 条合并作为每期闸门;§17.3 金标测试;「引擎桩计数」夹具;V4 `check_isolation.py` 随 DuckDB、ducklake 升级重跑 |
+| 《17》 | **已解决**(P1-01 核对):附录 A 全集进每次提交与每期闸门(《17》§2.6、`17:G1-07`),V1 181 条迁入回归(《17》§2.6「《21》回归集」、`17:G1-12`);金标测试为 `07:D-04`(《17》§2.2 `gateway` 行);「引擎桩计数」见《17》§5.3;V4 越权矩阵作 `08:S-11` 回归,随 DuckDB、ducklake 升级整套重跑(`17:GR-07`)。原要求:附录 A 与 V1 181 条合并作为每期闸门;§17.3 金标测试;「引擎桩计数」夹具;V4 `check_isolation.py` 随 DuckDB、ducklake 升级重跑 |
 
 ## 验收要点
 
