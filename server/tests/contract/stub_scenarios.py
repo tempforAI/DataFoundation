@@ -223,7 +223,10 @@ class FakeExtension:
         extra = self.headers.get(
             name, {"X-Request-ID": "req-fake", "Content-Type": "application/json; charset=utf-8"}
         )
-        raw = b"" if reply is None else json.dumps(reply, ensure_ascii=False).encode("utf-8")
+        if isinstance(reply, bytes):  # 原样字节:造「不是 JSON」的回应
+            raw = reply
+        else:
+            raw = b"" if reply is None else json.dumps(reply, ensure_ascii=False).encode("utf-8")
         return caller.Reply(status, dict(extra), raw)
 
     def last(self, name: str) -> dict[str, Any]:

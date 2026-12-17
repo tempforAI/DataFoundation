@@ -22,7 +22,9 @@ def _validate() -> ModuleType:
     tools = os.path.join(ROOT, "tools")
     if tools not in sys.path:
         sys.path.insert(0, tools)
-    spec = importlib.util.spec_from_file_location("contract_validate", os.path.join(tools, "validate.py"))
+    spec = importlib.util.spec_from_file_location(
+        "contract_validate", os.path.join(tools, "validate.py")
+    )
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -37,9 +39,7 @@ def test_stub_passes_contract_tests(role: str, capsys: pytest.CaptureFixture[str
     printed = capsys.readouterr().out
     assert counts["failed"] == 0 and counts["not_covered"] == 0, printed
     # 两种角色合计要覆盖 cases.json 里 zens 一方的全部用例(防止「没跑到」也算过)
-    expected = sum(
-        len(c["files"]) for c in validate.load_cases(ROOT)["cases"] if c[role] == "zens"
-    )
+    expected = sum(len(c["files"]) for c in validate.load_cases(ROOT)["cases"] if c[role] == "zens")
     assert counts["passed"] == expected
 
 
