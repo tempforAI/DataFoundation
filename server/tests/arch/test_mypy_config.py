@@ -17,7 +17,15 @@ SERVER = Path(__file__).resolve().parents[2]
 PYPROJECT = SERVER / "pyproject.toml"
 SAFETY_CRITICAL = {"bridge", "policy", "gateway", "actions", "connect", "engine"}
 # 清单:缺类型的第三方模块。新增一项要同时说明为什么(随依赖锁文件评审,17 §2.1 第 4 条)。
-IGNORE_MISSING_ALLOWED = {"asyncpg", "asyncpg.*", "pymysql", "pymysql.*"}
+# croniter(P1-05):08 §8.1 指定的 cron 库,上游不带 py.typed,也没有维护中的类型存根包。
+IGNORE_MISSING_ALLOWED = {
+    "asyncpg",
+    "asyncpg.*",
+    "pymysql",
+    "pymysql.*",
+    "croniter",
+    "croniter.*",
+}
 
 
 def _mypy_config() -> dict[str, object]:

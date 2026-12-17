@@ -3,8 +3,9 @@
 两者都先走 `startup.boot`(14 §3.6、16 §4.3),通过后:
 - `df-server`:在同一个事件循环里起 uvicorn(端口 8700,14 §2.2),访问日志由我们的中间件写,
   uvicorn 自己的访问日志与 `Server` 头关闭;转发头只按 `DF_TRUST_PROXY` 在中间件里取。
-- `df-worker`:清空 `tmp/worker/`(08 §2.5、15 T-27),每 30 秒写心跳行与心跳文件(14 §8.1)。
-  认领与执行任务归调度包 P1-05,接在 `run_worker` 的循环里。
+- `df-worker`:清空 `tmp/worker/`(08 §2.5、15 T-27),之后进任务运行时 `jobs.runtime.Runtime`
+  (认领执行、每 30 秒心跳行与心跳文件、维护排程,08 §8.6、14 §8.1、§8.4)。
+- `df-server` 在档 1 且 `DF_JOBS_EMBEDDED=true` 时,同一事件循环里起内嵌执行器(08 §2.7)。
 
 退出码:正常 0;配置与启动校验 1;分离自检 78(16 §4.3【假设 A10】)。
 """
@@ -12,26 +13,21 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import os
-import secrets
 import shutil
 import signal
-import socket
 import sys
 from collections.abc import Mapping, Sequence
-from datetime import datetime
 from pathlib import Path
 
 import datafoundation
+from datafoundation.clock import SYSTEM_CLOCK
 from datafoundation.config import Role
 from datafoundation.logs import setup_logging
 from datafoundation.startup import Booted, Readiness, StartupFailed, boot
-from datafoundation.store import Database, DatabaseUnavailable
 
 HTTP_PORT = 8700  # 14 §2.2:容器内端口固定,宿主端口由 DF_HTTP_PORT 映射
-HEARTBEAT_SECONDS = 30  # 14 §8.1
 HEARTBEAT_FILE = Path("/tmp/df-worker.alive")  # noqa: S108 — 14 §8.1 规定的容器内心跳文件
 
 log = logging.getLogger("datafoundation.entrypoints")
@@ -65,10 +61,35 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
         server_header=False,
         proxy_headers=False,
     )
+    stop = asyncio.Event()
+    embedded = start_embedded(booted, stop)
     try:
         await uvicorn.Server(config).serve()
     finally:
+        stop.set()
+        if embedded is not None:
+            await asyncio.gather(embedded, return_exceptions=True)
         await booted.db.close()
+
+
+def start_embedded(booted: Booted, stop: asyncio.Event) -> asyncio.Task[None] | None:
+    """档 1 且 `DF_JOBS_EMBEDDED=true`:在 df-server 进程里起内嵌执行器。
+
+    依据 08 §2.7;档 2、3 开内嵌执行器由配置校验拒绝(14 §3.6 第 4 条)。
+    """
+    if not booted.settings.jobs_embedded:
+        return None
+    from datafoundation.jobs.runtime import Runtime
+
+    runtime = Runtime(booted.db, booted.settings, SYSTEM_CLOCK, role="embedded")
+    task = asyncio.create_task(runtime.run(stop), name="jobs-embedded")
+    task.add_done_callback(_embedded_done)
+    return task
+
+
+def _embedded_done(task: asyncio.Task[None]) -> None:
+    if not task.cancelled() and task.exception() is not None:
+        log.error("jobs.embedded_crashed", exc_info=task.exception())
 
 
 def server_main(argv: Sequence[str] | None = None) -> int:
@@ -84,11 +105,6 @@ def server_main(argv: Sequence[str] | None = None) -> int:
 # ------------------------------------------------------------------ df-worker
 
 
-def worker_id() -> str:
-    """主机名:进程号:随机串(05 §2.2,同 df_jobs.locked_by)。"""
-    return f"{socket.gethostname()}:{os.getpid()}:{secrets.token_hex(4)}"
-
-
 def clear_worker_tmp(data_root: Path) -> None:
     """进程启动时清空后台落盘目录(08 §2.5):上次异常退出留下的中间文件不能被下一个任务看到。"""
     tmp = data_root / "tmp" / "worker"
@@ -99,46 +115,14 @@ def clear_worker_tmp(data_root: Path) -> None:
             child.unlink()
 
 
-async def beat(db: Database, wid: str, started_at: datetime, running_jobs: int = 0) -> None:
-    async with db.platform() as tx:
-        await tx.execute(
-            """INSERT INTO df.df_worker_heartbeats
-                 (worker_id, host, role, version, started_at, beat_at, running_jobs)
-               VALUES ($1, $2, 'worker', $3, $4, clock_timestamp(), $5)
-               ON CONFLICT (worker_id) DO UPDATE
-                 SET beat_at = clock_timestamp(), running_jobs = EXCLUDED.running_jobs""",
-            wid,
-            socket.gethostname(),
-            datafoundation.__version__,
-            started_at,
-            running_jobs,
-        )
-    HEARTBEAT_FILE.touch()
-
-
-async def remove_beat(db: Database, wid: str) -> None:
-    with contextlib.suppress(DatabaseUnavailable):
-        async with db.platform() as tx:
-            await tx.execute("DELETE FROM df.df_worker_heartbeats WHERE worker_id = $1", wid)
-
-
 async def run_worker(booted: Booted, stop: asyncio.Event) -> None:
-    wid = worker_id()
-    # 启动时刻取库时钟,避免各主机时钟漂移(产品代码不直接读系统时钟,架构守卫 system-clock)。
-    async with booted.db.platform() as tx:
-        started_at = await tx.fetchval("SELECT clock_timestamp()")
-    log.info("worker.started", extra={"worker_id": wid})
-    try:
-        while not stop.is_set():
-            try:
-                await beat(booted.db, wid, started_at)
-            except DatabaseUnavailable:
-                log.warning("worker.heartbeat_failed")
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), HEARTBEAT_SECONDS)
-    finally:
-        await remove_beat(booted.db, wid)
-        log.info("worker.stopped", extra={"worker_id": wid})
+    """`df-worker` 主循环:任务运行时(认领全部种类、心跳行、维护排程,08 §8.6、14 §8.1)。"""
+    from datafoundation.jobs.runtime import Runtime
+
+    runtime = Runtime(
+        booted.db, booted.settings, SYSTEM_CLOCK, role="worker", alive_file=HEARTBEAT_FILE
+    )
+    await runtime.run(stop)
 
 
 async def _worker(env: Mapping[str, str]) -> None:
