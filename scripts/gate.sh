@@ -138,7 +138,7 @@ run_l1() {
       'cd server && rm -f .coverage && .venv/bin/coverage run -m pytest -q -p no:cacheprovider -m "not live" \
        && .venv/bin/coverage json -q -o ../.gate-out/coverage.json'
     step L1 "覆盖率门槛 check_coverage" bash -c \
-      'python3 scripts/check_coverage.py .gate-out/coverage.json | tee .gate-out/coverage.txt'
+      'set -o pipefail; python3 scripts/check_coverage.py .gate-out/coverage.json | tee .gate-out/coverage.txt'
   fi
   if need_node L1 "npm test"; then
     step L1 "web npm test(vitest)" bash -c 'cd web && npm test --silent'
