@@ -26,6 +26,10 @@ dependencies = [
   "httpx>=0.29,<0.30",
   # 信封加密(15 §4.3:HKDF-SHA256 + AES-256-GCM;Apache-2.0 / BSD-3-Clause,不自己写加密原语);P1-03 引入
   "cryptography>=46,<47",
+  # cron 表达式(08 §8.1 指定 croniter,MIT);P1-05 引入
+  "croniter>=6,<9",
+  # IANA 时区库的数据(Apache-2.0):镜像里不一定装了系统时区库,按业务时区算 cron 不能依赖它(08 §8.1)
+  "tzdata>=2025.2",
 ]
 
 [project.scripts]
@@ -93,7 +97,8 @@ strict = true
 # 由 tests/arch/test_mypy_config.py 守住「不得全局忽略、只能是清单里的模块」。
 [[tool.mypy.overrides]]
 # asyncpg、PyMySQL 不带 py.typed;在 store/connect 导入它们之前,mypy 会提示这一节「未使用」,属预期。
-module = ["asyncpg", "asyncpg.*", "pymysql", "pymysql.*"]
+# croniter 不带类型(P1-05,08 §8.1 指定的 cron 库)。
+module = ["asyncpg", "asyncpg.*", "pymysql", "pymysql.*", "croniter", "croniter.*"]
 ignore_missing_imports = true
 
 [tool.pydantic-mypy]
