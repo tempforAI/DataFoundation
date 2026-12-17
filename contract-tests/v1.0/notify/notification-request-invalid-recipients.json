@@ -1,0 +1,11 @@
+{
+  "recipients": {
+    "user_ids": [],
+    "roles": []
+  },
+  "title": "样例通知标题",
+  "body": "样例通知正文:条目 IT-0001 有新的结果。",
+  "entry": "main",
+  "path": "/app/items/IT-0001",
+  "dedupe_key": "sample:item:IT-0001:2027-01-05"
+}

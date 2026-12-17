@@ -115,6 +115,7 @@ class ZensStub:
         self.faults: list[Fault] = []
         self.log: list[dict[str, Any]] = []
         self.notifications: list[dict[str, Any]] = []  # 收到的 tools/changed
+        self.inbox: list[dict[str, Any]] = []  # 扩展投递的站内通知(03 §11,notify.py)
         self.current_user: tuple[str, str] | None = None  # (租户, 成员):授权页的「当前登录用户」
         self.blocked: dict[tuple[str, str], datetime] = {}  # (IP, 路由) → Retry-After 截止
         self.breakers: dict[str, Any] = {}
@@ -142,6 +143,7 @@ class ZensStub:
                 self.installations.clear()
                 self.auth_codes.clear()
                 self.proposals.clear()
+                self.inbox.clear()
             now = self.now()
             for raw in seed.get("tenants", []):
                 self.tenants[raw["id"]] = load_tenant(raw, now)
@@ -323,9 +325,9 @@ def route(name: str, method: str, path: str, handler: Handler, locked: bool = Tr
 
 
 def _api_routes() -> list[Route]:
-    from tests.stubs.zens_stub import openread, registry, upsert
+    from tests.stubs.zens_stub import notify, openread, registry, upsert
 
-    return [*registry.ROUTES, *openread.ROUTES, *upsert.ROUTES]
+    return [*registry.ROUTES, *openread.ROUTES, *upsert.ROUTES, *notify.ROUTES]
 
 
 class _Lazy(list[Route]):

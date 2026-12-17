@@ -352,6 +352,24 @@ class Scenario:
         return str(out["proposal"]["proposal_id"])
 
 
+def notify_scenario() -> Scenario:
+    """站内通知场景(03 §11):安装另批准了 notify.send,清单也申请了它(样例清单 manifest-sample
+    没有这个范围,期三的范围不改期零样例)。"""
+    s = Scenario(granted=[*ALL_SCOPES, "notify.send"])
+    man = s.stub.clients[CLIENT_ID].manifest
+    assert man is not None
+    man["scopes"].append("notify.send")
+    return s
+
+
+def notify_request() -> dict[str, Any]:
+    """notify/notification-request.json,占位符换成场景里真实存在的成员与部门。"""
+    body: dict[str, Any] = copy.deepcopy(sample("v1.0/notify/notification-request.json"))
+    body["recipients"]["user_ids"] = [A]
+    body["recipients"]["departments"] = [DEPT]
+    return body
+
+
 def _query(url: str) -> list[tuple[str, str]]:
     from urllib.parse import parse_qsl, urlsplit
 

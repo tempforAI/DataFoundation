@@ -3141,6 +3141,333 @@
         }
       },
       "note": "消费方是浏览器;主程序侧只在端到端里核对"
+    },
+    {
+      "id": "notify.request",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-request.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": null,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": true,
+      "generated": null,
+      "expect_reject": false,
+      "strict_reject_code": "bad_request",
+      "optional": [
+        "/recipients/roles",
+        "/recipients/departments",
+        "/entry",
+        "/path"
+      ],
+      "context": {
+        "granted_scopes": [
+          "notify.send"
+        ]
+      },
+      "note": "服务账号令牌调用;entry 取 registry/manifest-sample.json 的菜单入口 main;去掉可选键后(只剩 user_ids、无入口)仍是合格请求"
+    },
+    {
+      "id": "notify.response",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-response.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": 202,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "accepted = 写入的人数,duplicates = 因去重没写的人数"
+    },
+    {
+      "id": "notify.error.validation_failed",
+      "group": "notify",
+      "doc": "03 §11.3、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-error-422-validation_failed.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": 422,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "如 entry 不是清单里的入口键"
+    },
+    {
+      "id": "notify.error.permission_denied",
+      "group": "notify",
+      "doc": "03 §2.5、§11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-error-403-permission_denied.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": 403,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "令牌范围里没有 notify.send"
+    },
+    {
+      "id": "notify.request.invalid.recipients",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-request-invalid-recipients.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": null,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "validation_failed",
+      "reject_detail": {
+        "field": "recipients"
+      },
+      "no_inject": [
+        ""
+      ],
+      "context": {
+        "granted_scopes": [
+          "notify.send"
+        ]
+      },
+      "note": "user_ids、roles、departments 至少一项非空;只违反这一条。不做未知键注入:请求拒绝未知键,注入后主程序先回 400 bad_request,那条由 notify.request 的严格例外检验"
+    },
+    {
+      "id": "notify.request.invalid.title",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-request-invalid-title.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": null,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "validation_failed",
+      "reject_detail": {
+        "field": "title"
+      },
+      "no_inject": [
+        ""
+      ],
+      "context": {
+        "granted_scopes": [
+          "notify.send"
+        ]
+      },
+      "note": "去首尾空白后 1–100 字;只违反这一条。不做未知键注入:请求拒绝未知键,注入后主程序先回 400 bad_request,那条由 notify.request 的严格例外检验"
+    },
+    {
+      "id": "notify.request.invalid.body",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-request-invalid-body.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": null,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "validation_failed",
+      "reject_detail": {
+        "field": "body"
+      },
+      "no_inject": [
+        ""
+      ],
+      "context": {
+        "granted_scopes": [
+          "notify.send"
+        ]
+      },
+      "note": "0–1000 字;只违反这一条。不做未知键注入:请求拒绝未知键,注入后主程序先回 400 bad_request,那条由 notify.request 的严格例外检验"
+    },
+    {
+      "id": "notify.request.invalid.entry",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-request-invalid-entry.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": null,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "validation_failed",
+      "reject_detail": {
+        "field": "entry"
+      },
+      "no_inject": [
+        ""
+      ],
+      "context": {
+        "granted_scopes": [
+          "notify.send"
+        ]
+      },
+      "note": "清单里没有这个入口键;只违反这一条。不做未知键注入:请求拒绝未知键,注入后主程序先回 400 bad_request,那条由 notify.request 的严格例外检验"
+    },
+    {
+      "id": "notify.request.invalid.path",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-request-invalid-path.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": null,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "validation_failed",
+      "reject_detail": {
+        "field": "path"
+      },
+      "no_inject": [
+        ""
+      ],
+      "context": {
+        "granted_scopes": [
+          "notify.send"
+        ]
+      },
+      "note": "以 / 开头、≤ 500 字;只违反这一条。不做未知键注入:请求拒绝未知键,注入后主程序先回 400 bad_request,那条由 notify.request 的严格例外检验"
+    },
+    {
+      "id": "notify.request.invalid.path_without_entry",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-request-invalid-path_without_entry.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": null,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "validation_failed",
+      "reject_detail": {
+        "field": "path"
+      },
+      "no_inject": [
+        ""
+      ],
+      "context": {
+        "granted_scopes": [
+          "notify.send"
+        ]
+      },
+      "note": "有 path 须同时有 entry;只违反这一条。不做未知键注入:请求拒绝未知键,注入后主程序先回 400 bad_request,那条由 notify.request 的严格例外检验"
+    },
+    {
+      "id": "notify.request.invalid.dedupe_key",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-request-invalid-dedupe_key.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": null,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "validation_failed",
+      "reject_detail": {
+        "field": "dedupe_key"
+      },
+      "no_inject": [
+        ""
+      ],
+      "context": {
+        "granted_scopes": [
+          "notify.send"
+        ]
+      },
+      "note": "1–128 字符,只许 A-Z a-z 0-9 . _ : -;只违反这一条。不做未知键注入:请求拒绝未知键,注入后主程序先回 400 bad_request,那条由 notify.request 的严格例外检验"
     }
   ]
 }
