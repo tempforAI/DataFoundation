@@ -1,0 +1,62 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "设备管理系统开放接口", "version": "1.4.2", "description": "设备台账与故障代码查询。所有响应外层为 {code, msg, data},code 为 0 表示成功。"},
+  "servers": [{"url": "http://eam.example.internal"}],
+  "security": [{"eamKey": []}],
+  "components": {
+    "securitySchemes": {"eamKey": {"type": "apiKey", "in": "header", "name": "X-EAM-Key"}},
+    "schemas": {
+      "Device": {
+        "type": "object",
+        "properties": {
+          "deviceCode": {"type": "string", "description": "设备编码,形如 EQ-0001"},
+          "deviceName": {"type": "string"},
+          "lineName": {"type": "string", "description": "产线"},
+          "workshop": {"type": "string"},
+          "category": {"type": "string"},
+          "status": {"type": "integer", "enum": [1, 2, 3], "description": "1 在用,2 停用,3 报废"},
+          "commissionDate": {"type": "string", "format": "date"}
+        }
+      },
+      "Envelope": {
+        "type": "object",
+        "properties": {"code": {"type": "integer"}, "msg": {"type": "string"}, "data": {}}
+      }
+    }
+  },
+  "paths": {
+    "/api/v1/devices": {
+      "get": {
+        "summary": "分页查询设备",
+        "parameters": [
+          {"name": "pageNo", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "pageSize", "in": "query", "schema": {"type": "integer", "maximum": 100, "default": 20}},
+          {"name": "status", "in": "query", "schema": {"type": "integer"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "data.records 为本页设备,data.total 为总数,data.pages 为总页数",
+            "content": {"application/json": {"schema": {"allOf": [{"$ref": "#/components/schemas/Envelope"}, {
+              "type": "object",
+              "properties": {"data": {"type": "object", "properties": {
+                "records": {"type": "array", "items": {"$ref": "#/components/schemas/Device"}},
+                "total": {"type": "integer"}, "pages": {"type": "integer"}, "pageNo": {"type": "integer"}}}}}]}}}
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{code}": {
+      "get": {
+        "summary": "按编码查询设备",
+        "parameters": [{"name": "code", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {"200": {"description": "找不到时 code = 404001", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Envelope"}}}}}
+      }
+    },
+    "/api/v1/fault-codes": {
+      "get": {
+        "summary": "故障代码字典(不分页)",
+        "responses": {"200": {"description": "data 为 [{code, name}]", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Envelope"}}}}}
+      }
+    }
+  }
+}
