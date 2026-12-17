@@ -75,7 +75,8 @@ services:
       interval: 2s
       timeout: 3s
       retries: 90
-    mem_limit: 768m
+    # 数据目录在 tmpfs 上,也算进内存上限;空库常驻约 730 MiB,768m 装不下 eval 档(17 §6.2,P1-04 实测被 OOM 杀)
+    mem_limit: 1536m
     cpus: 1.0
 
   src-mssql:

@@ -1,0 +1,23 @@
+{
+  "part_categories": [
+    {"name": "轴承", "code": "BRG", "base_price": 180.0, "weight": 1},
+    {"name": "密封件", "code": "SEL", "base_price": 35.0, "weight": 1},
+    {"name": "电机", "code": "MTR", "base_price": 1200.0, "weight": 1},
+    {"name": "传感器", "code": "SNS", "base_price": 260.0, "weight": 1},
+    {"name": "皮带", "code": "BLT", "base_price": 90.0, "weight": 1},
+    {"name": "滤芯", "code": "FLT", "base_price": 60.0, "weight": 1},
+    {"name": "液压件", "code": "HYD", "base_price": 420.0, "weight": 1},
+    {"name": "电气元件", "code": "ELC", "base_price": 75.0, "weight": 1}
+  ],
+  "suppliers": [
+    {"code": "SUP-01", "name": "华东精工备件有限公司", "city": "上海"},
+    {"code": "SUP-02", "name": "北辰传动科技有限公司", "city": "天津"},
+    {"code": "SUP-03", "name": "南岭液压设备有限公司", "city": "广州"},
+    {"code": "SUP-04", "name": "西岭电气有限公司", "city": "成都"},
+    {"code": "SUP-05", "name": "中原密封材料有限公司", "city": "郑州"},
+    {"code": "SUP-06", "name": "江淮工控有限公司", "city": "合肥"},
+    {"code": "SUP-07", "name": "临港过滤技术有限公司", "city": "宁波"},
+    {"code": "SUP-08", "name": "滨海传感科技有限公司", "city": "青岛"}
+  ],
+  "parts_per_category": 20
+}

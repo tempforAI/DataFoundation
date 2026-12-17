@@ -169,6 +169,10 @@ live_targets() {
         pkg="${file#server/tests/live/}"
         targets+=("tests/live/${pkg%%/*}")
         ;;
+      # 测试设施(P1-04):桩、数据生成器、故障代理各自的 live 用例
+      server/tests/stubs/*) targets+=("tests/live/stubs") ;;
+      server/tests/fixtures/*) targets+=("tests/live/fixtures") ;;
+      scripts/drill/*) [[ -d "$ROOT/server/tests/live/drill" ]] && targets+=("tests/live/drill") ;;
     esac
   done < <(changed_files)
   printf '%s\n' "${targets[@]}" | sort -u | paste -sd' ' -
