@@ -70,7 +70,14 @@ class Client:
 
         return self.loop.run_until_complete(wrapper())
 
-    def request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+    def request(
+        self, method: str, url: str, *, cookies: dict[str, str] | None = None, **kwargs: Any
+    ) -> httpx.Response:
+        # httpx 已不建议按请求传 cookies(告警即失败),这里直接拼 Cookie 头,客户端不留状态。
+        if cookies:
+            headers = dict(kwargs.pop("headers", None) or {})
+            headers["cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+            kwargs["headers"] = headers
         return self.run(self._client.request(method, url, **kwargs))
 
     def get(self, url: str, **kwargs: Any) -> httpx.Response:

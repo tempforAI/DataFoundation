@@ -130,7 +130,7 @@ async def open_database(settings: Settings, role: Role, hook: ConnectionSelfChec
         return await Database.open(
             settings.db_url,
             max_size=settings.db_pool_size,
-            application_name=f"df-{role.value}",
+            application_name=f"df-{role.name.lower()}",
             on_new_connection=hook,
         )
     except SelfCheckFailed as exc:

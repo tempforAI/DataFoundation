@@ -51,7 +51,7 @@ async def new_member(
     roles: tuple[str, ...] = (),
     status: str = "active",
     department: str | None = None,
-    session_hours: float = 8,
+    session_hours: float = 7.5,  # 绝对上限 8 小时由 CHECK 守着(创建时刻与截止时刻各取一次库时钟)
 ) -> Member:
     user_id = uuid.uuid4()
     token = secrets.token_urlsafe(32)
