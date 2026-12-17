@@ -30,6 +30,7 @@ from pathlib import Path
 
 import datafoundation
 from datafoundation.config import (
+    SELFCHECK_VARIABLE,
     ConfigError,
     Role,
     Settings,
@@ -62,9 +63,6 @@ class StartupFailed(Exception):
         self.lines = lines
 
 
-_SELFCHECK_VAR = {1: "ZENS_*", 2: "DF_DB_URL", 3: "DF_DB_URL", 4: "DF_ZENS_URL"}
-
-
 def selfcheck_failed(check: int, reason: str = "") -> StartupFailed:
     """16 §4.3 的日志行,加一行 14 §3.6 口径的「变量名: 失败标识」(第 7、8 条)。"""
     code = (
@@ -72,7 +70,7 @@ def selfcheck_failed(check: int, reason: str = "") -> StartupFailed:
     )
     return StartupFailed(
         EXIT_SELFCHECK,
-        [f"startup_selfcheck_failed check={check}", f"{_SELFCHECK_VAR[check]}: {code}"],
+        [f"startup_selfcheck_failed check={check}", f"{SELFCHECK_VARIABLE[check]}: {code}"],
     )
 
 

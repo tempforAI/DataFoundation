@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -511,6 +512,110 @@ class SystemClockGuard(Guard):
         ]
 
 
+# -------------------------------------------- 8 请求编号只由中间件生成
+
+REQUEST_ID_FILE = "datafoundation/api/middleware.py"
+
+
+def _is_request_id_header(value: object) -> bool:
+    if isinstance(value, bytes):
+        value = value.decode("latin-1")
+    return isinstance(value, str) and value.strip().lower() == "x-request-id"
+
+
+class RequestIdGuard(Guard):
+    id = "request-id"
+    refs = ("12:12-01", "02 §12", "03 §13.1")
+    description = (
+        "`X-Request-ID` 头名只出现在 api/middleware.py:请求编号由中间件生成写响应头,"
+        "任何地方都不读请求头自带的值"
+    )
+
+    def check(self, path: str, tree: ast.Module) -> list[Violation]:
+        if path == REQUEST_ID_FILE:
+            return []
+        found: list[Violation] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and _is_request_id_header(node.value):
+                found.append(self.violation(path, node.lineno, "在中间件之外引用 X-Request-ID 头"))
+        return found
+
+    def counterexamples(self) -> list[Sample]:
+        return [
+            Sample(
+                "datafoundation/api/sources.py",
+                "def rid(request):\n    return request.headers.get('X-Request-ID')\n",
+            ),
+            Sample(
+                "datafoundation/bridge/mcp.py",
+                "def rid(scope):\n    return dict(scope['headers']).get(b'x-request-id')\n",
+            ),
+        ]
+
+    def allowed_examples(self) -> list[Sample]:
+        return [
+            Sample(REQUEST_ID_FILE, "HEADER = b'x-request-id'\n"),
+            Sample(
+                "datafoundation/api/sources.py",
+                "def rid(request):\n    return request.state.request_id\n",
+            ),
+            Sample(
+                "datafoundation/api/errors.py",
+                '"""错误体里没有请求编号(只在响应头 X-Request-ID)。"""\n',
+            ),
+        ]
+
+
+# -------------------------------------------- 9 租户上下文只在 store/db.py 设置
+
+TENANT_SETTING_FILE = "datafoundation/store/db.py"
+_SETS_TENANT = re.compile(
+    r"(?i)(set_config\s*\(\s*'app\.tenant_id'|\bset\s+(local\s+|session\s+)?app\.tenant_id\b)"
+)
+
+
+class TenantSettingGuard(Guard):
+    id = "tenant-setting"
+    refs = ("05 §1.4", "15:V-04")
+    description = (
+        "设置 `app.tenant_id` 只在 store/db.py(事务级 set_config);别处写会话级 SET 会把租户带给"
+        "连接池里下一个请求"
+    )
+
+    def check(self, path: str, tree: ast.Module) -> list[Violation]:
+        if path == TENANT_SETTING_FILE:
+            return []
+        return [
+            self.violation(path, line, "在 store/db.py 之外设置租户上下文")
+            for line, text in string_constants(tree)
+            if _SETS_TENANT.search(text)
+        ]
+
+    def counterexamples(self) -> list[Sample]:
+        return [
+            Sample(
+                "datafoundation/gateway/x.py",
+                "async def f(tx, t):\n    await tx.execute(f\"SET app.tenant_id = '{t}'\")\n",
+            ),
+            Sample(
+                "datafoundation/jobs/x.py",
+                "SQL = \"SELECT set_config('app.tenant_id', $1, false)\"\n",
+            ),
+            Sample("datafoundation/api/x.py", "SQL = 'set local app.tenant_id = $1'\n"),
+        ]
+
+    def allowed_examples(self) -> list[Sample]:
+        return [
+            Sample(
+                TENANT_SETTING_FILE, "_SET = \"SELECT set_config('app.tenant_id', $1, true)\"\n"
+            ),
+            Sample(
+                "datafoundation/store/errors.py",
+                "# unrecognized configuration parameter \"app.tenant_id\"\nX = 'app.tenant_id'\n",
+            ),
+        ]
+
+
 GUARDS: tuple[Guard, ...] = (
     DuckdbConnectGuard(),
     PostgresConnectGuard(),
@@ -519,6 +624,8 @@ GUARDS: tuple[Guard, ...] = (
     EngineSubstitutionGuard(),
     ResearchImportGuard(),
     SystemClockGuard(),
+    RequestIdGuard(),
+    TenantSettingGuard(),
 )
 
 

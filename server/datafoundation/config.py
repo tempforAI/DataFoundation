@@ -582,6 +582,11 @@ def _warnings(v: Mapping[str, Any], role: Role) -> list[str]:
 # ---------------------------------------------------------------- 分离自检第 1、4 条(16 §4.3)
 
 
+# 自检失败时输出的变量名(14 §3.6 第 8 条「日志只写检查编号与变量名」)。连接串与主程序地址的变量名
+# 字面量只许出现在 config 与 store / bridge(架构守卫 pg-connect、zens-client),所以对照表放这里。
+SELFCHECK_VARIABLE = {1: "ZENS_*", 2: "DF_DB_URL", 3: "DF_DB_URL", 4: "DF_ZENS_URL"}
+
+
 def zens_env_present(env: Mapping[str, str]) -> bool:
     """第 1 条:进程环境里有任何 `ZENS_` 开头的变量(只看名字,不读值)。"""
     return any(name.startswith("ZENS_") for name in env)
