@@ -4,26 +4,21 @@
 `consume(case, file, msg)`:把对方报文喂给桩真实的处理路径(收请求的接口,或作为调用方解析扩展回应),
 返回 `{"accepted","code","detail"}`。
 
-用法(在 `server/` 下用 `.venv` 的解释器):
-`python ../contract-tests/tools/validate.py run --side zens \
+用法(在 `server/` 下用 `.venv` 的解释器;`PYTHONPATH=.` 让 `tests.*` 可导入,本文件不改 sys.path,
+分离守卫 R2):
+`PYTHONPATH=. .venv/bin/python ../contract-tests/tools/validate.py run --side zens \
     --adapter tests/contract/zens_stub_adapter.py`;
 闸门里经 `tests/contract/test_zens_stub_contract.py` 跑。
 """
 
 from __future__ import annotations
 
-import os
-import sys
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
-_SERVER = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
-if _SERVER not in sys.path:  # 由 validate.py 按文件加载时
-    sys.path.insert(0, _SERVER)
-
-from tests.contract import stub_scenarios as sc  # noqa: E402
-from tests.stubs.zens_stub import Response, caller, tokens  # noqa: E402
+from tests.contract import stub_scenarios as sc
+from tests.stubs.zens_stub import Response, caller, tokens
 
 Msg = dict[str, Any]
 

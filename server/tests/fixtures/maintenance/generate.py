@@ -29,19 +29,16 @@ from typing import Any
 SERVER_DIR = os.path.normpath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")
 )
-if __package__ in (None, ""):  # 当脚本跑:让 `tests.fixtures.maintenance` 可导入
-    sys.path.insert(0, SERVER_DIR)
-    try:
-        import duckdb  # noqa: F401
-    except ImportError:  # 系统 python3 没装 DuckDB:换到 server/.venv 的解释器再跑一次
-        venv_python = os.path.join(SERVER_DIR, ".venv", "bin", "python")
-        if os.path.exists(venv_python) and os.path.realpath(sys.executable) != os.path.realpath(
-            venv_python
-        ):
-            os.execv(venv_python, [venv_python, os.path.abspath(__file__), *sys.argv[1:]])  # noqa: S606
-        raise
+if __package__ in (None, "") and os.environ.get("DF_GENERATE_REEXEC") != "1":
+    # 当脚本跑:用 server/.venv 的解释器(有 DuckDB)、带 PYTHONPATH=server 重新执行一次,
+    # 让 `tests.fixtures.maintenance` 可导入。不改 sys.path(分离守卫 R2,16:SEP-1.6)。
+    venv_python = os.path.join(SERVER_DIR, ".venv", "bin", "python")
+    python = venv_python if os.path.exists(venv_python) else sys.executable
+    paths = [SERVER_DIR, *filter(None, os.environ.get("PYTHONPATH", "").split(os.pathsep))]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(paths), "DF_GENERATE_REEXEC": "1"}
+    os.execve(python, [python, os.path.abspath(__file__), *sys.argv[1:]], env)  # noqa: S606
 
-# 下面的导入须在上面换解释器、补 sys.path 之后
+# 下面的导入须在上面换解释器、补 PYTHONPATH 之后
 import duckdb  # noqa: E402
 
 from tests.fixtures.maintenance import quirks  # noqa: E402

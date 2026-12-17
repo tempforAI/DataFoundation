@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import importlib.util
 import os
-import sys
 from types import ModuleType
 from typing import Any
 
@@ -19,11 +18,9 @@ from tests.contract.stub_scenarios import ROOT
 
 
 def _validate() -> ModuleType:
-    tools = os.path.join(ROOT, "tools")
-    if tools not in sys.path:
-        sys.path.insert(0, tools)
+    # validate.py 自己把 tools/ 放进 sys.path 以导入 matcher;这里只按文件加载它
     spec = importlib.util.spec_from_file_location(
-        "contract_validate", os.path.join(tools, "validate.py")
+        "contract_validate", os.path.join(ROOT, "tools", "validate.py")
     )
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
