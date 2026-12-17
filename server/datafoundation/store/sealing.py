@@ -1,0 +1,142 @@
+"""信封加密与主密钥金丝雀(《15》§4.2–§4.3、06 §9.1;15:D-02、14-12)。
+
+- 密钥加密密钥 KEK = HKDF-SHA256(DF_MASTER_KEY, salt="datafoundation", info="df/kek/v<kek_id>");
+- 每条密文一把 32 字节随机数据密钥 DEK,用 KEK 以 AES-256-GCM 包裹(48 字节 = 32 + 16 标签,nonce 12);
+- 明文用 DEK 以 AES-256-GCM 加密,nonce 每次随机;附加认证数据(AAD)把密文绑在所属记录上。
+- 平台级密文(`platform_secrets`)的 AAD = `platform|<name>|<version>`(05 §2.2)。
+
+主密钥金丝雀:首次启动写入 `master_key_canary`;之后每次启动用当前主密钥解开,解不开 →
+`master_key_mismatch` 拒绝启动(14 §3.6 第 9 条),且不改库(14-12)。
+
+实现只用 `cryptography`(15 §4.3「不自己写加密原语」)。主密钥、KEK、DEK 只在内存,不进日志与错误。
+"""
+
+from __future__ import annotations
+
+import base64
+import os
+from dataclasses import dataclass
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from datafoundation.config import Secret
+from datafoundation.store.db import Tx
+
+HKDF_SALT = b"datafoundation"
+CANARY_NAME = "master_key_canary"
+# 金丝雀明文是固定的公开串:它只证明「这把主密钥就是写入时那把」,本身不是秘密。
+CANARY_PLAINTEXT = b"datafoundation master key canary v1"
+CURRENT_KEK_ID = 1  # 主密钥轮换时递增(15 §4.5);轮换流程归 P2 的 credential_rewrap
+
+
+class DecryptError(Exception):
+    """解不开:主密钥不对、密文或 AAD 被改、拷到了别的行。不带任何密钥材料。"""
+
+
+@dataclass(frozen=True)
+class Sealed:
+    kek_id: int
+    wrapped_dek: bytes
+    dek_nonce: bytes
+    nonce: bytes
+    ciphertext: bytes
+
+
+def _master_bytes(master_key: Secret) -> bytes:
+    raw = base64.b64decode(master_key.reveal(), validate=True)
+    if len(raw) != 32:  # config 已校验;这里再挡一次,防止绕过配置直接调用
+        raise ValueError("主密钥长度不对")
+    return raw
+
+
+def derive_kek(master_key: Secret, kek_id: int) -> bytes:
+    hkdf = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=HKDF_SALT,
+        info=f"df/kek/v{kek_id}".encode(),
+    )
+    return hkdf.derive(_master_bytes(master_key))
+
+
+def seal(master_key: Secret, plaintext: bytes, aad: bytes, kek_id: int = CURRENT_KEK_ID) -> Sealed:
+    dek = AESGCM.generate_key(bit_length=256)
+    dek_nonce = os.urandom(12)
+    wrapped = AESGCM(derive_kek(master_key, kek_id)).encrypt(dek_nonce, dek, aad)
+    nonce = os.urandom(12)
+    ciphertext = AESGCM(dek).encrypt(nonce, plaintext, aad)
+    return Sealed(kek_id, wrapped, dek_nonce, nonce, ciphertext)
+
+
+def unseal(master_key: Secret, sealed: Sealed, aad: bytes) -> bytes:
+    try:
+        dek = AESGCM(derive_kek(master_key, sealed.kek_id)).decrypt(
+            sealed.dek_nonce, sealed.wrapped_dek, aad
+        )
+        return AESGCM(dek).decrypt(sealed.nonce, sealed.ciphertext, aad)
+    except (InvalidTag, ValueError) as exc:
+        raise DecryptError("解密失败") from exc
+
+
+def platform_aad(name: str, version: int) -> bytes:
+    return f"platform|{name}|{version}".encode()
+
+
+class MasterKeyMismatch(Exception):
+    """14 §3.6 第 9 条 `master_key_mismatch`。"""
+
+
+async def ensure_master_key_canary(
+    tx: Tx, master_key: Secret, previous: Secret | None = None, *, create_missing: bool = True
+) -> bool:
+    """首次启动写入金丝雀,之后核对。返回 True 表示本次新写入。
+
+    并发启动的多个实例:`ON CONFLICT DO NOTHING` 保证只有一份;没写进去的实例接着读出来核对。
+    核对失败只抛异常,不改库(14-12)。
+    """
+    row = await tx.fetchrow(
+        "SELECT version, kek_id, wrapped_dek, dek_nonce, nonce, ciphertext"
+        " FROM df.platform_secrets WHERE name = $1",
+        CANARY_NAME,
+    )
+    if row is None and not create_missing:
+        # 运行期(/readyz)只核对:金丝雀被删不能悄悄换成当前密钥重写,否则换错密钥也能「通过」。
+        raise MasterKeyMismatch("master_key_mismatch")
+    if row is None:
+        sealed = seal(master_key, CANARY_PLAINTEXT, platform_aad(CANARY_NAME, 1))
+        inserted = await tx.fetchval(
+            """INSERT INTO df.platform_secrets
+                 (name, version, kek_id, wrapped_dek, dek_nonce, nonce, ciphertext)
+               VALUES ($1, 1, $2, $3, $4, $5, $6)
+               ON CONFLICT (name) DO NOTHING RETURNING true""",
+            CANARY_NAME,
+            sealed.kek_id,
+            sealed.wrapped_dek,
+            sealed.dek_nonce,
+            sealed.nonce,
+            sealed.ciphertext,
+        )
+        if inserted:
+            return True
+        return await ensure_master_key_canary(tx, master_key, previous, create_missing=False)
+    stored = Sealed(
+        int(row["kek_id"]),
+        bytes(row["wrapped_dek"]),
+        bytes(row["dek_nonce"]),
+        bytes(row["nonce"]),
+        bytes(row["ciphertext"]),
+    )
+    aad = platform_aad(CANARY_NAME, int(row["version"]))
+    # 轮换期间(15 §4.5 第 2 步)金丝雀可能仍由旧主密钥包裹,直到 credential_rewrap 重新包裹。
+    for key in (master_key, previous):
+        if key is None:
+            continue
+        try:
+            if unseal(key, stored, aad) == CANARY_PLAINTEXT:
+                return False
+        except DecryptError:
+            continue
+    raise MasterKeyMismatch("master_key_mismatch")

@@ -1,7 +1,13 @@
 # 元数据库迁移
 
-- 文件:`server/migrations/NNNN_<域>.sql`(《05》§1、《14》§7.2);首版由《05》第 2–10 节的 9 个按域基线组成。
+- 文件:`server/migrations/NNNN_<域>.sql`(《05》§1、《14》§7.2);首版由《05》第 2–10 节的 9 个按域基线组成
+  (`0001_tenancy` … `0009_audit`),内容就是《05》各节 sql 代码块按顺序拼接(块间空一行),
+  `tests/migrations/test_doc_contract.py` 逐字比对;改表结构必须两边同改。`0010_enterprise.sql` 属期四,本期不建。
+- 不在基线里的两段 SQL 由执行器自带(`server/datafoundation/store/sql/`):`schema_migrations.sql`(《05》§2.2 末)
+  与 `selfcheck.sql`(《05》§11 可验证检查,全部文件执行后、提交前运行)。
 - 只前进、不改历史文件:已执行文件的 SHA-256 记在 `df.df_schema_migrations(version, sha256, applied_at, app_version)`,
   摘要不符或库版本高于程序时拒绝启动(《14》§7.2、`05:05-07`)。
-- 执行者:`df-server` 启动时以 `DF_DB_ADMIN_URL` 在咨询锁 `df_migrate` 下执行(执行器由 P1-03 建立)。
-- 本目录由 P1-02 建立为空目录;迁移文件随 P1-03 及之后的包加入。
+- 执行者:`df-server` 启动时以 `DF_DB_ADMIN_URL` 在咨询锁 `df_migrate` 下执行(`datafoundation.store.migrate`,P1-03);
+  全部待执行文件在一个事务里;`df-worker` 只核对,没到位最多等 10 分钟。
+- 前提(《14》§2.4 `01-app-role.sh`):角色 `df_app` 已建且属性合格;`GRANT df_app TO df_owner WITH INHERIT FALSE, SET TRUE`;
+  有 pgvector 时 `CREATE EXTENSION vector` 已由初始化脚本执行(没有时 0007 跳过 `ai_embeddings`)。

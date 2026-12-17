@@ -1,8 +1,393 @@
 {
+  "components": {
+    "schemas": {
+      "Me": {
+        "properties": {
+          "ai": {
+            "$ref": "#/components/schemas/MeAi"
+          },
+          "deployment": {
+            "$ref": "#/components/schemas/MeDeployment"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Features",
+            "type": "array"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/MeLimits"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/MeNotice"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
+          "session": {
+            "$ref": "#/components/schemas/MeSession"
+          },
+          "tenant": {
+            "$ref": "#/components/schemas/MeTenant"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/MeUser"
+          },
+          "versions": {
+            "$ref": "#/components/schemas/MeVersions"
+          },
+          "week_start": {
+            "enum": [
+              "monday",
+              "sunday"
+            ],
+            "title": "Week Start",
+            "type": "string"
+          },
+          "zens": {
+            "$ref": "#/components/schemas/MeZens"
+          }
+        },
+        "required": [
+          "user",
+          "tenant",
+          "features",
+          "deployment",
+          "ai",
+          "timezone",
+          "week_start",
+          "limits",
+          "zens",
+          "session",
+          "versions",
+          "notices"
+        ],
+        "title": "Me",
+        "type": "object"
+      },
+      "MeAi": {
+        "properties": {
+          "degraded": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeAiDegraded"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "provider"
+        ],
+        "title": "MeAi",
+        "type": "object"
+      },
+      "MeAiDegraded": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "MeAiDegraded",
+        "type": "object"
+      },
+      "MeDepartment": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "MeDepartment",
+        "type": "object"
+      },
+      "MeDeployment": {
+        "properties": {
+          "lake_enabled": {
+            "title": "Lake Enabled",
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "single",
+              "saas"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "phase_features": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Phase Features",
+            "type": "array"
+          },
+          "proxy_enabled": {
+            "title": "Proxy Enabled",
+            "type": "boolean"
+          },
+          "push_enabled": {
+            "title": "Push Enabled",
+            "type": "boolean"
+          },
+          "tier": {
+            "title": "Tier",
+            "type": "integer"
+          },
+          "worker": {
+            "title": "Worker",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mode",
+          "tier",
+          "worker",
+          "phase_features",
+          "lake_enabled",
+          "push_enabled",
+          "proxy_enabled"
+        ],
+        "title": "MeDeployment",
+        "type": "object"
+      },
+      "MeLimit": {
+        "properties": {
+          "max_rows": {
+            "title": "Max Rows",
+            "type": "integer"
+          },
+          "timeout_seconds": {
+            "title": "Timeout Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "timeout_seconds",
+          "max_rows"
+        ],
+        "title": "MeLimit",
+        "type": "object"
+      },
+      "MeLimits": {
+        "properties": {
+          "export": {
+            "$ref": "#/components/schemas/MeLimit"
+          },
+          "sql": {
+            "$ref": "#/components/schemas/MeLimit"
+          },
+          "web": {
+            "$ref": "#/components/schemas/MeLimit"
+          }
+        },
+        "required": [
+          "web",
+          "sql",
+          "export"
+        ],
+        "title": "MeLimits",
+        "type": "object"
+      },
+      "MeNotice": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "info",
+              "warning"
+            ],
+            "title": "Level",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "level"
+        ],
+        "title": "MeNotice",
+        "type": "object"
+      },
+      "MeSession": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "idle_timeout_seconds": {
+            "title": "Idle Timeout Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "idle_timeout_seconds",
+          "expires_at"
+        ],
+        "title": "MeSession",
+        "type": "object"
+      },
+      "MeTenant": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "MeTenant",
+        "type": "object"
+      },
+      "MeUser": {
+        "properties": {
+          "department": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeDepartment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "identity": {
+            "enum": [
+              "owner",
+              "admin",
+              "member"
+            ],
+            "title": "Identity",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "email",
+          "identity"
+        ],
+        "title": "MeUser",
+        "type": "object"
+      },
+      "MeVersions": {
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app"
+        ],
+        "title": "MeVersions",
+        "type": "object"
+      },
+      "MeZens": {
+        "properties": {
+          "web_url": {
+            "title": "Web Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "web_url"
+        ],
+        "title": "MeZens",
+        "type": "object"
+      }
+    }
+  },
   "info": {
     "title": "DataFoundation 页面接口",
     "version": "0.1.0"
   },
   "openapi": "3.1.0",
-  "paths": {}
+  "paths": {
+    "/api/v1/me": {
+      "get": {
+        "operationId": "get_me_api_v1_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Me",
+        "tags": [
+          "me"
+        ]
+      }
+    }
+  }
 }
