@@ -10,8 +10,8 @@ import pytest
 
 from datafoundation.store import migrate
 from datafoundation.store.migrate import MigrationError
-from tests.live.metadb.conftest import APP_VERSION
 from tests.support.metadb import APP_ROLE, MetaCluster, MetaDb, run
+from tests.support.metadb_fixtures import APP_VERSION
 
 pytestmark = pytest.mark.live
 

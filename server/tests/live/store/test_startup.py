@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import secrets
 from collections.abc import Iterator
 from urllib.parse import urlsplit
@@ -179,9 +181,14 @@ def test_selfcheck_reruns_on_reconnect(migrated_db: MetaDb) -> None:
             await migrated_db.super_execute(
                 "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1", name
             )
-            with pytest.raises(Exception):  # noqa: B017 — 新连接被自检拒绝,具体类型由连接池包装
-                async with db.platform() as tx:
-                    await tx.fetchval("SELECT 1")
+            # 被断开的那条连接可能还在池里:第一次取用先因断线失败,随后的取用才新建连接并触发自检。
+            for _ in range(20):
+                with contextlib.suppress(Exception):
+                    async with db.platform() as tx:
+                        await tx.fetchval("SELECT 1")
+                if fatal:
+                    break
+                await asyncio.sleep(0.05)
         finally:
             db.terminate()
             await migrated_db.super_execute(

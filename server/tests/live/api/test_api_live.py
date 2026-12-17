@@ -24,10 +24,10 @@ from datafoundation.startup import (
 )
 from datafoundation.store import Database
 from datafoundation.store import migrate as migrations
-from tests.live.metadb.conftest import APP_VERSION
 from tests.support.apptest import Client
 from tests.support.env import base_env
 from tests.support.metadb import MetaCluster, MetaDb
+from tests.support.metadb_fixtures import APP_VERSION
 from tests.support.tenants import Member, new_member, new_tenant
 
 pytestmark = pytest.mark.live

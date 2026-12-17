@@ -43,5 +43,5 @@ def test_readyz_any_failed_check_is_503_with_category() -> None:
     status, body, _ = _get("/readyz", StaticReadiness(OK | {"database": "db_unreachable"}))
     assert status == 503
     assert body["status"] == "not_ready"
-    assert body["checks"] == OK | {"database": "db_unreachable"}  # type: ignore[comparison-overlap]
+    assert body["checks"] == OK | {"database": "db_unreachable"}
     assert body["paired"] is False  # 库不可用时不读配对状态

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Callable
 from typing import Any
 
 import asyncpg
@@ -18,6 +17,7 @@ from datafoundation.store import (
 )
 from datafoundation.store.db import _SET_TENANT
 from tests.support.metadb import MetaDb, run
+from tests.support.metadb_fixtures import with_db
 from tests.support.tenants import new_tenant
 
 pytestmark = pytest.mark.live
@@ -29,14 +29,6 @@ APPEND_ONLY = (
     "ai_usage",
     "semantic_releases",
 )
-
-
-async def with_db[R](meta: MetaDb, body: Callable[[Database], Awaitable[R]]) -> R:
-    db = await Database.open(meta.app_secret, max_size=2, application_name="df-test")
-    try:
-        return await body(db)
-    finally:
-        await db.close()
 
 
 async def insert_source(db: Database, tenant_id: uuid.UUID, key: str = "erp") -> uuid.UUID:

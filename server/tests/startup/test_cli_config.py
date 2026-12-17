@@ -1,6 +1,6 @@
 """入口的启动校验(14-08、15 D-02、16-04):子进程真实退出码;输出只有变量名与原因,没有值。
 
-需要连库或看磁盘的第 7–11 条在 `tests/live/metadb/test_startup.py`。
+需要连库或看磁盘的第 7–11 条在 `tests/live/store/test_startup.py`。
 """
 
 from __future__ import annotations
