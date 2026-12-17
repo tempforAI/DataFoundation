@@ -1,5 +1,5 @@
-"""保留清理规则:任务 `retention_cleanup` 在租户事务里以 `df_app` 删可变表的过期行(05 §14.1、14 §8.4)
-。
+"""保留清理规则:任务 `retention_cleanup` 在租户事务里以 `df_app` 删可变表的过期行
+(05 §14.1、14 §8.4)。
 
 05 §14.1 把清理分成两种执行身份,这里只管第一种:
 - **`retention_cleanup` 任务**(每租户每天 04:45 业务时区,`df_app`,租户事务,RLS 生效)——本文件;
@@ -14,8 +14,7 @@
 - `source_discoveries` 每源留最近 5 批、已删除 `sources` 30 天后物理清理(P1-11);
 - `zens_jwks_keys`(不在主程序 JWKS 里 24 小时后,平台表,P1-06);期四各表(`0010_enterprise.sql`)。
 平台表(无 `tenant_id`)里按时间删的 `sso_login_states`、`df_worker_heartbeats` 在平台维护里以
-`df_app` 删
-(`PLATFORM_RULES`)。
+`df_app` 删(`PLATFORM_RULES`)。
 """
 
 from __future__ import annotations
@@ -34,7 +33,9 @@ class Rule:
 
 
 def _rule(table: str, where: str, ref: str) -> Rule:
-    # 表名与条件都是本文件常量,不拼外部输入。
+    # 表名与条件都是本文件常量,不拼外部输入。`$1 - interval` 里参数类型推不出来
+    # (Postgres 报 42883),统一显式标成 timestamptz。
+    where = where.replace("$1", "$1::timestamptz")
     return Rule(table, f"DELETE FROM df.{table} WHERE {where}", ref)  # noqa: S608
 
 

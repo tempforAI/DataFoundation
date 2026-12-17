@@ -4,9 +4,8 @@
 - `df-worker`(`role="worker"`):认领全部登记过的种类,并发 `DF_WORKER_CONCURRENCY`;每 30 秒写
   `df_worker_heartbeats`(`role='worker'`)并触碰容器存活文件(14 §8.1)。
 - `df-server` 内嵌执行器(`role="embedded"`,只在 `DF_JOBS_EMBEDDED=true` 时起,档 1):只认领 08 §2.7
-  那一行,
-  并发 1;心跳行 `role='embedded'`——`/readyz` 与 `/me` 判断「有没有 worker」只看 `role='worker'`,
-  内嵌执行器不会让页面误以为部署了 worker(上传仍返回 409 `worker_required`,06 §6)。
+  那一行,并发 1;心跳行 `role='embedded'`——`/readyz` 与 `/me` 判断「有没有 worker」只看
+  `role='worker'`,内嵌执行器不会让页面误以为部署了 worker(上传仍返回 409 `worker_required`,06 §6)。
 - 杂务循环(每 30 秒):心跳行;每小时给缺少「下一次」的租户补排维护任务(08 §2.2);到点执行平台维护。
   杂务里的元数据库错误只记日志,下一拍再试,不拖垮进程。
 

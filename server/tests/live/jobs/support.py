@@ -16,9 +16,7 @@ from tests.support.metadb import MetaDb
 
 
 def settings_for(meta: MetaDb, role: Role = Role.WORKER, **overrides: str) -> Settings:
-    return load_settings(
-        base_env(db_url=meta.app_dsn, admin_url=meta.owner_dsn, **overrides), role
-    )
+    return load_settings(base_env(db_url=meta.app_dsn, admin_url=meta.owner_dsn, **overrides), role)
 
 
 async def db_now(db: Database) -> datetime:
@@ -60,9 +58,7 @@ async def row(db: Database, tenant: UUID, job_id: UUID) -> Row:
 async def make_due(db: Database, tenant: UUID, job_id: UUID) -> None:
     """把退避后的任务提前到现在(代替等 1、5、30 分钟)。"""
     async with db.in_tenant(tenant) as tx:
-        await tx.execute(
-            "UPDATE df.df_jobs SET run_at = clock_timestamp() WHERE id = $1", job_id
-        )
+        await tx.execute("UPDATE df.df_jobs SET run_at = clock_timestamp() WHERE id = $1", job_id)
 
 
 async def expire_lease(db: Database, tenant: UUID, job_id: UUID) -> None:
