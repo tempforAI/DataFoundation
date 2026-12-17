@@ -62,8 +62,18 @@ class StartupFailed(Exception):
         self.lines = lines
 
 
-def selfcheck_failed(check: int) -> StartupFailed:
-    return StartupFailed(EXIT_SELFCHECK, [f"startup_selfcheck_failed check={check}"])
+_SELFCHECK_VAR = {1: "ZENS_*", 2: "DF_DB_URL", 3: "DF_DB_URL", 4: "DF_ZENS_URL"}
+
+
+def selfcheck_failed(check: int, reason: str = "") -> StartupFailed:
+    """16 §4.3 的日志行,加一行 14 §3.6 口径的「变量名: 失败标识」(第 7、8 条)。"""
+    code = (
+        "db_role_too_strong" if reason in ("superuser", "bypassrls") else "looks_like_zens_database"
+    )
+    return StartupFailed(
+        EXIT_SELFCHECK,
+        [f"startup_selfcheck_failed check={check}", f"{_SELFCHECK_VAR[check]}: {code}"],
+    )
 
 
 # ------------------------------------------------------------------ 第 1、2 步:环境与配置
@@ -124,7 +134,7 @@ async def open_database(settings: Settings, role: Role, hook: ConnectionSelfChec
             on_new_connection=hook,
         )
     except SelfCheckFailed as exc:
-        raise selfcheck_failed(exc.check) from None
+        raise selfcheck_failed(exc.check, exc.reason) from None
     except DatabaseUnavailable:
         raise StartupFailed(EXIT_CONFIG, ["DF_DB_URL: db_unreachable"]) from None
 

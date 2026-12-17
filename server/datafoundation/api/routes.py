@@ -13,12 +13,13 @@
 from __future__ import annotations
 
 import hmac
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.routing import APIRoute
+from starlette.routing import BaseRoute
 
 from datafoundation.api.errors import ApiError
 from datafoundation.store import DatabaseUnavailable
@@ -133,13 +134,26 @@ def current_principal(request: Request) -> Principal:
     return principal
 
 
+def _walk(routes: Sequence[BaseRoute]) -> Iterator[APIRoute]:
+    """展开路由树。FastAPI 0.16x 起 `include_router` 不再把子路由展平进 `app.routes`,而是挂一个
+    包装对象(`original_router` 指回原路由器);这里只依赖这个属性,不碰其余内部结构。
+    约定:页面路由器自带 `/api/v1` 前缀,`create_app` 包含时不再加前缀,
+    所以 `route.path` 即完整路径。"""
+    for route in routes:
+        inner = getattr(route, "original_router", None)
+        if inner is not None:
+            yield from _walk(inner.routes)
+        elif isinstance(route, APIRoute):
+            yield route
+        elif isinstance(getattr(route, "routes", None), list):
+            yield from _walk(route.routes)  # type: ignore[attr-defined]
+
+
 def validate_registry(app: FastAPI) -> int:
     """启动时核对:每条 /api/v1 路由都有合规规格;返回核对过的路由数。"""
     count = 0
-    for route in app.routes:
-        if not isinstance(route, APIRoute) or not (
-            route.path == API_PREFIX or route.path.startswith(API_PREFIX + "/")
-        ):
+    for route in _walk(app.routes):
+        if not (route.path == API_PREFIX or route.path.startswith(API_PREFIX + "/")):
             continue
         spec = getattr(route.endpoint, SPEC_ATTR, None)
         if not isinstance(spec, RouteSpec):
