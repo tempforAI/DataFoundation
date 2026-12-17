@@ -307,28 +307,35 @@ def _drop_case(r: str) -> None:
     _edit_cases(r, lambda cs, doc: doc.update(cases=[c for c in doc["cases"] if c["id"] != "health.degraded"]))
 
 
-# (要求编号, 名字, 改动, 新 VERSION, 期望通过)
+# (要求编号, 名字, 改动, 新 VERSION, 期望通过);新 VERSION 相对样例集当前版本取:
+# next = PATCH 加一,same = 不变,major = MAJOR 加一。不写死版本号,样例集每次升 PATCH 后自测照样成立。
 _SELFTEST_SPECS: list[tuple[str, str, Any, str, bool]] = [
-    ("17:17-06", "删字段 → 报错", lambda r: _edit_sample(r, _HEALTH, lambda d: d.pop("time")), "1.0.1", False),
-    ("17:17-06", "改类型 → 报错", lambda r: _edit_sample(r, _HEALTH, lambda d: d.update(time=0)), "1.0.1", False),
+    ("17:17-06", "删字段 → 报错", lambda r: _edit_sample(r, _HEALTH, lambda d: d.pop("time")), "next", False),
+    ("17:17-06", "改类型 → 报错", lambda r: _edit_sample(r, _HEALTH, lambda d: d.update(time=0)), "next", False),
     ("17:17-06", "收紧占位符 → 报错",
-     lambda r: _edit_sample(r, _HEALTH, lambda d: d.update(version="0.3.0")), "1.0.1", False),
-    ("17:17-06", "加可选字段 → 通过", _add_optional, "1.0.1", True),
+     lambda r: _edit_sample(r, _HEALTH, lambda d: d.update(version="0.3.0")), "next", False),
+    ("17:17-06", "加可选字段 → 通过", _add_optional, "next", True),
     ("17:17-06", "加未标可选的字段 → 报错",
-     lambda r: _edit_sample(r, _HEALTH, lambda d: d.update(uptime_seconds="{{int}}")), "1.0.1", False),
+     lambda r: _edit_sample(r, _HEALTH, lambda d: d.update(uptime_seconds="{{int}}")), "next", False),
     ("17:17-06", "改键名 → 报错",
-     lambda r: _edit_sample(r, _HEALTH, lambda d: d.update(timestamp=d.pop("time"))), "1.0.1", False),
+     lambda r: _edit_sample(r, _HEALTH, lambda d: d.update(timestamp=d.pop("time"))), "next", False),
     ("17:17-06", "枚举数组追加取值 → 通过",
-     lambda r: _edit_sample(r, _MANI, lambda d: d["scopes"].append("notify.send")), "1.0.1", True),
+     lambda r: _edit_sample(r, _MANI, lambda d: d["scopes"].append("notify.send")), "next", True),
     ("17:17-06", "枚举数组删取值 → 报错",
-     lambda r: _edit_sample(r, _MANI, lambda d: d["scopes"].remove("app.menu")), "1.0.1", False),
-    ("17:17-06", "错误码的 HTTP 状态改变 → 报错", _bad_status, "1.0.1", False),
-    ("17:17-06", "删用例 → 报错", _drop_case, "1.0.1", False),
-    ("17:17-06", "删文件 → 报错", lambda r: os.remove(os.path.join(r, _PAIR)), "1.0.1", False),
-    ("17:17-06", "有改动但 VERSION 没升 → 报错", _add_optional, "1.0.0", False),
-    ("17:17-06", "无改动 → 通过", lambda r: None, "1.0.0", True),
-    ("17:17-06", "MAJOR 不同 → 不比、通过", lambda r: _edit_sample(r, _HEALTH, lambda d: d.pop("time")), "2.0.0", True),
+     lambda r: _edit_sample(r, _MANI, lambda d: d["scopes"].remove("app.menu")), "next", False),
+    ("17:17-06", "错误码的 HTTP 状态改变 → 报错", _bad_status, "next", False),
+    ("17:17-06", "删用例 → 报错", _drop_case, "next", False),
+    ("17:17-06", "删文件 → 报错", lambda r: os.remove(os.path.join(r, _PAIR)), "next", False),
+    ("17:17-06", "有改动但 VERSION 没升 → 报错", _add_optional, "same", False),
+    ("17:17-06", "无改动 → 通过", lambda r: None, "same", True),
+    ("17:17-06", "MAJOR 不同 → 不比、通过", lambda r: _edit_sample(r, _HEALTH, lambda d: d.pop("time")), "major", True),
 ]
+
+
+def _derive(base: str, how: str) -> str:
+    """自测用的新版本号:相对当前 VERSION 推算(见 _SELFTEST_SPECS 的说明)。"""
+    major, minor, patch = (int(x) for x in base.split("."))
+    return {"next": f"{major}.{minor}.{patch + 1}", "same": base, "major": f"{major + 1}.0.0"}[how]
 
 
 def _selftest_case(root: str, req: str, name: str, mutate: Any, version: str, want_ok: bool) -> tuple:
@@ -336,7 +343,7 @@ def _selftest_case(root: str, req: str, name: str, mutate: Any, version: str, wa
         new = os.path.join(tmp, "new")
         shutil.copytree(root, new, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         mutate(new)
-        _bump(new, version)
+        _bump(new, _derive(V.read_version(root), version))
         _, probs = compare_sets(SampleSet(root), SampleSet(new))
     return req, name, (not probs) == want_ok, probs or ["没有报出问题"]
 
@@ -382,7 +389,7 @@ def _selftest_git(root: str) -> tuple:
         if clean:
             problems.append(f"未改动却报错: {clean[:3]}")
         _edit_sample(dest, _HEALTH, lambda d: d.pop("time"))
-        _bump(dest, "1.0.1")
+        _bump(dest, _derive(V.read_version(root), "next"))
         _, dirty = check_git(dest, "HEAD")
         if not dirty:
             problems.append("删键没有被报出")

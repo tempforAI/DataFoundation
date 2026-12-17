@@ -89,7 +89,8 @@ def manifest_problems(root: str) -> list[str]:
     path = os.path.join(root, MANIFEST)
     if not os.path.exists(path):
         return [f"缺少 {MANIFEST}"]
-    want = _parse_manifest(open(path, encoding="utf-8").read())
+    with open(path, encoding="utf-8") as fh:
+        want = _parse_manifest(fh.read())
     have = _parse_manifest(manifest_text(root))
     probs = [f"摘要不符: {rel}" for rel in sorted(set(want) & set(have)) if want[rel] != have[rel]]
     probs += [f"清单里有但文件不存在: {rel}" for rel in sorted(set(want) - set(have))]

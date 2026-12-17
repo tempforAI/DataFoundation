@@ -3,7 +3,7 @@
 《17》§5.1 的「样例主程序桩」:按《03》协议扮演 ZenS 主程序,给数据基座的单元、集成、协议用例与
 端到端演练当对端。实现只用标准库(纯 Python Ed25519,`ed25519.py` 按 RFC 8032),报文以
 `contract-tests/` v1.0 样例为准——`tests/contract/test_zens_stub_contract.py` 把 zens 侧
-129 个用例全部跑过(0 失败 0 未覆盖),这是 17:17-08「桩响应全部通过 contract-tests」的证据。
+140 个用例全部跑过(0 失败 0 未覆盖),这是 17:17-08「桩响应全部通过 contract-tests」的证据。
 
 **只用于测试。** 桩不进任何正式装配路径(17 §5.3、16:SEP-1.8):产品代码不得 import
 `tests.*`,正式编排里不得出现 `/_stub/`;架构守卫 `test-facility` 带反例守着这条线
@@ -108,6 +108,7 @@ API 监听上请求 `/_stub/*` 一律 404(与真主程序一致)。
 | `POST/GET/DELETE /_stub/faults` | 故障注入:`{route, kind: timeout\|status\|rate_limit\|slow, status, seconds, retry_after, remaining}`;`route` 为路由名或 `*` |
 | `GET/DELETE /_stub/requests` | 请求记录:`seq, at, method, path, route, client_ip, batch_size, retry_after_respected, status` |
 | `GET /_stub/outbound` | 桩主动外呼的记录(令牌只记解出的头与声明,不记原文)与收到的 tools/changed |
+| `GET /_stub/inbox` | 扩展投进来的站内通知(03 §11):每个收件人一条 `tenant_id, user_id, kind, source_key, installation_id, title, body, entry, path, at`;装载(replace)与复位时清空 |
 | `POST /_stub/tokens` | 签发任意令牌:`kind: sa\|user\|id\|call`,可改 `header`、`claims`、`remove`、`lifetime`、`flip_signature_byte` |
 | `POST /_stub/proposals/expire` | 把变更单到期时刻拨到现在 |
 | `POST /_stub/launch` | 菜单启动地址(`initiate_login_uri?iss&client_id&target_link_uri`) |
@@ -115,7 +116,7 @@ API 监听上请求 `/_stub/*` 一律 404(与真主程序一致)。
 
 路由名(故障注入、请求记录用):`pair` `manifest_update` `secret_rotate` `installations` `token`
 `jwks` `userinfo` `authorize` `tools_changed` `org_snapshot` `org_version` `ontology`
-`ontology_version` `records` `changes` `authz_visible` `upsert`;不认识的路径记为 `unknown`。
+`ontology_version` `records` `changes` `authz_visible` `upsert` `notifications`;不认识的路径记为 `unknown`。
 
 故障语义:`timeout` = 睡 `seconds`(缺省 30)后断开、不回应;`status` = 回 `status`(503 →
 `service_unavailable`,其它 → `internal_error`);`rate_limit` = 429 + `Retry-After`;`slow` = 先睡
@@ -132,7 +133,11 @@ API 监听上请求 `/_stub/*` 一律 404(与真主程序一致)。
 - 【假设】records 列表 `limit` 缺省 50、范围 1–200(03 §7.3 未写缺省值)。
 - 【假设】本体文档裁剪按 `object_types[].key`、`properties[].key`、`link_types[].source/target`
   的键名(主程序契约§4.9.1 的完整结构由主程序维护,桩只认这些键)。
-- **三、四期端点不实现**:通知、事件订阅等(03 §10 以后)不在桩里。
+- **站内通知(03 §11,期三)只实现投递接口**:`POST /api/v1/open/notifications` 的形状、字段规则、收件人解析
+  (含下级部门;停用成员、服务账号不收)、去重与每安装每分钟 60 次限流;收件箱读取(`app` 键)与
+  `ext_access_log` 留痕不实现,投递结果经 `/_stub/inbox` 查。桩成员没有「外部用户」一类,03 §11.8 的
+  「外部用户不收」不模拟。
+- **四期端点不实现**:事件订阅(03 §12)不在桩里。
 - **没有自动重查调度**:执行回应 running 后不自动轮询,由用例调 `/_stub/calls/poll`。
 - 【假设】外呼连接失败(拒绝连接)在配对探活里按 `timeout` 报(03 §4.3 只列 timeout/denied/
   http_status/bad_body)。

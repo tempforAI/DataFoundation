@@ -284,6 +284,11 @@ def outbound(stub: ZensStub, request: Request, params: dict[str, str]) -> Respon
     return ok({"items": copy.deepcopy(stub.calls), "notifications": list(stub.notifications)})
 
 
+def inbox(stub: ZensStub, request: Request, params: dict[str, str]) -> Response:
+    """扩展投进来的站内通知(03 §11;每人一条,含 source_key 与 user_id)。"""
+    return ok({"items": copy.deepcopy(stub.inbox)})
+
+
 # ---------------------------------------------------------------- 签发任意令牌
 
 
@@ -419,6 +424,7 @@ CONTROL_ROUTES = [
     route("requests", "GET", "/_stub/requests", requests),
     route("clear_requests", "DELETE", "/_stub/requests", clear_requests),
     route("outbound", "GET", "/_stub/outbound", outbound),
+    route("inbox", "GET", "/_stub/inbox", inbox),
     route("forge", "POST", "/_stub/tokens", forge),
     route("expire_proposal", "POST", "/_stub/proposals/expire", expire_proposal),
     route("call_catalog", "POST", "/_stub/calls/catalog", call_catalog, locked=False),

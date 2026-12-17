@@ -135,6 +135,18 @@ def c_upsert_request(case: Msg, msg: Msg) -> Msg:
     )
 
 
+def c_notify_request(case: Msg, msg: Msg) -> Msg:
+    s = sc.notify_scenario()
+    resp = s.call("POST", "/api/v1/open/notifications", msg["body"], s.bearer(s.sa_token()))
+    out = _verdict(resp, ok=(202,))
+    details = out.get("detail")
+    if isinstance(details, list):
+        # 422 validation_failed 的 details 是 [{field, message}];
+        # 结论里按字段名列出,对上用例的 reject_detail.field
+        out["detail"] = {"field": [d.get("field") for d in details if isinstance(d, dict)]}
+    return out
+
+
 def c_tools_changed(case: Msg, msg: Msg) -> Msg:
     s = sc.Scenario()
     return _verdict(
@@ -267,6 +279,7 @@ CONSUMERS: list[tuple[str, Callable[[Msg, Msg], Msg]]] = [
     ("open-read.authz-visible.", c_visible_request),
     ("record-upsert.request", c_upsert_request),
     ("mcp.tools-changed.request", c_tools_changed),
+    ("notify.request", c_notify_request),
     ("mcp.initialize.response", c_initialize),
     ("mcp.tools-list.", c_tools_list),
     ("mcp.tools-call.", c_tool_result),

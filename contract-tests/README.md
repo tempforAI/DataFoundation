@@ -14,7 +14,7 @@ README.md              本文件
 VERSION                样例集版本 MAJOR.MINOR.PATCH(前两位 = 协议版本,PATCH = 样例修订序号)
 MANIFEST.sha256        除自身外全部文件的 SHA-256(副本完整性的依据)
 cases.json             用例索引
-v1.0/                  协议 1.0 的样例(registry identity open-read record-upsert mcp actions health errors headers)
+v1.0/                  协议 1.0 的样例(registry identity open-read record-upsert mcp actions health errors headers notify)
 tools/validate.py      运行器与检查命令(结构检查、摘要清单、比较、实例化、按一方身份跑全部用例、自测)
 tools/matcher.py       匹配器核心(validate.py 与 check_compat.py 共用)
 tools/matcher-vectors.json  匹配器自测向量:两侧的匹配器实现必须给出相同结论与相同的不匹配路径
@@ -59,7 +59,7 @@ python3 tools/export.py --dest DIR [--replace]   # 导出副本;--self-test 自�
 | `kind` | 否 | `body`(缺省)、`query`(查询参数以 JSON 对象表示)、`jose`(JOSE 头)、`claims`(令牌载荷)、`headers`(样例本身是「头名 → 正则」) |
 | `unordered` | 否 | 按多重集合比较的路径(见匹配规则 2) |
 | `optional` | 否 | 可以缺席的键的路径(见匹配规则 3);同一 MAJOR 内新增的键必须列在这里 |
-| `no_inject` | 否 | 不做未知字段注入的子树:键本身就是数据的开放映射(工具参数、JSON Schema、记录属性) |
+| `no_inject` | 否 | 不做未知字段注入的子树:键本身就是数据的开放映射(工具参数、JSON Schema、记录属性);写 `""`(根)= 整份不注入,只用于「拒绝未知键」的请求的反例(见匹配规则 5) |
 | `values` | 否 | 实例化时按精确路径给定的值(例如令牌载荷里 `cid` 与 `aud` 末项必须相同、预览的过期时间要落在规定窗口内) |
 | `context` | 否 | 消费方判定需要的环境:`now`、`web_origin`、`granted_scopes`、`mode`、`op`、`previous`;`header_examples` 是满足 `headers` 正则的示例值(参考实现与消费方用) |
 | `group` / `doc` / `note` | 否 | 分组、协议依据小节、说明 |
@@ -92,7 +92,7 @@ python3 tools/export.py --dest DIR [--replace]   # 导出副本;--self-test 自�
 
 4. **消费方容忍与未知字段注入**。消费方解析样例(占位符先按确定的示例值实例化)后结论必须符合用例。运行器另外自动做**未知字段注入**:在报文每一层对象里加入键 `x_contract_unknown`(值 `"unknown"`,`no_inject` 命中的子树除外)再喂一次,结论必须不变。**请求严格的例外**:`strict_request` 为真的请求反过来检验,注入后消费方必须拒绝,且错误码等于 `strict_reject_code`。
 
-5. **反例**。`expect_reject` 的样例,消费方必须拒绝,结论码等于 `reject_code`;`reject_detail` 的每个键在结论的 `detail` 里:实际值是数组时须包含期望值,否则须相等。反例注入未知字段后同样必须以相同原因拒绝。
+5. **反例**。`expect_reject` 的样例,消费方必须拒绝,结论码等于 `reject_code`;`reject_detail` 的每个键在结论的 `detail` 里:实际值是数组时须包含期望值,否则须相等。反例注入未知字段后同样必须以相同原因拒绝。例外:「拒绝未知键」的请求(同一接口的正例标了 `strict_request`)的反例标 `no_inject: [""]`、整份不注入——注入后消费方会先以 `strict_reject_code` 拒绝,反例要检验的那条字段规则轮不到;未知键由正例的请求严格例外检验。
 
 6. **请求头与状态码**。`headers` 列出的名字必须出现(名字不区分大小写),值按给出的正则**整串**匹配;实际多出的头不管。正则只许用 RE2 与 Python 共有的写法(没有前后瞻、反向引用、`\A`、`\Z`)。`http_status` 必须相等。
 

@@ -333,6 +333,18 @@ def p_errors(case: Msg) -> Msg:
     return _msg(s.call("GET", path, None, s.bearer(token)))
 
 
+def p_notify(case: Msg) -> Msg:
+    """站内通知(03 §11.3):合格投递 202;入口键不存在 422;令牌没有 notify.send 403。"""
+    s = sc.notify_scenario()
+    body = sc.notify_request()
+    token = s.sa_token()
+    if case["id"].endswith("validation_failed"):
+        body["entry"] = "no_such_entry"
+    elif case["id"].endswith("permission_denied"):
+        token = s.sa_token("records.read")
+    return _msg(s.call("POST", "/api/v1/open/notifications", body, s.bearer(token)))
+
+
 # ---------------------------------------------------------------- 生产方:桩调扩展
 
 
@@ -382,6 +394,7 @@ PRODUCERS: list[tuple[str, Callable[[Msg], Msg]]] = [
     ("open-read.authz-visible.", p_visible),
     ("record-upsert.", p_upsert),
     ("errors.zens.", p_errors),
+    ("notify.", p_notify),
     ("mcp.", p_mcp_request),
     ("actions.", p_mcp_request),
     ("headers.zens-to-ext", p_mcp_request),
