@@ -616,6 +616,70 @@ class TenantSettingGuard(Guard):
         ]
 
 
+# -------------------------------------------- 10 测试设施不进生产装配路径
+
+# 测试设施(P1-04)的模块名片段与控制面路径;生产代码里出现任何一个都说明有人把桩接进了产品
+TEST_FACILITY_MODULES = ("zens_stub", "faultproxy", "mock_apis", "customer_system", "httpkit")
+TEST_FACILITY_STRINGS = (
+    "/_stub/",
+    "/_proxy/",
+    "tests/stubs",
+    "tests/fixtures",
+    "tests.stubs",
+    "tests.fixtures",
+    "scripts/drill",
+    "faultproxy",
+    "zens_stub",
+)
+
+
+class TestFacilityGuard(Guard):
+    __test__ = False  # 名字以 Test 开头,别让 pytest 当成用例类收集
+
+    id = "test-facility"
+    refs = ("17 §5.3", "17 §5.1")
+    description = (
+        "样例主程序桩、夹具服务、数据生成器与故障代理只在测试与联调里用:生产代码不导入它们,"
+        "不引用桩与故障代理的控制路径(/_stub/、/_proxy/),也不按路径或模块名去拉起它们"
+    )
+
+    def check(self, path: str, tree: ast.Module) -> list[Violation]:
+        found: list[Violation] = []
+        for line, name in imported_modules(tree):
+            parts = name.split(".")
+            if (
+                parts[0] == "tests"
+                or name.startswith("scripts.drill")
+                or any(p in TEST_FACILITY_MODULES for p in parts)
+            ):
+                found.append(self.violation(path, line, f"生产代码导入测试设施 {name}"))
+        for line, value in string_constants(tree):
+            hit = next((m for m in TEST_FACILITY_STRINGS if m in value), None)
+            if hit is not None:
+                found.append(self.violation(path, line, f"生产代码引用测试设施 {hit!r}"))
+        return found
+
+    def counterexamples(self) -> list[Sample]:
+        return [
+            Sample(
+                "datafoundation/bridge/client.py", "from tests.stubs.zens_stub import ZensStub\n"
+            ),
+            Sample(
+                "datafoundation/connect/http.py", "from tests.fixtures.mock_apis import build\n"
+            ),
+            Sample("datafoundation/jobs/drill.py", "import scripts.drill.faultproxy as fp\n"),
+            Sample("datafoundation/bridge/admin.py", "RESET = '/_stub/reset'\n"),
+            Sample("datafoundation/jobs/x.py", "CMD = ['python', '-m', 'tests.stubs.zens_stub']\n"),
+            Sample("datafoundation/api/health.py", "PROXY = 'http://127.0.0.1:9/_proxy/mode'\n"),
+        ]
+
+    def allowed_examples(self) -> list[Sample]:
+        return [
+            Sample("datafoundation/bridge/client.py", "TOKEN = '/api/v1/oauth/token'\n"),
+            Sample("datafoundation/connect/http.py", "STUB_COLUMNS = ['stub_name']\n"),
+        ]
+
+
 GUARDS: tuple[Guard, ...] = (
     DuckdbConnectGuard(),
     PostgresConnectGuard(),
@@ -626,6 +690,7 @@ GUARDS: tuple[Guard, ...] = (
     SystemClockGuard(),
     RequestIdGuard(),
     TenantSettingGuard(),
+    TestFacilityGuard(),
 )
 
 

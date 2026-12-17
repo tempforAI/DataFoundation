@@ -1,0 +1,24 @@
+{
+  "lines": [
+    {"name": "一号线", "planned_hours": 16},
+    {"name": "二号线", "planned_hours": 20},
+    {"name": "三号线", "planned_hours": 8}
+  ],
+  "workshops": ["车间A", "车间B", "车间C", "车间D"],
+  "equipment_categories": [
+    {"name": "数控机床", "model_prefix": "CNC"},
+    {"name": "注塑机", "model_prefix": "IMM"},
+    {"name": "空压机", "model_prefix": "AC"},
+    {"name": "输送线", "model_prefix": "CV"},
+    {"name": "机器人", "model_prefix": "RB"},
+    {"name": "冲压机", "model_prefix": "PR"}
+  ],
+  "order_types": [
+    {"name": "故障维修", "share": 0.70},
+    {"name": "计划维修", "share": 0.18},
+    {"name": "巡检整改", "share": 0.12}
+  ],
+  "fault_types": ["机械磨损", "电气故障", "液压泄漏", "过热", "传感器失灵", "润滑不良", "软件故障", "异响振动"],
+  "plan_types": ["日常保养", "一级保养", "二级保养", "润滑", "点检"],
+  "metrics": ["temperature", "vibration"]
+}
