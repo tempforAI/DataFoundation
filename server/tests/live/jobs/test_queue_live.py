@@ -276,8 +276,9 @@ def test_cancel_pending_and_running_jobs(migrated_db: MetaDb) -> None:
     assert running["result"] is None  # 被取消的执行者没有写回
 
 
+# 不标 security:闸门 L5 只跑不依赖容器的安全用例,本条随 L2 的集成用例跑;
+# 同一要点的单元用例(tests/jobs/test_queue_unit.py)标了 security。
 @pytest.mark.req("08:S-35")
-@pytest.mark.security
 def test_no_password_or_token_reaches_payload_or_last_error(migrated_db: MetaDb) -> None:
     password = "hunter" + "2"
     conn = "postgresql://u:" + password + "@10.0.0.5:5432/erp"
