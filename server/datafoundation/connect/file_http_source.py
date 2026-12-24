@@ -25,6 +25,7 @@ from datafoundation.connect.egress import (
     policy_from_settings,
 )
 from datafoundation.connect.http.credentials import seal_slots, unseal_slots
+from datafoundation.connect.http.datasets import register_endpoints
 from datafoundation.connect.http.reader import Reader
 from datafoundation.connect.http.spec import validate_spec
 from datafoundation.connect.http.transport import HttpFailure, checked_url, origin
@@ -40,6 +41,7 @@ from datafoundation.connect.service import (
     _active,
     _feature,
     _fingerprint,
+    _impact,
     _row,
 )
 from datafoundation.connect.source import _RESERVED
@@ -222,6 +224,85 @@ class FileHttpSources:
             )
             return await self._sources._view(tx, principal, source)
 
+    async def disable_http(
+        self, principal: Principal, source: UUID, impact_digest: str
+    ) -> SourceView:
+        """Reversible HTTP-only pause after explicit current impact confirmation."""
+        async with self.db.in_tenant(principal.tenant_id) as tx:
+            await self._sources._permission(tx, principal, source, manage=True)
+            row = await _row(tx, source, locked=True)
+            if row["type"] != "http_api" or row["lifecycle"] != "enabled":
+                raise SourceConflict("source_state_invalid")
+            impact = await _impact(tx, source)
+            if impact.digest != impact_digest:
+                raise SourceConflict("impact_changed")
+            if await tx.fetchval(
+                """SELECT EXISTS(SELECT 1 FROM df.actions WHERE source_id=$1
+                    UNION ALL SELECT 1 FROM df.df_jobs WHERE target_id=$1
+                    AND status IN ('pending','running'))""",
+                source,
+            ):
+                raise SourceConflict("source_in_use")
+            await tx.execute(
+                "UPDATE df.sources SET lifecycle='disabled',updated_at=clock_timestamp() "
+                "WHERE id=$1",
+                source,
+            )
+            await self._sources._audit(
+                tx, principal, source, "source.disable", impact_digest=impact.digest
+            )
+            return await self._sources._view(tx, principal, source)
+
+    async def update_http_config(
+        self, principal: Principal, source: UUID, expected_version: int, config: dict[str, Any]
+    ) -> SourceView:
+        """Disabled/draft HTTP declarations only. Existing credentials never rebound."""
+        validate_spec(config)
+        async with self.db.in_tenant(principal.tenant_id) as tx:
+            await self._sources._permission(tx, principal, source, manage=True)
+            row = await _row(tx, source)
+            if row["type"] != "http_api" or row["lifecycle"] not in ("draft", "disabled"):
+                raise SourceConflict("source_state_invalid")
+            if row["config_version"] != expected_version:
+                raise SourceConflict("source_version_conflict")
+            current = json.loads(row["config"])
+            if (
+                _expected_slots(current) != _expected_slots(config)
+                or current["auth"] != config["auth"]
+            ):
+                raise SourceConflict("credential_missing")
+            policy = await self._policy(tx)
+            fingerprint = _fingerprint(row)
+        addresses = [config["base_url"]]
+        if config["auth"]["type"] == "oauth2_client_credentials":
+            addresses.append(config["auth"]["token_url"])
+        for address in addresses:
+            _, host, port = origin(checked_url(address))
+            try:
+                await pin_target(policy, host, port)
+            except EgressDenied as exc:
+                if exc.category != "dns_failed":
+                    raise
+        async with self.db.in_tenant(principal.tenant_id) as tx:
+            await self._sources._permission(tx, principal, source, manage=True)
+            found = await _row(tx, source, locked=True)
+            if _fingerprint(found) != fingerprint or found["lifecycle"] != row["lifecycle"]:
+                raise SourceConflict("source_version_conflict")
+            if await self._policy(tx) != policy:
+                raise SourceConflict("source_version_conflict")
+            if current != config:
+                await tx.execute(
+                    """UPDATE df.sources SET config=$2::jsonb,config_version=config_version+1,
+                       discovery_status=CASE WHEN discovery_status='succeeded' THEN 'stale'
+                         ELSE discovery_status END,updated_at=clock_timestamp() WHERE id=$1""",
+                    source,
+                    json.dumps(config),
+                )
+                await self._sources._audit(
+                    tx, principal, source, "source.update", config_changed=True
+                )
+            return await self._sources._view(tx, principal, source)
+
     async def replace_http_slots(
         self, principal: Principal, source: UUID, expected_version: int, slots: dict[str, Secret]
     ) -> SourceView:
@@ -366,60 +447,8 @@ class FileHttpSources:
                     self.settings.master_key,
                     config,
                 )
-                # Register only declarations; the gateway still explicitly
-                # denies direct API dataset querying until its adapter lands.
-                for ep in config.get("read_endpoints", []):
-                    if not ep.get("as_dataset", True):
-                        continue
-                    required = bool(ep.get("params", {}).get("required"))
-                    dataset = await tx.fetchval(
-                        """INSERT INTO df.datasets(tenant_id,space,name,kind,origin,source_id,
-                            physical,
-                            label,primary_key,api_has_required_params,owner_id,created_by)
-                        VALUES($1,$2,$3,'api','endpoint',$4,$5::jsonb,$6,$7,$8,$9,$9)
-                        ON CONFLICT(tenant_id,space,name) DO NOTHING RETURNING id""",
-                        principal.tenant_id,
-                        row["key"],
-                        ep["key"],
-                        source,
-                        json.dumps({"endpoint": ep["key"]}),
-                        ep["name"],
-                        ep.get("primary_key", []),
-                        required,
-                        principal.user_id,
-                    )
-                    if dataset is None:
-                        existing = await tx.fetchval(
-                            """SELECT id FROM df.datasets WHERE space=$1 AND name=$2
-                                AND kind='api' AND source_id=$3 AND physical->>'endpoint'=$2""",
-                            row["key"],
-                            ep["key"],
-                            source,
-                        )
-                        if existing is None:
-                            raise SourceConflict("dataset_name_taken")
-                        continue
-                    for ordinal, field in enumerate(ep.get("fields", []), 1):
-                        kind = field["type"]
-                        logical = (
-                            f"decimal(38,{field.get('scale', 10)})" if kind == "decimal" else kind
-                        )
-                        native = logical.upper() if kind != "string" else "VARCHAR"
-                        await tx.execute(
-                            """INSERT INTO df.dataset_columns(tenant_id,dataset_id,ordinal,name,
-                                label,logical_type,engine_type,sensitivity_pending)
-                            VALUES($1,$2,$3,$4,$5,$6,$7,true)""",
-                            principal.tenant_id,
-                            dataset,
-                            ordinal,
-                            field["name"],
-                            field.get("label", ""),
-                            logical,
-                            native,
-                        )
-                await tx.execute(
-                    "UPDATE df.tenants SET policy_version=policy_version+1 WHERE id=$1",
-                    principal.tenant_id,
+                await register_endpoints(
+                    tx, principal.tenant_id, source, principal.user_id, row, config
                 )
             else:
                 raise SourceConflict("source_type_unsupported")

@@ -231,7 +231,7 @@ class GatewayError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def _parse_single(sql: str) -> exp.Expression:
+def _parse_single(sql: str, *, result_ctes: frozenset[str] = frozenset()) -> exp.Expression:
     if not isinstance(sql, str):
         raise GatewayError("syntax_error", "SQL 必须是字符串")
     if len(sql) > MAX_SQL_CHARS:
@@ -274,7 +274,17 @@ def _parse_single(sql: str) -> exp.Expression:
         root = root.this
     if type(root) not in ALLOWED_ROOTS:
         raise GatewayError("statement_not_allowed", f"只允许只读查询,收到 {type(root).__name__}")
+    if result_ctes:
+        if any(not re.fullmatch(r"__df_result_r(?:[1-9]|1[0-9]|20)", name) for name in result_ctes):
+            raise GatewayError("internal_error", "invalid generated result names")
+        with_ = root.args.get("with_")
+        if not isinstance(with_, exp.With) or not result_ctes <= {
+            cte.alias.lower() for cte in with_.expressions
+        }:
+            raise GatewayError("internal_error", "generated result CTE unavailable")
     for identifier in root.find_all(exp.Identifier):
+        if identifier.name.lower() in result_ctes:
+            continue
         if (
             identifier.name.lower().startswith(("__df_", "__cte_", "__vis_", "__pull_"))
             or identifier.name.lower() == "__src"

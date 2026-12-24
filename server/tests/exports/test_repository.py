@@ -77,6 +77,7 @@ class TokenTx(MemoryTx):
         self.deny = False
         self.set_stale_after_consume = False
         self.version = 1
+        self.format = "csv"
 
     async def fetchrow(self, sql: str, *args: Any) -> Any:
         if "UPDATE df.exports" not in sql:
@@ -84,6 +85,7 @@ class TokenTx(MemoryTx):
         if self.deny:
             return None
         row = dict(
+            format=self.format,
             file_path=self.artifact.relative,
             byte_size=self.artifact.bytes,
             file_sha256=self.artifact.sha256,
@@ -168,3 +170,35 @@ async def test_cancel_during_native_file_verification_closes_late_handle(
             break
         await asyncio.sleep(0.01)
     assert handle.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.security
+@pytest.mark.req("15:V-27")
+async def test_xlsx_token_format_binding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from zipfile import ZipFile
+
+    from datafoundation.gateway.exports.xlsx import write_xlsx
+
+    artifact = write_xlsx(tmp_path, TENANT, ["a"], [(1,)])
+    tx = TokenTx(artifact)
+    db = cast(Database, MemoryDB(tx))
+
+    async def policy(*args: Any) -> Snapshot:
+        return Snapshot(
+            PolicyPrincipal(TENANT, "member", "sql", USER, authz_version=1, policy_version=1),
+            (GRANT,),
+            (DS,),
+        )
+
+    monkeypatch.setattr(repository, "load_snapshot_tx", policy)
+    eid = uuid4()
+    with pytest.raises(repository.ExportNotFound):
+        await repository.issue_download(db, tmp_path, P, eid)
+    tx.format = "xlsx"
+    link = await repository.issue_download(db, tmp_path, P, eid)
+    result = await repository.consume_download_file(db, tmp_path, P, eid, link.token)
+    assert result.format == "xlsx"
+    with result.stream:
+        with ZipFile(result.stream) as zip:
+            assert "xl/worksheets/sheet1.xml" in zip.namelist()

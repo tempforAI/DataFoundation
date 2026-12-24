@@ -462,6 +462,490 @@
         "title": "Body",
         "type": "object"
       },
+      "ColumnChange": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm_sensitivity": {
+            "default": false,
+            "title": "Confirm Sensitivity",
+            "type": "boolean"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 50,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "mask_fn": {
+            "anyOf": [
+              {
+                "enum": [
+                  "mask_phone",
+                  "mask_email",
+                  "mask_id",
+                  "mask_bank",
+                  "mask_name",
+                  "mask_address",
+                  "mask_money_band",
+                  "mask_year",
+                  "mask_text",
+                  "mask_null"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mask Fn"
+          },
+          "name": {
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "semantic_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "money",
+                  "quantity",
+                  "percent",
+                  "duration",
+                  "time",
+                  "level",
+                  "category",
+                  "person",
+                  "org",
+                  "place",
+                  "code",
+                  "name",
+                  "phone",
+                  "email",
+                  "id_card",
+                  "bank",
+                  "text",
+                  "file"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Semantic Type"
+          },
+          "sensitivity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "public",
+                  "internal",
+                  "masked",
+                  "secret"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensitivity"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ColumnChange",
+        "type": "object"
+      },
+      "ColumnOut": {
+        "properties": {
+          "deprecated": {
+            "title": "Deprecated",
+            "type": "boolean"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "engine_type": {
+            "title": "Engine Type",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_system": {
+            "title": "Is System",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "logical_type": {
+            "title": "Logical Type",
+            "type": "string"
+          },
+          "mask_fn": {
+            "anyOf": [
+              {
+                "enum": [
+                  "mask_phone",
+                  "mask_email",
+                  "mask_id",
+                  "mask_bank",
+                  "mask_name",
+                  "mask_address",
+                  "mask_money_band",
+                  "mask_year",
+                  "mask_text",
+                  "mask_null"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mask Fn"
+          },
+          "my_rule": {
+            "enum": [
+              "visible",
+              "mask"
+            ],
+            "title": "My Rule",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "nullable": {
+            "title": "Nullable",
+            "type": "boolean"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "boolean"
+          },
+          "semantic_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "money",
+                  "quantity",
+                  "percent",
+                  "duration",
+                  "time",
+                  "level",
+                  "category",
+                  "person",
+                  "org",
+                  "place",
+                  "code",
+                  "name",
+                  "phone",
+                  "email",
+                  "id_card",
+                  "bank",
+                  "text",
+                  "file"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Semantic Type"
+          },
+          "sensitivity": {
+            "enum": [
+              "public",
+              "internal",
+              "masked",
+              "secret"
+            ],
+            "title": "Sensitivity",
+            "type": "string"
+          },
+          "sensitivity_auto_raised": {
+            "title": "Sensitivity Auto Raised",
+            "type": "boolean"
+          },
+          "sensitivity_pending": {
+            "title": "Sensitivity Pending",
+            "type": "boolean"
+          },
+          "suspected_credential": {
+            "title": "Suspected Credential",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "label",
+          "logical_type",
+          "engine_type",
+          "nullable",
+          "semantic_type",
+          "sensitivity",
+          "sensitivity_pending",
+          "sensitivity_auto_raised",
+          "mask_fn",
+          "description",
+          "is_system",
+          "suspected_credential",
+          "deprecated",
+          "removed",
+          "my_rule"
+        ],
+        "title": "ColumnOut",
+        "type": "object"
+      },
+      "ColumnsBody": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/ColumnChange"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Columns",
+            "type": "array"
+          },
+          "source_config_version": {
+            "minimum": 1.0,
+            "title": "Source Config Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "columns",
+          "source_config_version"
+        ],
+        "title": "ColumnsBody",
+        "type": "object"
+      },
+      "ColumnsOut": {
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/ColumnOut"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "source_config_version": {
+            "title": "Source Config Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "columns",
+          "source_config_version"
+        ],
+        "title": "ColumnsOut",
+        "type": "object"
+      },
+      "DatasetOut": {
+        "properties": {
+          "api_only": {
+            "title": "Api Only",
+            "type": "boolean"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/ColumnOut"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/Freshness"
+          },
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "api",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "large_table": {
+            "title": "Large Table",
+            "type": "boolean"
+          },
+          "my_actions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "My Actions",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "const": "endpoint",
+            "title": "Origin",
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/MemberOut"
+          },
+          "primary_key": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Primary Key",
+            "type": "array"
+          },
+          "quality_status": {
+            "enum": [
+              "ok",
+              "warn",
+              "failed",
+              "unknown"
+            ],
+            "title": "Quality Status",
+            "type": "string"
+          },
+          "required_filters": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Filters",
+            "type": "array"
+          },
+          "row_estimate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Estimate"
+          },
+          "row_meaning": {
+            "title": "Row Meaning",
+            "type": "string"
+          },
+          "schema_drift": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Drift"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceOut"
+          },
+          "source_config_version": {
+            "title": "Source Config Version",
+            "type": "integer"
+          },
+          "space": {
+            "title": "Space",
+            "type": "string"
+          },
+          "storage": {
+            "title": "Storage",
+            "type": "null"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "upstream_deleted": {
+            "title": "Upstream Deleted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "columns",
+          "source_config_version",
+          "id",
+          "space",
+          "name",
+          "full_name",
+          "label",
+          "description",
+          "row_meaning",
+          "kind",
+          "origin",
+          "source",
+          "primary_key",
+          "required_filters",
+          "api_only",
+          "owner",
+          "row_estimate",
+          "large_table",
+          "freshness",
+          "quality_status",
+          "schema_drift",
+          "upstream_deleted",
+          "my_actions",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "DatasetOut",
+        "type": "object"
+      },
       "ExecuteBody": {
         "additionalProperties": false,
         "properties": {
@@ -511,6 +995,183 @@
           "resource"
         ],
         "title": "ExplainInput",
+        "type": "object"
+      },
+      "ExportError": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ExportError",
+        "type": "object"
+      },
+      "ExportList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExportResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "ExportList",
+        "type": "object"
+      },
+      "ExportRequest": {
+        "additionalProperties": false,
+        "description": "Only query CSV/XLSX are advertised; other kinds fail validation.",
+        "properties": {
+          "format": {
+            "enum": [
+              "csv",
+              "xlsx"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "kind": {
+            "const": "query",
+            "title": "Kind",
+            "type": "string"
+          },
+          "sql": {
+            "maxLength": 100000,
+            "minLength": 1,
+            "title": "Sql",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "format",
+          "sql"
+        ],
+        "title": "ExportRequest",
+        "type": "object"
+      },
+      "ExportResponse": {
+        "properties": {
+          "byte_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Byte Size"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "downloaded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downloaded At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExportError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "file_available": {
+            "title": "File Available",
+            "type": "boolean"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "format",
+          "status",
+          "row_count",
+          "byte_size",
+          "truncated",
+          "error",
+          "created_at",
+          "finished_at",
+          "file_available",
+          "downloaded_at"
+        ],
+        "title": "ExportResponse",
         "type": "object"
       },
       "FeatureInput": {
@@ -675,6 +1336,44 @@
           "parsed_at"
         ],
         "title": "FileVersionResponse",
+        "type": "object"
+      },
+      "Freshness": {
+        "properties": {
+          "last_loaded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Loaded At"
+          },
+          "last_snapshot_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Snapshot Id"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "last_loaded_at",
+          "last_snapshot_id",
+          "stale"
+        ],
+        "title": "Freshness",
         "type": "object"
       },
       "GrantInput": {
@@ -950,6 +1649,25 @@
           }
         },
         "title": "LimitsInput",
+        "type": "object"
+      },
+      "LinkResponse": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "title": "LinkResponse",
         "type": "object"
       },
       "Me": {
@@ -1328,6 +2046,25 @@
           "name"
         ],
         "title": "Member",
+        "type": "object"
+      },
+      "MemberOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "MemberOut",
         "type": "object"
       },
       "Named": {
@@ -1973,6 +2710,35 @@
           "table_name"
         ],
         "title": "SheetChoice",
+        "type": "object"
+      },
+      "SourceOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "lifecycle": {
+            "title": "Lifecycle",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "key",
+          "lifecycle"
+        ],
+        "title": "SourceOut",
         "type": "object"
       },
       "SubjectInput": {
@@ -2761,6 +3527,360 @@
           }
         },
         "summary": "Preview Action"
+      }
+    },
+    "/api/v1/datasets/{id}": {
+      "get": {
+        "operationId": "get_dataset_api_v1_datasets__id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Dataset"
+      }
+    },
+    "/api/v1/datasets/{id}/columns": {
+      "patch": {
+        "operationId": "update_columns_api_v1_datasets__id__columns_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ColumnsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ColumnsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Columns"
+      }
+    },
+    "/api/v1/datasets/{id}/refresh": {
+      "post": {
+        "operationId": "refresh_dataset_api_v1_datasets__id__refresh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Dataset"
+      }
+    },
+    "/api/v1/exports": {
+      "get": {
+        "operationId": "list_exports_api_v1_exports_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Exports"
+      },
+      "post": {
+        "operationId": "submit_api_v1_exports_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit"
+      }
+    },
+    "/api/v1/exports/{export_id}": {
+      "get": {
+        "operationId": "export_detail_api_v1_exports__export_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Detail"
+      }
+    },
+    "/api/v1/exports/{export_id}/download": {
+      "get": {
+        "operationId": "download_api_v1_exports__export_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Export Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download"
+      }
+    },
+    "/api/v1/exports/{export_id}/download-link": {
+      "post": {
+        "operationId": "download_link_api_v1_exports__export_id__download_link_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Link"
       }
     },
     "/api/v1/feature-grants": {

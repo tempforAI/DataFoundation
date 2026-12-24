@@ -16,6 +16,7 @@ from datafoundation.connect import file_http_source as module
 from datafoundation.connect.egress import EgressDenied, EgressPolicy, PinnedTarget
 from datafoundation.connect.file_http_source import FileHttpSources, SourceDefinition, _load_slots
 from datafoundation.connect.http.credentials import seal_slots
+from datafoundation.connect.http.datasets import endpoint_binding
 from datafoundation.connect.http.transport import HttpFailure
 from datafoundation.connect.repository import SourceConflict
 from datafoundation.connect.service import SourceService, SourceView
@@ -119,12 +120,30 @@ class Memory:
             return self.ready
         if "INSERT INTO df.datasets" in sql:
             return self.dataset
+        if "INSERT INTO df.audit_log" in sql:
+            return DATASET
         if "SELECT id FROM df.datasets" in sql:
             return self.existing
         raise AssertionError(sql)
 
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
         self.calls.append((sql, args))
+        if "FROM df.datasets" in sql:
+            if self.existing is None:
+                return []
+            spec = json.loads(self.row["config"])
+            ep = spec["read_endpoints"][0]["key"]
+            return [
+                {
+                    "id": self.existing,
+                    "name": ep,
+                    "physical": json.dumps(endpoint_binding(spec, self.row["config_version"], ep)),
+                    "upstream_deleted": False,
+                    "schema_drift": None,
+                }
+            ]
+        if "FROM df.dataset_columns" in sql:
+            return []
         assert "tenant_egress_rules" in sql
         return [{"kind": "allow", "host": "fixture.test", "cidr": None}]
 

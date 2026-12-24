@@ -6,10 +6,11 @@ helper creates no lake/source attachments and accepts no user-controlled path.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID
@@ -75,3 +76,28 @@ def worker_snapshot(spec: SnapshotSpec) -> Iterator[duckdb.DuckDBPyConnection]:
                 raise EngineUnavailable("worker spill cleanup failed") from None
     finally:
         os.close(fd)
+
+
+async def await_owned_thread[**P, T](
+    function: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+) -> T:
+    """Hold caller-owned lifetime until native work and its cleanup complete.
+
+    asyncio cancellation cannot terminate a running thread. Retain admission
+    even if lease loss/timeout/shutdown cancels the handler. The caller owns
+    any late filesystem result and its explicit orphan recovery.
+    """
+    worker = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        while not worker.done():
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not worker.cancelled():
+            worker.exception()
+        raise

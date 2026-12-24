@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import io
 import json
+import os
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
+from zipfile import ZipFile
 
 import httpx
 import pytest
+from defusedxml import ElementTree  # type: ignore[import-untyped]
 
 from datafoundation.api.app import create_app
 from datafoundation.api.export_openapi import PAGE_ROUTERS
@@ -15,14 +19,14 @@ from datafoundation.clock import SYSTEM_CLOCK
 from datafoundation.config import Role, Settings, load_settings
 from datafoundation.connect.files import routes as file_routes
 from datafoundation.connect.files.task import register
-from datafoundation.engine.runtime import WorkerSnapshotSettings
 from datafoundation.gateway.assembly import create_query_assembly
-from datafoundation.gateway.exports.jobs import register_export, submit_query_csv
-from datafoundation.gateway.exports.repository import consume_download, issue_download
-from datafoundation.gateway.rewrite import GatewayError
+from datafoundation.gateway.exports import routes as export_routes
+from datafoundation.gateway.exports.jobs import submit_query_csv
+from datafoundation.gateway.exports.runtime import register_shared_export_worker
 from datafoundation.jobs.errors import JobFailed
 from datafoundation.jobs.queue import claim, finish
 from datafoundation.jobs.registry import JobContext, Registry
+from datafoundation.jobs.runtime import Runtime
 from datafoundation.store import Database
 from datafoundation.tenancy.principal import resolve_session
 from tests.support.apptest import StaticReadiness
@@ -112,7 +116,7 @@ def test_real_file_routes_worker_publication_and_query_audit(
                 settings,
                 db,
                 StaticReadiness(),
-                routers=(*PAGE_ROUTERS, file_routes.router),
+                routers=(*PAGE_ROUTERS, file_routes.router, export_routes.router),
                 query_service=assembly.service,
             )
             async with httpx.AsyncClient(
@@ -216,14 +220,51 @@ def test_real_file_routes_worker_publication_and_query_audit(
                     )
                 assert (await query(member.token)).status_code == 200
                 # Actual export admission -> original queue claim -> streaming worker -> token.
-                export_registry = Registry()
-                register_export(export_registry, WorkerSnapshotSettings(root, ext, 256, 2, 512))
-                export_handler = export_registry.get("export_run")
-                assert export_handler is not None
                 actor = await resolve_session(db, member.token)
                 sql = "SELECT id,phone FROM raw.orders ORDER BY id"
-                with pytest.raises(GatewayError, match="dataset_export_forbidden"):
-                    await submit_query_csv(assembly.service, actor, sql, uuid4())
+                export_body = {"kind": "query", "format": "csv", "sql": sql}
+                generic_only = await client.post(
+                    "/api/v1/exports", headers=headers(member.token), json=export_body
+                )
+                assert generic_only.status_code == 409
+                worker_loaded = load_settings(
+                    base_env(
+                        db_url=migrated_db.app_dsn,
+                        admin_url=migrated_db.owner_dsn,
+                        DF_ENGINE_MEMORY_BUDGET="1GiB",
+                        DF_WORKER_CONCURRENCY="2",
+                        DF_WORKER_TASK_MEMORY="256MiB",
+                    ),
+                    Role.WORKER,
+                )
+                worker_settings = Settings(
+                    worker_loaded.role, {**worker_loaded.values, "DF_DATA_DIR": str(root)}
+                )
+                worker_id = register_shared_export_worker(
+                    registry, worker_settings, ext, container_limit_mib=2048
+                )
+                export_handler = registry.get("export_run")
+                assert export_handler is not None
+                runtime = Runtime(
+                    db,
+                    worker_settings,
+                    SYSTEM_CLOCK,
+                    role="worker",
+                    registry=registry,
+                    worker_id=worker_id,
+                )
+                await runtime._beat()
+                no_csrf = await client.post(
+                    "/api/v1/exports",
+                    headers={"cookie": headers(member.token)["cookie"]},
+                    json=export_body,
+                )
+                assert no_csrf.status_code == 403
+                denied_export = await client.post(
+                    "/api/v1/exports", headers=headers(member.token), json=export_body
+                )
+                assert denied_export.status_code == 403
+                assert denied_export.json()["error"]["code"] == "dataset_export_forbidden"
                 async with db.in_tenant(tenant) as tx:
                     assert await tx.fetchval("SELECT count(*) FROM df.exports") == 0
                     await tx.execute(
@@ -233,14 +274,21 @@ def test_real_file_routes_worker_publication_and_query_audit(
                         str(dataset["id"]),
                     )
                     await tx.execute("UPDATE df.tenants SET policy_version=policy_version+1")
-                queued = await submit_query_csv(assembly.service, actor, sql, uuid4())
-                export_job = await claim(db, ("export_run",), 2, "fixture-worker")
-                assert export_job is not None and export_job.id == queued.job_id
+                submitted = await client.post(
+                    "/api/v1/exports", headers=headers(member.token), json=export_body
+                )
+                assert submitted.status_code == 202, submitted.text
+                export_id = UUID(submitted.json()["id"])
+                assert (
+                    "file_path" not in submitted.json() and submitted.json()["status"] == "queued"
+                )
+                export_job = await claim(db, ("export_run",), 2, worker_id)
+                assert export_job is not None and export_job.target_id == export_id
                 result = await export_handler.handler(JobContext(db, export_job, SYSTEM_CLOCK))
                 async with db.in_tenant(tenant) as tx:
                     assert await finish(tx, export_job, "done", result=result)
                     row = await tx.fetchrow(
-                        "SELECT status,row_count,file_path FROM df.exports WHERE id=$1", queued.id
+                        "SELECT status,row_count,file_path FROM df.exports WHERE id=$1", export_id
                     )
                     assert (
                         row is not None and row["status"] == "succeeded" and row["row_count"] == 1
@@ -248,7 +296,7 @@ def test_real_file_routes_worker_publication_and_query_audit(
                     export_audit = await tx.fetchrow(
                         "SELECT status,purpose,columns::text,rows_returned FROM df.access_log "
                         "WHERE export_id=$1",
-                        queued.id,
+                        export_id,
                     )
                     assert (
                         export_audit is not None
@@ -264,15 +312,107 @@ def test_real_file_routes_worker_publication_and_query_audit(
                         await tx.fetchval(
                             "SELECT count(*) FROM df.audit_log WHERE action='export.create' "
                             "AND target_id=$1",
-                            str(queued.id),
+                            str(export_id),
                         )
                         == 1
                     )
-                link = await issue_download(db, root, actor, queued.id)
-                with await consume_download(db, root, actor, queued.id, link.token) as stream:
-                    assert stream.read() == b"\xef\xbb\xbfid,phone\r\n1,138****1111\r\n"
+                detail = await client.get(
+                    f"/api/v1/exports/{export_id}", headers=headers(member.token)
+                )
+                assert detail.status_code == 200 and detail.json()["file_available"] is True
+                listed = await client.get("/api/v1/exports", headers=headers(member.token))
+                assert listed.status_code == 200 and listed.json()["total"] == 1
+                assert (
+                    await client.get(
+                        f"/api/v1/exports/{export_id}", headers=headers(outsider.token)
+                    )
+                ).status_code == 404
+                link = await client.post(
+                    f"/api/v1/exports/{export_id}/download-link", headers=headers(member.token)
+                )
+                assert link.status_code == 200
+                url = link.json()["url"]
+                assert (await client.get(url, headers=headers(outsider.token))).status_code == 404
+                downloaded = await client.get(url, headers=headers(member.token))
+                assert downloaded.status_code == 200
+                assert downloaded.content == b"\xef\xbb\xbfid,phone\r\n1,138****1111\r\n"
+                assert downloaded.headers["cache-control"] == "no-store"
+                assert (await client.get(url, headers=headers(member.token))).status_code == 404
+                # Same real export grant and worker paths, but XLSX format.
+                workbook_response = await client.post(
+                    "/api/v1/exports",
+                    headers=headers(member.token),
+                    json={**export_body, "format": "xlsx"},
+                )
+                assert workbook_response.status_code == 202, workbook_response.text
+                workbook_id = UUID(workbook_response.json()["id"])
+                workbook_job = await claim(db, ("export_run",), 2, worker_id)
+                assert workbook_job is not None and workbook_job.target_id == workbook_id
+                workbook_result = await export_handler.handler(
+                    JobContext(db, workbook_job, SYSTEM_CLOCK)
+                )
+                async with db.in_tenant(tenant) as tx:
+                    assert await finish(tx, workbook_job, "done", result=workbook_result)
+                    assert (
+                        await tx.fetchval(
+                            "SELECT rows_returned FROM df.access_log WHERE export_id=$1",
+                            workbook_id,
+                        )
+                        == 1
+                    )
+                workbook_link = await client.post(
+                    f"/api/v1/exports/{workbook_id}/download-link", headers=headers(member.token)
+                )
+                assert workbook_link.status_code == 200
+                workbook = await client.get(
+                    workbook_link.json()["url"], headers=headers(member.token)
+                )
+                assert workbook.status_code == 200
+                assert workbook.headers["content-type"] == (
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                )
+                assert workbook.headers["content-disposition"].endswith('.xlsx"')
+                with ZipFile(io.BytesIO(workbook.content)) as zip:
+                    root_xml = ElementTree.fromstring(zip.read("xl/worksheets/sheet1.xml"))
+                    ns = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+                    values = [
+                        cell.findtext(".//x:t", namespaces=ns)
+                        for cell in root_xml.findall(".//x:c", ns)
+                    ]
+                    assert values == ["id", "phone", "1", "138****1111"]
+                # When the actual locked Excel extension is provisioned, read
+                # the exact ACL-filtered workbook returned by the HTTP route.
+                verified_ext = Path(
+                    os.environ.get("DF_TEST_ENGINE_EXT_DIR", "/opt/df/duckdb_extensions")
+                )
+                if (verified_ext / "duckdb-extensions.lock").is_file():
+                    from datafoundation.connect.files.snapshot import _excel_rows
+                    from datafoundation.engine.factory import SnapshotSpec
+                    from datafoundation.engine.worker import worker_snapshot
+
+                    proof_job = uuid4()
+                    proof_spec = SnapshotSpec(
+                        root,
+                        verified_ext,
+                        tenant,
+                        role="worker",
+                        job_id=proof_job,
+                        preload=("excel",),
+                    )
+                    with worker_snapshot(proof_spec) as engine_connection:
+                        proof = (
+                            root / "tmp" / "worker" / str(tenant) / str(proof_job) / "proof.xlsx"
+                        )
+                        proof.write_bytes(workbook.content)
+                        assert list(_excel_rows(engine_connection, proof, "Export")) == [
+                            ["id", "phone"],
+                            ["1", "138****1111"],
+                        ]
+                assert (
+                    await client.get(workbook_link.json()["url"], headers=headers(member.token))
+                ).status_code == 404
                 stale = await submit_query_csv(assembly.service, actor, sql, uuid4())
-                stale_job = await claim(db, ("export_run",), 2, "fixture-worker")
+                stale_job = await claim(db, ("export_run",), 2, worker_id)
                 assert stale_job is not None and stale_job.id == stale.job_id
                 async with db.in_tenant(tenant) as tx:
                     await tx.execute(

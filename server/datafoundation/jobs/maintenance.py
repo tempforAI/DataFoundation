@@ -31,6 +31,7 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -38,6 +39,7 @@ from zoneinfo import ZoneInfo
 from datafoundation.audit import anchor
 from datafoundation.clock import Clock
 from datafoundation.config import Secret
+from datafoundation.gateway.exports.retention import cleanup_exports
 from datafoundation.jobs import queue, retention, schedule
 from datafoundation.jobs.errors import JobRetry
 from datafoundation.jobs.kinds import PRIORITY_MAINTENANCE
@@ -176,17 +178,39 @@ def _audit_verify(access_retention_days: int) -> Callable[[JobContext], Any]:
     return handler
 
 
-async def _retention_cleanup(ctx: JobContext) -> Mapping[str, Any]:
+async def _retention_cleanup(
+    ctx: JobContext, *, export_root: Path | None = None
+) -> Mapping[str, Any]:
     async with ctx.tenant() as tx:
         if not await tx.fetchval(
             "SELECT pg_try_advisory_xact_lock_shared(df.advisory_key($1))", "df_backup"
         ):
             return {"skipped": "backup_in_progress"}
         counts = await retention.apply(tx, retention.RULES, ctx.clock.now())
-    return {"deleted": {k: v for k, v in counts.items() if v}}
+    report: dict[str, Any] = {"deleted": {k: v for k, v in counts.items() if v}}
+    if export_root is not None:
+        totals: dict[str, int] = {}
+        # A dedicated worker only; each small batch holds its own tenant/backup
+        # lock. Do not loop unboundedly or turn failed identity checks into deletions.
+        for _ in range(20):
+            ctx.ensure_lease()
+            async with ctx.tenant() as tx:
+                batch = await cleanup_exports(tx, export_root, ctx.job.tenant_id)
+            for key, count in batch.items():
+                totals[key] = totals.get(key, 0) + count
+            if (
+                batch["skipped"]
+                or batch["failed"]
+                or (batch["deleted"] < 5 and batch["orphan"] < 5 and batch["rows"] < 500)
+            ):
+                break
+        report["exports"] = totals
+    return report
 
 
-def register(registry: Registry, *, access_log_retention_days: int) -> None:
+def register(
+    registry: Registry, *, access_log_retention_days: int, export_root: Path | None = None
+) -> None:
     """把三种维护任务登记到执行器(worker 与内嵌执行器都登记,08 §2.7)。"""
     registry.register(
         "audit_anchor", _audit_anchor, timeout=timedelta(minutes=4), followup=_followup
@@ -197,8 +221,12 @@ def register(registry: Registry, *, access_log_retention_days: int) -> None:
         timeout=timedelta(hours=1),
         followup=_followup,
     )
+
+    async def cleanup(ctx: JobContext) -> Mapping[str, Any]:
+        return await _retention_cleanup(ctx, export_root=export_root)
+
     registry.register(
-        "retention_cleanup", _retention_cleanup, timeout=timedelta(minutes=30), followup=_followup
+        "retention_cleanup", cleanup, timeout=timedelta(minutes=30), followup=_followup
     )
 
 

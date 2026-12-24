@@ -155,3 +155,53 @@ def test_row_memory_bound_and_whitespace_formula_cleanup(
     with pytest.raises(artifact_files.ExportFileError):
         artifact_files.write_csv(tmp_path, tenant, ["a"], [("x" * 17,)])
     assert not list(tmp_path.glob("incoming/*/exports/*.csv"))
+
+
+@pytest.mark.security
+@pytest.mark.req("15:V-27")
+def test_worker_xlsx_format_limit_and_native_timeout(tmp_path: Path) -> None:
+    from zipfile import ZipFile
+
+    from datafoundation.engine.query import QueryResourceExceeded
+
+    spec = _spec(tmp_path)
+    p = PolicyPrincipal(spec.tenant_id, "member", "sql", uuid4())
+    calc = rewrite(
+        "SELECT n FROM range(22001) t(n)",
+        {},
+        p,
+        (),
+        datetime.now(UTC),
+        purpose="export",
+        max_rows=20001,
+    )
+    artifact = stream_worker_csv(spec, spec.tenant_id, calc, format="xlsx", timeout_s=15)
+    assert artifact.rows == 20001 and artifact.truncated_by == "rows"
+    with open_artifact(
+        tmp_path, spec.tenant_id, artifact.relative, artifact.bytes, artifact.sha256
+    ) as stream:
+        with ZipFile(stream) as book:
+            assert book.read("xl/worksheets/sheet1.xml").count(b"<row r=") == 20002
+    discard_artifact(tmp_path, spec.tenant_id, artifact)
+    oversized = rewrite(
+        f"SELECT '{'x' * 32768}' AS text",  # noqa: S608
+        {},
+        p,
+        (),
+        datetime.now(UTC),
+        purpose="export",
+    )
+    with pytest.raises(QueryResourceExceeded):
+        stream_worker_csv(spec, spec.tenant_id, oversized, format="xlsx")
+    costly = rewrite(
+        "SELECT sum(a.n+b.n) FROM range(100000) a(n) CROSS JOIN range(100000) b(n)",
+        {},
+        p,
+        (),
+        datetime.now(UTC),
+        purpose="export",
+    )
+    with pytest.raises(QueryTimeout):
+        stream_worker_csv(spec, spec.tenant_id, costly, format="xlsx", timeout_s=0.15)
+    assert not list(tmp_path.glob("incoming/*/exports/*.xlsx"))
+    assert list((tmp_path / "tmp" / "worker" / str(spec.tenant_id)).iterdir()) == []

@@ -43,15 +43,25 @@ class ServerSnapshotRuntime:
     extension_dir: Path
     cache: InstanceCache
     engine: AsyncSnapshotEngine
+    api_projection_reserved_mib: int = 0
 
     @classmethod
     def from_settings(
-        cls, settings: Settings, extension_dir: Path, *, container_limit_mib: int | None = None
+        cls,
+        settings: Settings,
+        extension_dir: Path,
+        *,
+        container_limit_mib: int | None = None,
+        reserve_api_projection: bool = False,
     ) -> ServerSnapshotRuntime:
         if settings.role is not Role.SERVER:
             raise EngineUnavailable("server snapshot role required")
+        budget = _budget(settings, container_limit_mib)
+        # An API projection opens one isolated native 512 MiB snapshot.
+        # Reserve that slot from, never add it to, the measured total.
+        reserved = 512 if reserve_api_projection and budget >= 1024 else 0
         limits = CacheLimits(
-            memory_budget_mib=_budget(settings, container_limit_mib),
+            memory_budget_mib=budget - reserved,
             max_instances=int(settings.engine_max_instances),
             tenant_concurrency=int(settings.engine_tenant_concurrency),
         )
@@ -61,7 +71,7 @@ class ServerSnapshotRuntime:
             engine = AsyncSnapshotEngine(
                 cache, controller_threads=min(8, max_pending), max_pending=max_pending
             )
-            return cls(Path(settings.data_dir), extension_dir, cache, engine)
+            return cls(Path(settings.data_dir), extension_dir, cache, engine, reserved)
         except Exception:
             cache.close()
             raise

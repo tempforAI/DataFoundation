@@ -41,6 +41,11 @@ class AccessRecord:
     turn_id: UUID | None = None
     purpose: str = "query"
     export_id: UUID | None = None
+    agent_tool: str = ""
+    zens_request_id: str = ""
+    agent_key: str = ""
+    agent_version: int | None = None
+    agent_trial: bool | None = None
 
 
 _SQL_SECRET = re.compile(
@@ -66,9 +71,10 @@ async def append_access(tx: Tx, record: AccessRecord) -> None:
         (tenant_id,principal_kind,principal_id,principal_name,request_id,query_id,occurred_at,
          duration_ms,sql_text,sql_hash,rewritten_hash,channel,origin,status,error_code,
          datasets,columns,grants,row_filters,result_refs,rows_returned,bytes_returned,truncated,
-         truncated_by,authz_version,policy_version,agent_turn_id,purpose,export_id)
+         truncated_by,authz_version,policy_version,agent_turn_id,purpose,export_id,
+         agent_tool,zens_request_id,agent_key,agent_version,agent_trial)
         VALUES($1,'member',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,
-         $15::jsonb,$16::jsonb,$17::jsonb,$18::jsonb,$19::jsonb,$20,$21,$22,$23,$24,$25,$26,$27,$28)""",
+         $15::jsonb,$16::jsonb,$17::jsonb,$18::jsonb,$19::jsonb,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)""",
         record.tenant_id,
         str(record.principal_id),
         record.principal_name,
@@ -97,4 +103,9 @@ async def append_access(tx: Tx, record: AccessRecord) -> None:
         record.turn_id,
         record.purpose,
         record.export_id,
+        record.agent_tool,
+        record.zens_request_id,
+        record.agent_key,
+        record.agent_version,
+        record.agent_trial,
     )

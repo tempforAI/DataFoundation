@@ -6,7 +6,7 @@ import asyncio
 import ssl
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from uuid import UUID
 
@@ -112,6 +112,11 @@ class BridgeRuntime:
         self._global_backoff_until = 0.0
         self._manifest_done = False
         self._refresh_lock = asyncio.Lock()
+        # Preserve an explicit protocol supplied by direct app factory tests.
+        # Real startup and late pairing use include_verified_protocol exactly once.
+        self._protocol_registered = any(
+            getattr(route, "path", None) == "/zens/v1/mcp" for route in app.routes
+        )
         self._visible_cache = visible_cache(
             ttl=float(settings.inherit_ttl_seconds), now=visibility_now
         )
@@ -119,6 +124,49 @@ class BridgeRuntime:
         self.app.state.policy_visibility = self.get_policy_visible
         if paired is not None and paired.lookup is not None:
             paired.lookup.configure(self.refresh)
+
+    def include_verified_protocol(self, paired: PairedSso) -> None:
+        """Install one actual paired protocol router with the available trusted tools."""
+        if self._protocol_registered:
+            return
+        from datafoundation.bridge.tools.action import ActionPreview
+        from datafoundation.bridge.tools.catalog import Catalog
+        from datafoundation.bridge.tools.readers import ApiReader, SqlQuery
+        from datafoundation.bridge.tools.service import Tools
+        from datafoundation.gateway.api_fetch import ApiFetch
+        from datafoundation.gateway.assembly import QueryAssembly
+        from datafoundation.gateway.service import QueryService
+
+        query_service = getattr(self.app.state, "query_service", None)
+        assembly = getattr(self.app.state, "query_assembly", None)
+        callbacks = paired.protocol.action_callbacks
+        api_ready = (
+            isinstance(assembly, QueryAssembly)
+            and assembly.service is query_service
+            and assembly.runtime.api_projection_reserved_mib == 512
+        )
+        tools = Tools(
+            self.db,
+            clock=SYSTEM_CLOCK,
+            visibility=self.get_policy_visible,
+            sql_query=(
+                SqlQuery(query_service, self.get_policy_visible)
+                if isinstance(query_service, QueryService)
+                else None
+            ),
+            api_fetch=(
+                ApiReader(
+                    ApiFetch(self.db, self.settings, self.get_policy_visible),
+                    Catalog(self.db, SYSTEM_CLOCK, self.get_policy_visible),
+                )
+                if api_ready
+                else None
+            ),
+            action_propose=ActionPreview(callbacks.actions) if callbacks is not None else None,
+        )
+        self.app.include_router(create_protocol_router(replace(paired.protocol, tools=tools)))
+        validate_registry(self.app)
+        self._protocol_registered = True
 
     async def get_policy_visible(
         self,
@@ -256,8 +304,7 @@ class BridgeRuntime:
                 if recovered.lookup is not None:
                     recovered.lookup.configure(self.refresh)
                 self.app.include_router(create_sso_router(recovered.flow))
-                self.app.include_router(create_protocol_router(recovered.protocol))
-                validate_registry(self.app)
+                self.include_verified_protocol(recovered)
                 return 0
             # No code / lock held / terminal state: poll without consuming another code.
             return 60

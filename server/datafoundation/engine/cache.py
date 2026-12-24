@@ -74,6 +74,9 @@ class _Entry:
     retired_at: float | None = None
     close_failed: bool = False
     closing: bool = False
+    # Initializing callers protect their ready instance until the cursor handoff.
+    # This is not native work or a lease; explicit retirement still wins.
+    waiters: int = 0
     cursor_lock: threading.Lock = field(default_factory=threading.Lock)
     pending: set[_PendingCursor] = field(default_factory=set)
     leases: set[QueryLease] = field(default_factory=set)
@@ -295,7 +298,7 @@ class InstanceCache:
                 and not entry.creating
                 and (
                     entry.retired_at is not None
-                    or now - entry.last_used >= self.limits.idle_seconds
+                    or (not entry.waiters and now - entry.last_used >= self.limits.idle_seconds)
                 )
             ):
                 self._remove_locked(entry)
@@ -323,6 +326,7 @@ class InstanceCache:
                         not entry.leases
                         and not entry.pending
                         and not entry.creating
+                        and not entry.waiters
                         and not entry.close_failed
                         and not entry.closing
                     ):
@@ -356,6 +360,7 @@ class InstanceCache:
                 if not entry.creating
                 and not entry.leases
                 and not entry.pending
+                and not entry.waiters
                 and not entry.close_failed
                 and not entry.closing
             ]
@@ -500,57 +505,64 @@ class InstanceCache:
         busy_deadline: float | None = None
         waited_entry: _Entry | None = None
         with self._condition:
-            while True:
-                now = time.monotonic()
-                self._reap_locked(now)
-                desired = self._desired.get(tenant_id)
-                if self._closed or desired is None or desired[0] != generation:
-                    raise EngineUnavailable("engine generation unavailable")
-                if busy_deadline is not None and now >= busy_deadline:
-                    raise EngineBusy("engine capacity unavailable")
-                if waited_entry is not None and (
-                    waited_entry.retired_at is not None or waited_entry not in self._entries
-                ):
-                    raise EngineUnavailable("engine instance initialization failed")
-                entry = next(
-                    (
-                        item
+            try:
+                while True:
+                    now = time.monotonic()
+                    self._reap_locked(now)
+                    desired = self._desired.get(tenant_id)
+                    if self._closed or desired is None or desired[0] != generation:
+                        raise EngineUnavailable("engine generation unavailable")
+                    if busy_deadline is not None and now >= busy_deadline:
+                        raise EngineBusy("engine capacity unavailable")
+                    if waited_entry is not None and (
+                        waited_entry.retired_at is not None or waited_entry not in self._entries
+                    ):
+                        raise EngineUnavailable("engine instance initialization failed")
+                    entry = next(
+                        (
+                            item
+                            for item in self._entries
+                            if item.spec.tenant_id == tenant_id
+                            and item.generation == generation
+                            and item.retired_at is None
+                        ),
+                        None,
+                    )
+                    # Count creating cursors across generations too.
+                    tenant_leases = sum(
+                        len(item.leases) + len(item.pending)
                         for item in self._entries
                         if item.spec.tenant_id == tenant_id
-                        and item.generation == generation
-                        and item.retired_at is None
-                    ),
-                    None,
-                )
-                # Count creating cursors across generations too.
-                tenant_leases = sum(
-                    len(item.leases) + len(item.pending)
-                    for item in self._entries
-                    if item.spec.tenant_id == tenant_id
-                )
-                if entry is None and tenant_leases < self.limits.tenant_concurrency:
-                    if self._make_room_locked(desired[1].memory_mib):
-                        entry = self._start_locked(desired[1], generation, now)
-                if entry is not None and entry.creating:
-                    waited_entry = entry
-                    # Instance construction has its own timeout, independent
-                    # from capacity waiting before the reservation was acquired.
-                    busy_deadline = None
-                    remaining = entry.created_at + self.limits.create_seconds - now
-                    if remaining <= 0:
-                        self._retire_locked(entry, now)
-                        raise EngineUnavailable("engine creation timed out")
-                    self._condition.wait(timeout=remaining)
-                    continue
-                if (
-                    entry is not None
-                    and entry.connection is not None
-                    and tenant_leases < self.limits.tenant_concurrency
-                ):
-                    return self._take_cursor_locked(entry)
-                if busy_deadline is None:
-                    busy_deadline = now + self.limits.busy_seconds
-                self._condition.wait(timeout=max(0.0, busy_deadline - now))
+                    )
+                    if entry is None and tenant_leases < self.limits.tenant_concurrency:
+                        if self._make_room_locked(desired[1].memory_mib):
+                            entry = self._start_locked(desired[1], generation, now)
+                    if entry is not None and entry.creating:
+                        if waited_entry is None:
+                            waited_entry = entry
+                            entry.waiters += 1
+                        # Instance construction has its own timeout, independent
+                        # from capacity waiting before the reservation was acquired.
+                        busy_deadline = None
+                        remaining = entry.created_at + self.limits.create_seconds - now
+                        if remaining <= 0:
+                            self._retire_locked(entry, now)
+                            raise EngineUnavailable("engine creation timed out")
+                        self._condition.wait(timeout=remaining)
+                        continue
+                    if (
+                        entry is not None
+                        and entry.connection is not None
+                        and tenant_leases < self.limits.tenant_concurrency
+                    ):
+                        return self._take_cursor_locked(entry)
+                    if busy_deadline is None:
+                        busy_deadline = now + self.limits.busy_seconds
+                    self._condition.wait(timeout=max(0.0, busy_deadline - now))
+            finally:
+                if waited_entry is not None:
+                    waited_entry.waiters -= 1
+                    self._condition.notify_all()
 
     def _release(self, entry: _Entry, lease: QueryLease, close_failed: bool) -> None:
         with self._condition:

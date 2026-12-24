@@ -23,6 +23,8 @@ from fastapi.openapi.utils import get_openapi
 from datafoundation.actions import routes as actions_routes
 from datafoundation.api import me, queries
 from datafoundation.connect.files import routes as file_routes
+from datafoundation.connect.http import dataset_routes
+from datafoundation.gateway.exports import routes as export_routes
 from datafoundation.policy import routes as policy_routes
 
 API_PREFIX = "/api/v1"
@@ -37,6 +39,8 @@ PAGE_ROUTERS: tuple[APIRouter, ...] = (
     file_routes.router,
     queries.router,
     actions_routes.router,
+    dataset_routes.router,
+    export_routes.router,
 )
 
 

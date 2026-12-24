@@ -1,7 +1,7 @@
-"""Query CSV submission and lease-bound streaming worker, not app-wired yet.
+"""Query CSV/XLSX submission and lease-bound streaming worker, not app-wired yet.
 
 Only immutable file_snapshot inputs are published. No unsupported source,
-arbitrary path, audit/master-sync export, or XLSX route is exposed here.
+arbitrary path, audit/master-sync export, or unsupported route is exposed here.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from datafoundation.audit.oplog import Actor, record
@@ -48,9 +48,16 @@ class QueuedExport:
 
 
 async def submit_query_csv(
-    service: QueryService, p: Principal, sql: str, request_id: UUID
+    service: QueryService,
+    p: Principal,
+    sql: str,
+    request_id: UUID,
+    *,
+    format: Literal["csv", "xlsx"] = "csv",
 ) -> QueuedExport:
     """Caller must expose this only when the actual worker registry is wired."""
+    if format not in {"csv", "xlsx"}:
+        raise GatewayError("validation_failed", "unsupported export format")
     eid = uuid4()
     try:
         async with service.db.in_tenant(p.tenant_id) as tx:
@@ -77,10 +84,11 @@ async def submit_query_csv(
             await tx.execute(
                 """INSERT INTO df.exports(id,tenant_id,requested_by,kind,format,
                     spec,job_id,request_id)
-                VALUES($1,$2,$3,'query','csv',$4::jsonb,$5,$6)""",
+                VALUES($1,$2,$3,'query',$4,$5::jsonb,$6,$7)""",
                 eid,
                 p.tenant_id,
                 p.user_id,
+                format,
                 spec,
                 job_id,
                 request_id,
@@ -92,7 +100,7 @@ async def submit_query_csv(
                 actor=Actor("member", str(p.user_id), p.name),
                 target_type="export",
                 target_id=str(eid),
-                detail={"format": "csv", "kind": "query"},
+                detail={"format": format, "kind": "query"},
                 request_id=request_id,
             )
             return QueuedExport(eid, job_id)
@@ -193,6 +201,7 @@ class Prepared:
     bindings: dict[str, MountedDataset]
     max_bytes: int
     timeout: int
+    format: Literal["csv", "xlsx"] = "csv"
 
 
 async def _prepare(
@@ -202,6 +211,7 @@ async def _prepare(
     user: UUID,
     session: UUID,
     sql: str,
+    format: Literal["csv", "xlsx"] = "csv",
 ) -> Prepared:
     tenant = ctx.job.tenant_id
     snapshot = await load_snapshot_tx(tx, tenant, user, "sql")
@@ -220,7 +230,7 @@ async def _prepare(
         purpose="export",
         max_rows=max_rows,
     )
-    return Prepared(p, snapshot, plan, entries, max_bytes, timeout)
+    return Prepared(p, snapshot, plan, entries, max_bytes, timeout, format)
 
 
 async def _run_owned(
@@ -243,6 +253,7 @@ async def _run_owned(
             cancel=signal,
             timeout_s=prepared.timeout,
             max_bytes=prepared.max_bytes,
+            format=prepared.format,
         )
     )
 
@@ -287,9 +298,10 @@ def register_export(registry: Registry, config: WorkerSnapshotSettings) -> None:
             async with ctx.tenant() as tx:
                 await _lease(tx, ctx)
                 row = await tx.fetchrow(
-                    """SELECT requested_by,spec::text,request_id,status FROM df.exports
+                    """SELECT requested_by,spec::text,request_id,status,format FROM df.exports
                     WHERE tenant_id=$1 AND id=$2 AND job_id=$3
-                    AND kind='query' AND format='csv' FOR UPDATE""",
+                    AND kind='query' AND format IN ('csv','xlsx')
+                    AND file_path IS NULL FOR UPDATE""",
                     ctx.job.tenant_id,
                     eid,
                     ctx.job.id,
@@ -298,6 +310,9 @@ def register_export(registry: Registry, config: WorkerSnapshotSettings) -> None:
                     raise JobNotNeeded("export_unavailable")
                 raw = json.loads(row["spec"])
                 user, sql = row["requested_by"], raw["sql"]
+                format = row["format"]
+                if format not in ("csv", "xlsx"):
+                    raise JobFailed("invalid_export_job")
                 session = UUID(raw["session_id"])
                 request_id = row["request_id"]
                 if not isinstance(request_id, UUID) or not isinstance(sql, str):
@@ -314,7 +329,7 @@ def register_export(registry: Registry, config: WorkerSnapshotSettings) -> None:
                     purpose="export",
                     export_id=eid,
                 )
-                prepared = await _prepare(tx, ctx, config.data_dir, user, session, sql)
+                prepared = await _prepare(tx, ctx, config.data_dir, user, session, sql, format)
                 catalog = {key: value.entry for key, value in prepared.bindings.items()}
                 datasets, columns, grants, filters, _ = _details(
                     prepared.plan, catalog, prepared.snapshot, ctx.clock.now(), purpose="export"
@@ -334,7 +349,24 @@ def register_export(registry: Registry, config: WorkerSnapshotSettings) -> None:
             artifact = await _run_owned(ctx, config, prepared)
             async with ctx.tenant() as tx:
                 await _lease(tx, ctx)
-                current = await _prepare(tx, ctx, config.data_dir, user, session, sql)
+                still = await tx.fetchrow(
+                    """SELECT requested_by,spec::text,request_id,status,format FROM df.exports
+                    WHERE tenant_id=$1 AND id=$2 AND job_id=$3 AND kind='query'
+                    AND format IN ('csv','xlsx') AND file_path IS NULL FOR UPDATE""",
+                    ctx.job.tenant_id,
+                    eid,
+                    ctx.job.id,
+                )
+                if (
+                    still is None
+                    or still["status"] != "running"
+                    or any(
+                        still[key] != row[key]
+                        for key in ("requested_by", "spec", "request_id", "format")
+                    )
+                ):
+                    raise GatewayError("permission_denied", "export authorization changed")
+                current = await _prepare(tx, ctx, config.data_dir, user, session, sql, format)
                 if (
                     current.snapshot.principal.policy_version
                     != prepared.snapshot.principal.policy_version

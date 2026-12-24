@@ -1,4 +1,4 @@
-"""Worker-only streaming CSV execution on a locked dedicated DuckDB cursor.
+"""Worker-only streaming CSV/XLSX execution on a locked dedicated DuckDB cursor.
 
 This synchronous function must remain inside an owned job execution slot until
 it returns (including native interrupt/close). It is not registered in the
@@ -11,6 +11,7 @@ import math
 import threading
 import time
 from collections.abc import Iterator
+from typing import Literal
 from uuid import UUID
 
 import duckdb
@@ -22,7 +23,12 @@ from datafoundation.engine.file_views import (
     cleanup_file_views,
     install_file_views,
 )
-from datafoundation.engine.query import QueryCanceled, QueryTimeout
+from datafoundation.engine.query import (
+    QueryCanceled,
+    QueryResourceExceeded,
+    QueryRuntimeError,
+    QueryTimeout,
+)
 from datafoundation.engine.query_io import (
     TemporaryVisible,
     cleanup_visible,
@@ -32,7 +38,8 @@ from datafoundation.engine.query_io import (
 from datafoundation.engine.worker import worker_snapshot
 from datafoundation.gateway.rewrite import Rewritten
 
-from .files import MAX_BYTES, MAX_ROWS, Artifact, discard_artifact, write_csv
+from .files import MAX_BYTES, MAX_ROWS, Artifact, ExportFileError, discard_artifact, write_csv
+from .xlsx import write_xlsx
 
 
 def stream_worker_csv(
@@ -44,9 +51,11 @@ def stream_worker_csv(
     cancel: threading.Event | None = None,
     timeout_s: float = 300,
     max_bytes: int = MAX_BYTES,
+    format: Literal["csv", "xlsx"] = "csv",
 ) -> Artifact:
     if (
         spec.role != "worker"
+        or format not in {"csv", "xlsx"}
         or spec.tenant_id != tenant
         or not isinstance(tenant, UUID)
         or type(plan.max_rows) is not int
@@ -108,7 +117,8 @@ def stream_worker_csv(
                             break
                         yield tuple(encode_cell(cell) for cell in item)
 
-                artifact = write_csv(
+                writer = write_xlsx if format == "xlsx" else write_csv
+                artifact = writer(
                     spec.data_dir,
                     tenant,
                     columns,
@@ -144,6 +154,12 @@ def stream_worker_csv(
             raise
         if aborted():
             check()
+        if isinstance(exc, ExportFileError):
+            # No raw row/driver value is ever returned; explicit format and
+            # memory/size limits remain distinguishable from query failure.
+            if "bound" in str(exc) or "limit" in str(exc):
+                raise QueryResourceExceeded("export format or resource limit") from None
+            raise QueryRuntimeError("export file invalid") from None
         if isinstance(exc, duckdb.OutOfMemoryException):
-            raise EngineUnavailable("export memory limit exceeded") from None
+            raise QueryResourceExceeded("export memory limit exceeded") from None
         raise EngineUnavailable("export execution failed") from None

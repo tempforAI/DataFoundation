@@ -30,15 +30,17 @@ from datafoundation.engine.query import (
 )
 from datafoundation.engine.query_io import TemporaryVisible
 from datafoundation.policy.decision import ColumnRule, PolicyError, VisibleSet, decide
+from datafoundation.policy.explain import VisibilityProvider, decide_with_visibility
 from datafoundation.policy.repository import Snapshot, load_snapshot_tx
 from datafoundation.store import Database, Tx
 from datafoundation.tenancy.principal import Principal
 
 from .access import AccessRecord, append_access, sql_hash
+from .agent import AgentCaller, active_agent
 from .file_publisher import FileCatalogPublisher
 from .registry import MountedCatalog, TrustedCatalogRegistry
-from .results import expand_results
-from .rewrite import CatalogEntry, GatewayError, Rewritten, rewrite
+from .results import expand_results, register_result, result_snapshots_changed
+from .rewrite import CatalogEntry, GatewayError, Rewritten, referenced_datasets, rewrite
 from .syntax import _parse_single
 
 _LIMITS = {
@@ -66,6 +68,9 @@ class QueryResult:
     truncated_by: str | None
     elapsed_ms: int
     applied: dict[str, Any]
+    result_code: str | None = None
+    dataset_ids: tuple[UUID, ...] = ()
+    source_changed: bool = False
 
 
 @dataclass
@@ -322,7 +327,7 @@ class QueryService:
         self._rates: dict[tuple[UUID, UUID], deque[float]] = {}
         self._lock = asyncio.Lock()
 
-    async def _admit(self, p: Principal, query: UUID) -> _Active:
+    async def _admit(self, p: Principal | AgentCaller, query: UUID) -> _Active:
         async with self._lock:
             now = time.monotonic()
             member = (p.tenant_id, p.user_id)
@@ -372,15 +377,64 @@ class QueryService:
         turn_id: UUID | None = None,
         visible_sets: Mapping[tuple[str, str], VisibleSet] | None = None,
     ) -> QueryResult:
+        return await self._execute(
+            p,
+            sql,
+            request_id,
+            channel=channel,
+            limits=limits,
+            query_id=query_id,
+            turn_id=turn_id,
+            visible_sets=visible_sets,
+        )
+
+    async def execute_agent(
+        self,
+        caller: AgentCaller,
+        sql: str,
+        *,
+        limits: QueryLimits = QueryLimits(),
+        visible_sets: Mapping[tuple[str, str], VisibleSet] | None = None,
+        visibility: VisibilityProvider | None = None,
+    ) -> QueryResult:
+        """Only a verified signed MCP boundary constructs caller; no web session."""
+        if not isinstance(caller, AgentCaller) or caller.tool != "sql_query":
+            raise GatewayError("unauthorized", "signed caller unavailable")
+        caller.validate()
+        return await self._execute(
+            caller,
+            sql,
+            caller.request_id,
+            channel="agent",
+            limits=limits,
+            turn_id=caller.turn_id,
+            visible_sets=visible_sets,
+            visibility=visibility,
+        )
+
+    async def _execute(
+        self,
+        p: Principal | AgentCaller,
+        sql: str,
+        request_id: UUID,
+        *,
+        channel: str = "sql",
+        limits: QueryLimits = QueryLimits(),
+        query_id: UUID | None = None,
+        turn_id: UUID | None = None,
+        visible_sets: Mapping[tuple[str, str], VisibleSet] | None = None,
+        visibility: VisibilityProvider | None = None,
+    ) -> QueryResult:
         start = time.monotonic()
         qid = query_id or uuid4()
         when = self.clock.now()
         if channel not in _LIMITS:
             raise GatewayError("policy_error", "invalid query channel")
+        agent = p if isinstance(p, AgentCaller) else None
         record = AccessRecord(
             p.tenant_id,
             p.user_id,
-            p.name,
+            p.name if isinstance(p, Principal) else "",
             request_id,
             qid,
             when,
@@ -389,6 +443,11 @@ class QueryService:
             channel=channel,
             origin=_ORIGINS[channel],
             turn_id=turn_id,
+            agent_tool=agent.tool if agent is not None else "",
+            zens_request_id=agent.zens_request_id if agent is not None else "",
+            agent_key=agent.agent_key if agent is not None else "",
+            agent_version=agent.agent_version if agent is not None else None,
+            agent_trial=agent.trial if agent is not None else None,
         )
         active = None
         plan: Rewritten | None = None
@@ -399,8 +458,11 @@ class QueryService:
         try:
             active = await self._admit(p, qid)
             async with self.db.in_tenant(p.tenant_id) as tx:
-                await _active_session(tx, p, channel)
+                if isinstance(p, Principal):
+                    await _active_session(tx, p, channel)
                 snapshot = await load_snapshot_tx(tx, p.tenant_id, p.user_id, channel)
+                if agent is not None:
+                    record = replace(record, principal_name=await active_agent(tx, agent))
                 record = replace(
                     record,
                     authz_version=snapshot.principal.authz_version,
@@ -423,6 +485,33 @@ class QueryService:
                 mounted = self.registry.snapshot(p.tenant_id)
                 catalog = await _current_catalog(tx, snapshot, mounted)
                 record = replace(record, result_refs=refs)
+            if agent is not None and visibility is not None:
+                if visible_sets is not None:
+                    raise GatewayError("policy_error", "conflicting visibility inputs")
+                memo: dict[tuple[str, str], VisibleSet] = {}
+                try:
+                    async with asyncio.timeout(5):
+                        for ds in referenced_datasets(expanded, catalog, p.tenant_id, refs):
+                            await decide_with_visibility(
+                                snapshot, ds, "query", when, visibility, memo
+                            )
+                except (PolicyError, TimeoutError) as exc:
+                    code = (
+                        str(exc)
+                        if str(exc) in {"zens_unavailable", "inherit_set_too_large"}
+                        else "zens_unavailable"
+                        if isinstance(exc, TimeoutError)
+                        else "policy_error"
+                    )
+                    raise GatewayError(code, "visibility unavailable") from None
+                # Never bind external keys to a newer authorization snapshot.
+                async with self.db.in_tenant(p.tenant_id) as tx:
+                    await active_agent(tx, agent)
+                    if await load_snapshot_tx(tx, p.tenant_id, p.user_id, channel) != snapshot:
+                        raise GatewayError("permission_denied", "authorization changed")
+                    if await _current_catalog(tx, snapshot, mounted) != catalog:
+                        raise GatewayError("permission_denied", "catalog changed")
+                visible_sets = memo
             plan = rewrite(
                 expanded,
                 catalog,
@@ -431,6 +520,7 @@ class QueryService:
                 when,
                 max_rows=max_rows,
                 visible_sets=visible_sets,
+                trusted_result_refs=refs,
             )
             datasets, columns, grants, filters, applied = _details(
                 plan, catalog, snapshot, when, visible_sets
@@ -499,10 +589,25 @@ class QueryService:
                     )
                     final_catalog = await _current_catalog(tx, snapshot, mounted)
                     try:
-                        await _active_session(tx, p, channel, lock_session=True)
-                    except GatewayError as exc:
+                        if isinstance(p, Principal):
+                            await _active_session(tx, p, channel, lock_session=True)
+                        elif agent is not None:
+                            await active_agent(tx, agent)
+                            if visibility is not None:
+                                final_snapshot = await load_snapshot_tx(
+                                    tx, p.tenant_id, p.user_id, channel
+                                )
+                                final_at = self.clock.now()
+                                if final_snapshot != snapshot or any(
+                                    boundary is not None and when < boundary <= final_at
+                                    for grant in snapshot.grants
+                                    for boundary in (grant.valid_from, grant.valid_until)
+                                ):
+                                    raise GatewayError("permission_denied", "authorization changed")
+                    except (GatewayError, PolicyError) as exc:
                         result = None
-                        failure = GatewayError(exc.code, exc.code)
+                        code = _error_code(exc)
+                        failure = GatewayError(code, code)
                     if (
                         current is None
                         or current["status"] != "active"
@@ -522,6 +627,57 @@ class QueryService:
                             bytes=0,
                             truncated_by=None,
                         )
+                    if failure is None and result is not None and agent is not None:
+                        result_dataset_ids = tuple(
+                            final_catalog[key].dataset.id for key in plan.datasets
+                        )
+                        versions = {
+                            str(final_catalog[key].dataset.id): (
+                                str(binding.version)
+                                if (binding := mounted.entries[key].file) is not None
+                                else None
+                            )
+                            for key in plan.datasets
+                        }
+                        try:
+                            changed = await result_snapshots_changed(
+                                tx,
+                                agent.tenant_id,
+                                agent.user_id,
+                                agent.turn_id,
+                                record.result_refs,
+                                versions,
+                            )
+                        except GatewayError as exc:
+                            result = None
+                            failure = exc
+                            record = replace(
+                                record,
+                                status=_status(exc.code),
+                                error_code=exc.code,
+                                rows=0,
+                                bytes=0,
+                                truncated_by=None,
+                            )
+                        else:
+                            result_code = await register_result(
+                                tx,
+                                agent.tenant_id,
+                                agent.user_id,
+                                agent.turn_id,
+                                sql,
+                                result.columns,
+                                [
+                                    {"dataset_id": dataset, "snapshot_id": version}
+                                    for dataset, version in versions.items()
+                                ],
+                            )
+                            result = replace(
+                                result,
+                                result_code=result_code,
+                                dataset_ids=result_dataset_ids,
+                                source_changed=changed,
+                            )
                 await append_access(tx, record)
         except Exception:
             raise GatewayError("audit_unavailable", "audit unavailable") from None

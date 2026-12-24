@@ -44,9 +44,13 @@ def create_query_assembly(
     extension_dir: Path,
     *,
     container_limit_mib: int | None = None,
+    reserve_api_projection: bool = False,
 ) -> QueryAssembly:
     runtime = ServerSnapshotRuntime.from_settings(
-        settings, extension_dir, container_limit_mib=container_limit_mib
+        settings,
+        extension_dir,
+        container_limit_mib=container_limit_mib,
+        reserve_api_projection=reserve_api_projection,
     )
     try:
         registry = TrustedCatalogRegistry(

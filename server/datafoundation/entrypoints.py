@@ -80,6 +80,7 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
                 booted.db,
                 EXTENSION_DIR,
                 container_limit_mib=container_memory_mib(),
+                reserve_api_projection=True,
             )
         except EngineUnavailable:
             raise StartupFailed(EXIT_CONFIG, ["query_engine_budget_unavailable"]) from None
@@ -88,9 +89,10 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
             booted.db,
             readiness,
             sso=paired.flow if paired is not None else None,
-            protocol=paired.protocol if paired is not None else None,
             query_service=queries.service,
         )
+        # Actual bounded assembly capability, not a user-supplied boolean.
+        app.state.query_assembly = queries
         config = uvicorn.Config(
             app,
             host="0.0.0.0",  # noqa: S104 — 容器内监听,宿主端口映射由编排决定(14 §2.2)
@@ -103,6 +105,8 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
         embedded = start_embedded(booted, stop)
         server = uvicorn.Server(config)
         bridge = BridgeRuntime(booted.db, booted.settings, app, paired)
+        if paired is not None:
+            bridge.include_verified_protocol(paired)
         bridge_task = asyncio.create_task(bridge.run(stop, lambda: server.started))
         await server.serve()
     finally:
@@ -168,10 +172,34 @@ def clear_worker_tmp(data_root: Path) -> None:
 
 async def run_worker(booted: Booted, stop: asyncio.Event) -> None:
     """`df-worker` 主循环:任务运行时(认领全部种类、心跳行、维护排程,08 §8.6、14 §8.1)。"""
-    from datafoundation.jobs.runtime import Runtime
+    from datafoundation.engine.factory import EngineUnavailable
+    from datafoundation.gateway.assembly import container_memory_mib
+    from datafoundation.gateway.exports.runtime import register_shared_export_worker
+    from datafoundation.jobs.runtime import Runtime, build_registry
+    from datafoundation.startup import EXTENSION_DIR
 
+    registry = build_registry(booted.settings, db=booted.db)
+    worker_id: str | None = None
+    if booted.settings.tier == 1:
+        try:
+            worker_id = register_shared_export_worker(
+                registry,
+                booted.settings,
+                EXTENSION_DIR,
+                container_limit_mib=container_memory_mib(),
+            )
+        except EngineUnavailable:
+            # File workers and export workers share the same actual memory
+            # budget. Do not advertise any worker if it cannot be honored.
+            raise StartupFailed(EXIT_CONFIG, ["worker_engine_budget_unavailable"]) from None
     runtime = Runtime(
-        booted.db, booted.settings, SYSTEM_CLOCK, role="worker", alive_file=HEARTBEAT_FILE
+        booted.db,
+        booted.settings,
+        SYSTEM_CLOCK,
+        role="worker",
+        alive_file=HEARTBEAT_FILE,
+        registry=registry,
+        worker_id=worker_id,
     )
     await runtime.run(stop)
 

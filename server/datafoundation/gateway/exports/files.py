@@ -20,7 +20,7 @@ MAX_ROWS = 1_000_000
 MAX_BYTES = 1024 * 1024 * 1024
 # Keep one native row from expanding into an unbounded Python CSV buffer.
 MAX_ROW_CHARS = 8 * 1024 * 1024
-_NAME = re.compile(r"[A-Za-z0-9_-]{22,64}\.csv")
+_NAME = re.compile(r"[A-Za-z0-9_-]{22,64}\.(?:csv|xlsx)")
 
 
 class ExportFileError(RuntimeError):

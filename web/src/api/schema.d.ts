@@ -1,4 +1,4 @@
-// 由 gen-api 生成,勿手改。输入 src/api/openapi.json 的 SHA-256:70e7a7f935d0eb0706a4abd6f19a5b197c3d23f760ec4d22adb110ec04cb1361
+// 由 gen-api 生成,勿手改。输入 src/api/openapi.json 的 SHA-256:559bcf3d28ddcd7439b2cc660154d5ca1833558c1b495c5a2e6e4935c764cb07
 export interface paths {
     "/api/v1/action-runs": {
         parameters: {
@@ -116,6 +116,126 @@ export interface paths {
         put?: never;
         /** Preview Action */
         post: operations["preview_action_api_v1_actions__id__preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/datasets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Dataset */
+        get: operations["get_dataset_api_v1_datasets__id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/datasets/{id}/columns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Columns */
+        patch: operations["update_columns_api_v1_datasets__id__columns_patch"];
+        trace?: never;
+    };
+    "/api/v1/datasets/{id}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh Dataset */
+        post: operations["refresh_dataset_api_v1_datasets__id__refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Exports */
+        get: operations["list_exports_api_v1_exports_get"];
+        put?: never;
+        /** Submit */
+        post: operations["submit_api_v1_exports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/exports/{export_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Detail */
+        get: operations["export_detail_api_v1_exports__export_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/exports/{export_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download */
+        get: operations["download_api_v1_exports__export_id__download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/exports/{export_id}/download-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Download Link */
+        post: operations["download_link_api_v1_exports__export_id__download_link_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -677,6 +797,158 @@ export interface components {
              */
             timeout_seconds: number;
         };
+        /** ColumnChange */
+        ColumnChange: {
+            /**
+             * Confirm Sensitivity
+             * @default false
+             */
+            confirm_sensitivity: boolean;
+            /** Description */
+            description?: string | null;
+            /** Label */
+            label?: string | null;
+            /** Mask Fn */
+            mask_fn?: ("mask_phone" | "mask_email" | "mask_id" | "mask_bank" | "mask_name" | "mask_address" | "mask_money_band" | "mask_year" | "mask_text" | "mask_null") | null;
+            /** Name */
+            name: string;
+            /** Semantic Type */
+            semantic_type?: ("money" | "quantity" | "percent" | "duration" | "time" | "level" | "category" | "person" | "org" | "place" | "code" | "name" | "phone" | "email" | "id_card" | "bank" | "text" | "file") | null;
+            /** Sensitivity */
+            sensitivity?: ("public" | "internal" | "masked" | "secret") | null;
+        };
+        /** ColumnOut */
+        ColumnOut: {
+            /** Deprecated */
+            deprecated: boolean;
+            /** Description */
+            description: string;
+            /** Engine Type */
+            engine_type: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Is System */
+            is_system: boolean;
+            /** Label */
+            label: string;
+            /** Logical Type */
+            logical_type: string;
+            /** Mask Fn */
+            mask_fn: ("mask_phone" | "mask_email" | "mask_id" | "mask_bank" | "mask_name" | "mask_address" | "mask_money_band" | "mask_year" | "mask_text" | "mask_null") | null;
+            /**
+             * My Rule
+             * @enum {string}
+             */
+            my_rule: "visible" | "mask";
+            /** Name */
+            name: string;
+            /** Nullable */
+            nullable: boolean;
+            /** Removed */
+            removed: boolean;
+            /** Semantic Type */
+            semantic_type: ("money" | "quantity" | "percent" | "duration" | "time" | "level" | "category" | "person" | "org" | "place" | "code" | "name" | "phone" | "email" | "id_card" | "bank" | "text" | "file") | null;
+            /**
+             * Sensitivity
+             * @enum {string}
+             */
+            sensitivity: "public" | "internal" | "masked" | "secret";
+            /** Sensitivity Auto Raised */
+            sensitivity_auto_raised: boolean;
+            /** Sensitivity Pending */
+            sensitivity_pending: boolean;
+            /** Suspected Credential */
+            suspected_credential: boolean;
+        };
+        /** ColumnsBody */
+        ColumnsBody: {
+            /** Columns */
+            columns: components["schemas"]["ColumnChange"][];
+            /** Source Config Version */
+            source_config_version: number;
+        };
+        /** ColumnsOut */
+        ColumnsOut: {
+            /** Columns */
+            columns: components["schemas"]["ColumnOut"][];
+            /** Source Config Version */
+            source_config_version: number;
+        };
+        /** DatasetOut */
+        DatasetOut: {
+            /** Api Only */
+            api_only: boolean;
+            /** Columns */
+            columns: components["schemas"]["ColumnOut"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string;
+            freshness: components["schemas"]["Freshness"];
+            /** Full Name */
+            full_name: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "api";
+            /** Label */
+            label: string;
+            /** Large Table */
+            large_table: boolean;
+            /** My Actions */
+            my_actions: string[];
+            /** Name */
+            name: string;
+            /**
+             * Origin
+             * @constant
+             */
+            origin: "endpoint";
+            owner: components["schemas"]["MemberOut"];
+            /** Primary Key */
+            primary_key: string[];
+            /**
+             * Quality Status
+             * @enum {string}
+             */
+            quality_status: "ok" | "warn" | "failed" | "unknown";
+            /** Required Filters */
+            required_filters: string[];
+            /** Row Estimate */
+            row_estimate: number | null;
+            /** Row Meaning */
+            row_meaning: string;
+            /** Schema Drift */
+            schema_drift: {
+                [key: string]: unknown;
+            } | null;
+            source: components["schemas"]["SourceOut"];
+            /** Source Config Version */
+            source_config_version: number;
+            /** Space */
+            space: string;
+            /** Storage */
+            storage?: null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Upstream Deleted */
+            upstream_deleted: boolean;
+        };
         /** ExecuteBody */
         ExecuteBody: {
             /**
@@ -701,6 +973,70 @@ export interface components {
             channel: string;
             resource: components["schemas"]["ResourceInput"];
             subject: components["schemas"]["SubjectInput"];
+        };
+        /** ExportError */
+        ExportError: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
+        /** ExportList */
+        ExportList: {
+            /** Items */
+            items: components["schemas"]["ExportResponse"][];
+            /** Total */
+            total: number;
+        };
+        /**
+         * ExportRequest
+         * @description Only query CSV/XLSX are advertised; other kinds fail validation.
+         */
+        ExportRequest: {
+            /**
+             * Format
+             * @enum {string}
+             */
+            format: "csv" | "xlsx";
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "query";
+            /** Sql */
+            sql: string;
+        };
+        /** ExportResponse */
+        ExportResponse: {
+            /** Byte Size */
+            byte_size: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Downloaded At */
+            downloaded_at: string | null;
+            error: components["schemas"]["ExportError"] | null;
+            /** File Available */
+            file_available: boolean;
+            /** Finished At */
+            finished_at: string | null;
+            /** Format */
+            format: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Row Count */
+            row_count: number | null;
+            /** Status */
+            status: string;
+            /** Truncated */
+            truncated: boolean;
         };
         /** FeatureInput */
         FeatureInput: {
@@ -758,6 +1094,15 @@ export interface components {
             source_id: string;
             /** Status */
             status: string;
+        };
+        /** Freshness */
+        Freshness: {
+            /** Last Loaded At */
+            last_loaded_at: string | null;
+            /** Last Snapshot Id */
+            last_snapshot_id: number | null;
+            /** Stale */
+            stale: boolean;
         };
         /** GrantInput */
         GrantInput: {
@@ -849,6 +1194,16 @@ export interface components {
             max_rows?: number | null;
             /** Timeout Seconds */
             timeout_seconds?: number | null;
+        };
+        /** LinkResponse */
+        LinkResponse: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Url */
+            url: string;
         };
         /** Me */
         Me: {
@@ -990,6 +1345,16 @@ export interface components {
         };
         /** Member */
         Member: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** MemberOut */
+        MemberOut: {
             /**
              * Id
              * Format: uuid
@@ -1232,6 +1597,20 @@ export interface components {
             name: string;
             /** Table Name */
             table_name: string;
+        };
+        /** SourceOut */
+        SourceOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /** Lifecycle */
+            lifecycle: string;
+            /** Name */
+            name: string;
         };
         /** SubjectInput */
         SubjectInput: {
@@ -1653,6 +2032,263 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_dataset_api_v1_datasets__id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_columns_api_v1_datasets__id__columns_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ColumnsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ColumnsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_dataset_api_v1_datasets__id__refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_exports_api_v1_exports_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_api_v1_exports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_detail_api_v1_exports__export_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_api_v1_exports__export_id__download_get: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_link_api_v1_exports__export_id__download_link_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkResponse"];
                 };
             };
             /** @description Validation Error */

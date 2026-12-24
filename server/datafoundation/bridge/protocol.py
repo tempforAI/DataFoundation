@@ -25,6 +25,8 @@ from datafoundation.bridge.tokens import (
     TokenVerifier,
     Unauthorized,
 )
+from datafoundation.bridge.tools.service import Caller as ToolCaller
+from datafoundation.bridge.tools.service import Tools
 
 _REF = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
@@ -36,6 +38,7 @@ class ProtocolContext:
     claim_replay: ReplayClaim
     pairing_current: Callable[[], Awaitable[bool]]
     action_callbacks: ActionCallbacks | None = None
+    tools: Tools | None = None
 
 
 def _pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -117,15 +120,65 @@ def create_protocol_router(context: ProtocolContext) -> APIRouter:
                 raise ApiError("unauthorized")
             if not isinstance(params.get("arguments"), dict):
                 return _params(id_)
-            # No P1-15 business handler is available yet.
-            return {
-                "jsonrpc": "2.0",
-                "id": id_,
-                "result": {
-                    "content": [{"type": "text", "text": "该工具尚未提供"}],
-                    "isError": True,
-                },
-            }
+            if context.tools is None:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": id_,
+                    "result": {
+                        "content": [{"type": "text", "text": "该工具尚未提供"}],
+                        "isError": True,
+                    },
+                }
+            meta = params.get("_meta")
+            meta = meta if isinstance(meta, dict) else {}
+            try:
+                request_id = UUID(str(request.state.request_id))
+            except (AttributeError, ValueError):
+                request_id = uuid4()
+            try:
+                zens_id = str(UUID(request.headers.get("zens-request-id", "")))
+            except ValueError:
+                zens_id = ""
+            agent = meta.get("zens/agent_key")
+            version = meta.get("zens/agent_version")
+            caller = ToolCaller(
+                UUID(claims["tid"]),
+                UUID(claims["iid"]),
+                UUID(claims["sub"]),
+                UUID(claims["trn"]),
+                request_id,
+                tool,
+                zens_id,
+                agent[:100] if isinstance(agent, str) else "",
+                version if type(version) is int and 0 <= version <= 2147483647 else None,
+                meta.get("zens/trial") is True,
+                frozenset(claims["scope"].split()),
+                claims["exp"],
+                UUID(claims["cid"]),
+            )
+            result = await context.tools.call(caller, params["arguments"])
+            await current()
+            if "rpc_error" in result:
+                if result["rpc_error"] == -32602:
+                    return {
+                        "jsonrpc": "2.0",
+                        "id": id_,
+                        "error": {
+                            "code": -32602,
+                            "message": "Invalid params",
+                            "data": {"code": "bad_request"},
+                        },
+                    }
+                return {
+                    "jsonrpc": "2.0",
+                    "id": id_,
+                    "error": {
+                        "code": -32603,
+                        "message": "数据基座内部错误",
+                        "data": {"code": result["code"]},
+                    },
+                }
+            return {"jsonrpc": "2.0", "id": id_, "result": result}
         if claims.get("pur") != "catalog":
             raise ApiError("unauthorized")
         if method == "initialize":
@@ -137,7 +190,11 @@ def create_protocol_router(context: ProtocolContext) -> APIRouter:
                 "serverInfo": {"name": "datafoundation", "version": datafoundation.__version__},
             }
         elif method == "tools/list":
-            result = {"tools": []}
+            result = {
+                "tools": await context.tools.list(UUID(claims["tid"]), UUID(claims["iid"]))
+                if context.tools is not None
+                else []
+            }
         else:
             return _unknown(id_)
         return {"jsonrpc": "2.0", "id": id_, "result": result}

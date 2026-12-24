@@ -13,7 +13,7 @@ import secrets
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Literal
 from uuid import UUID
 
 from datafoundation.gateway.rewrite import Rewritten, rewrite
@@ -95,12 +95,12 @@ async def issue_download(
                     download_expires_at=LEAST(clock_timestamp()+interval '10 minutes',
                         finished_at+interval '24 hours')
                 WHERE tenant_id=$1 AND requested_by=$2 AND id=$3
-                  AND kind='query' AND format='csv' AND status='succeeded'
+                  AND kind='query' AND format IN ('csv','xlsx') AND status='succeeded'
                   AND spec->>'session_id'=$4 AND spec->>'policy_version'=$5
                   AND spec->>'authz_version'=$6 AND downloaded_at IS NULL
                   AND file_deleted_at IS NULL AND finished_at>clock_timestamp()-interval '24 hours'
                   AND file_path IS NOT NULL AND file_sha256 IS NOT NULL AND byte_size IS NOT NULL
-                RETURNING download_expires_at,file_path,byte_size,file_sha256""",
+                RETURNING download_expires_at,file_path,byte_size,file_sha256,format""",
                 p.tenant_id,
                 p.user_id,
                 export_id,
@@ -109,7 +109,7 @@ async def issue_download(
                 str(authz),
                 digest,
             )
-            if row is None:
+            if row is None or not _format_matches(row["format"], row["file_path"]):
                 raise ExportNotFound()
         with await _verified_handle(
             root, p.tenant_id, row["file_path"], row["byte_size"], row["file_sha256"]
@@ -139,13 +139,23 @@ async def _verified_handle(
         raise
 
 
-async def consume_download(
+def _format_matches(format: object, path: object) -> bool:
+    return isinstance(path, str) and format in ("csv", "xlsx") and path.endswith(f".{format}")
+
+
+@dataclass(frozen=True)
+class DownloadedFile:
+    stream: BinaryIO = field(repr=False)
+    format: Literal["csv", "xlsx"]
+
+
+async def consume_download_file(
     db: Database,
     root: Path,
     p: Principal,
     export_id: UUID,
     token: str,
-) -> BinaryIO:
+) -> DownloadedFile:
     """Atomically burn token before returning a verified immutable file handle.
 
     All denial cases intentionally have the same error. The caller owns the
@@ -161,13 +171,13 @@ async def consume_download(
                 """UPDATE df.exports SET downloaded_at=clock_timestamp(),
                     download_token_hash=NULL,download_expires_at=NULL
                 WHERE tenant_id=$1 AND requested_by=$2 AND id=$3
-                  AND kind='query' AND format='csv' AND status='succeeded'
+                  AND kind='query' AND format IN ('csv','xlsx') AND status='succeeded'
                   AND spec->>'session_id'=$4 AND spec->>'policy_version'=$5
                   AND spec->>'authz_version'=$6 AND download_token_hash=$7
                   AND downloaded_at IS NULL AND download_expires_at>clock_timestamp()
                   AND file_deleted_at IS NULL AND finished_at>clock_timestamp()-interval '24 hours'
                   AND file_path IS NOT NULL AND file_sha256 IS NOT NULL AND byte_size IS NOT NULL
-                RETURNING file_path,byte_size,file_sha256""",
+                RETURNING file_path,byte_size,file_sha256,format""",
                 p.tenant_id,
                 p.user_id,
                 export_id,
@@ -176,7 +186,7 @@ async def consume_download(
                 str(authz),
                 digest,
             )
-            if row is None:
+            if row is None or not _format_matches(row["format"], row["file_path"]):
                 raise ExportNotFound()
         stream = await _verified_handle(
             root, p.tenant_id, row["file_path"], row["byte_size"], row["file_sha256"]
@@ -186,9 +196,16 @@ async def consume_download(
             async with db.in_tenant(p.tenant_id) as tx:
                 if await _session_versions(tx, p) != (policy, authz):
                     raise ExportNotFound()
-            return stream
+            return DownloadedFile(stream, row["format"])
         except BaseException:
             stream.close()
             raise
     except Exception:
         raise ExportNotFound() from None
+
+
+async def consume_download(
+    db: Database, root: Path, p: Principal, export_id: UUID, token: str
+) -> BinaryIO:
+    """Compatibility internal handle-only interface."""
+    return (await consume_download_file(db, root, p, export_id, token)).stream

@@ -39,6 +39,7 @@ class JobTx(MemoryTx):
             "spec": json.dumps({"sql": "SELECT 1", "session_id": str(P.session_id)}),
             "request_id": uuid4(),
             "status": "queued",
+            "format": "csv",
         }
         self.outcomes: list[str] = []
         self.audit_error = False
@@ -47,7 +48,7 @@ class JobTx(MemoryTx):
 
     async def fetchrow(self, sql: str, *args: Any) -> Any:
         if "SELECT requested_by,spec::text" in sql:
-            return self.export
+            return dict(self.export) if self.export is not None else None
         if "SELECT m.name,m.email" in sql:
             if not self.member_present:
                 return None
@@ -78,6 +79,8 @@ class JobTx(MemoryTx):
             self.outcomes.append("queued")
             return "OK"
         if "UPDATE df.exports" in sql:
+            if "status='running'" in sql and self.export is not None:
+                self.export["status"] = "running"
             self.outcomes.append(sql)
             return "OK"
         return await super().execute(sql, *args)
@@ -267,3 +270,34 @@ async def test_worker_native_slot_waits_for_cancel_cleanup(
     with pytest.raises(asyncio.CancelledError):
         await task
     assert not list(config.data_dir.glob("incoming/*/exports/*.csv"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.security
+@pytest.mark.req("07:D-31")
+async def test_worker_format_metadata_changed_discards_native_artifact(
+    context: tuple[JobTx, JobContext, WorkerSnapshotSettings],
+    patched: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tx, ctx, config = context
+    assert tx.export is not None
+    tx.export["format"] = "xlsx"
+    registry = Registry()
+    jobs.register_export(registry, config)
+    entry = registry.get("export_run")
+    assert entry is not None
+    original = jobs._run_owned
+
+    async def mutate(*args: Any) -> Any:
+        artifact = await original(*args)
+        assert artifact.relative.endswith(".xlsx")
+        assert tx.export is not None
+        tx.export["format"] = "csv"
+        return artifact
+
+    monkeypatch.setattr(jobs, "_run_owned", mutate)
+    with pytest.raises(JobFailed, match="permission_denied"):
+        await entry.handler(ctx)
+    assert "denied" in tx.audit[-1]
+    assert not list(config.data_dir.glob("incoming/*/exports/*.xlsx"))

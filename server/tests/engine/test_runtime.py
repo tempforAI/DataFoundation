@@ -80,3 +80,21 @@ def test_invalid_role_and_budget_fail_closed(tmp_path: Path) -> None:
         WorkerSnapshotSettings.from_settings(_settings(tmp_path, Role.SERVER, 512), tmp_path)
     with pytest.raises(EngineUnavailable):
         WorkerSnapshotSettings.from_settings(_settings(tmp_path, Role.WORKER, 128), tmp_path)
+
+
+@pytest.mark.parametrize(("total", "reserved"), [(512, 0), (1023, 0), (1024, 512), (2048, 512)])
+def test_api_projection_reservation_is_inside_total_budget(
+    tmp_path: Path, total: int, reserved: int
+) -> None:
+    runtime = ServerSnapshotRuntime.from_settings(
+        _settings(tmp_path, Role.SERVER, total),
+        tmp_path,
+        container_limit_mib=total,
+        reserve_api_projection=True,
+    )
+    try:
+        assert runtime.api_projection_reserved_mib == reserved
+        assert runtime.cache.limits.memory_budget_mib + reserved == total
+        assert runtime.cache.limits.memory_budget_mib >= 512
+    finally:
+        assert runtime.close()

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import shutil
@@ -15,7 +14,7 @@ from uuid import UUID, uuid4
 import duckdb
 
 from datafoundation.engine.factory import SnapshotSpec
-from datafoundation.engine.worker import worker_snapshot
+from datafoundation.engine.worker import await_owned_thread, worker_snapshot
 from datafoundation.jobs.errors import JobFailed, JobNotNeeded, LeaseLost
 from datafoundation.jobs.registry import JobContext, Registry
 from datafoundation.policy.decision import PolicyError, decide_resource
@@ -170,7 +169,7 @@ def register(registry: Registry, root: Path, extensions: Path) -> None:
             # A unique spill UUID per attempt avoids collision with a stale
             # attempt. The DB job identity remains unchanged.
 
-            format, encoding, confidence, sheets = await asyncio.to_thread(
+            format, encoding, confidence, sheets = await await_owned_thread(
                 _preview,
                 root,
                 extensions,
@@ -297,7 +296,7 @@ async def _land(ctx: JobContext, root: Path, extensions: Path) -> dict[str, Any]
             job_id=uuid4(),
             preload=("excel",) if row["format"] == "xlsx" else (),
         )
-        outputs = await asyncio.to_thread(
+        outputs = await await_owned_thread(
             land_confirmed,
             spec,
             row["source_id"],

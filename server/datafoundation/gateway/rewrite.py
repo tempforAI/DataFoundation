@@ -92,6 +92,7 @@ def rewrite(
     purpose: str = "query",
     max_rows: int | None = None,
     visible_sets: Mapping[tuple[str, str], VisibleSet] | None = None,
+    trusted_result_refs: tuple[str, ...] = (),
 ) -> Rewritten:
     """Recompute current authorization from the trusted policy snapshot.
 
@@ -124,12 +125,26 @@ def rewrite(
         max_rows = platform
     if type(max_rows) is not int or not 1 <= max_rows <= platform:
         raise GatewayError("policy_error", "invalid gateway bounds")
-    if principal.channel == "agent" and isinstance(sql, str) and len(sql) > 20_000:
+    if trusted_result_refs and (
+        principal.channel != "agent"
+        or purpose != "query"
+        or len(trusted_result_refs) != len(set(trusted_result_refs))
+        or any(not re.fullmatch(r"r(?:[1-9]|1[0-9]|20)", code) for code in trusted_result_refs)
+    ):
+        raise GatewayError("internal_error", "invalid trusted result expansion")
+    if (
+        principal.channel == "agent"
+        and isinstance(sql, str)
+        and len(sql) > 20_000
+        and not trusted_result_refs
+    ):
         raise GatewayError("input_too_large", "SQL too long")
     params: dict[str, object] = {}
     visible: list[VisibleRelation] = []
     try:
-        root = _parse_single(sql)
+        root = _parse_single(
+            sql, result_ctes=frozenset(f"__df_result_{code}" for code in trusted_result_refs)
+        )
         _check_allowed(root)
         datasets = _authorize(
             _resolve_tables(root), catalog, principal, grants, now, purpose, visible_sets
@@ -202,6 +217,38 @@ def _resolve_tables(root: exp.Expression) -> list[tuple[exp.Table, exp.CTE | Non
         if id(table) not in covered:
             raise GatewayError("syntax_not_allowed", "无法确定表引用作用域")
     return refs
+
+
+def referenced_datasets(
+    sql: str,
+    catalog: Mapping[str, CatalogEntry],
+    tenant: UUID,
+    trusted_result_refs: tuple[str, ...] = (),
+) -> tuple[DatasetSpec, ...]:
+    """Resolve only registered logical datasets before requesting visibility."""
+    root = _parse_single(
+        sql, result_ctes=frozenset(f"__df_result_{code}" for code in trusted_result_refs)
+    )
+    _check_allowed(root)
+    found: dict[str, DatasetSpec] = {}
+    for table, cte in _resolve_tables(root):
+        if cte is not None or isinstance(table.this, exp.GenerateSeries):
+            continue
+        if table.catalog or not table.db:
+            raise GatewayError("dataset_not_found", "dataset unavailable")
+        key = f"{table.db.lower()}.{table.name.lower()}"
+        entry = catalog.get(key)
+        if (
+            entry is None
+            or entry.dataset.tenant_id != tenant
+            or entry.dataset.space == "result"
+            or key != f"{entry.dataset.space}.{entry.dataset.name}"
+        ):
+            raise GatewayError("dataset_not_found", "dataset unavailable")
+        if entry.dataset.kind == "api":
+            raise GatewayError("api_dataset_not_queryable", "use api_fetch")
+        found[key] = entry.dataset
+    return tuple(found.values())
 
 
 _LOGICAL = re.compile(r"^[a-z][a-z0-9_]{0,62}$")

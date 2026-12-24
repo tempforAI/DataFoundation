@@ -27,7 +27,7 @@ import datafoundation
 from datafoundation.actions.backend import ProductionBackend
 from datafoundation.actions.runs import Actions
 from datafoundation.clock import Clock
-from datafoundation.config import Settings
+from datafoundation.config import Role, Settings
 from datafoundation.connect.discovery import register_discovery
 from datafoundation.connect.files.task import register as register_file_ingest
 from datafoundation.jobs import maintenance
@@ -50,7 +50,11 @@ def new_worker_id() -> str:
 def build_registry(settings: Settings, *, db: Database | None = None) -> Registry:
     registry = Registry()
     maintenance.register(
-        registry, access_log_retention_days=int(settings.access_log_retention_days)
+        registry,
+        access_log_retention_days=int(settings.access_log_retention_days),
+        export_root=Path(settings.data_dir)
+        if db is not None and settings.role is Role.WORKER and settings.tier == 1
+        else None,
     )
     register_discovery(registry, settings)
     if settings.tier == 1:
