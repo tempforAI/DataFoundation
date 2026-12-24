@@ -16,8 +16,11 @@ from uuid import UUID
 import httpx
 
 from datafoundation.bridge.client import ZensClient
+from datafoundation.bridge.installation_lookup import InstallationRefresh
+from datafoundation.bridge.jwks_store import PersistentJWKS
 from datafoundation.bridge.links import zens_web_url
 from datafoundation.bridge.paths import AUTHORIZE_PAGE, Endpoint
+from datafoundation.bridge.protocol import ProtocolContext
 from datafoundation.bridge.repository import LoginRepository
 from datafoundation.bridge.sso import SsoFlow
 from datafoundation.bridge.tokens import JWKSCache, TokenVerifier
@@ -35,6 +38,10 @@ class PairedSsoError(Exception):
 class PairedSso:
     flow: SsoFlow = field(repr=False)
     client: ZensClient = field(repr=False)
+    credentials: tuple[str, str] = field(repr=False)
+    allowed: tuple[str, ...]
+    protocol: ProtocolContext = field(repr=False)
+    lookup: InstallationRefresh | None = field(default=None, repr=False)
 
     async def aclose(self) -> None:
         await self.client.aclose()
@@ -80,7 +87,7 @@ async def load_paired_sso(
     async with db.platform() as tx:
         row = await tx.fetchrow(
             """SELECT state,zens_url,client_id,issuer,protocol_version,endpoints,
-                      base_url,web_origin,manifest,scopes_allowed,updated_at
+                      base_url,web_origin,manifest,scopes_allowed,paired_at
                FROM df.zens_link WHERE id=1"""
         )
         if row is None or row["state"] != "paired" or "openid" not in row["scopes_allowed"]:
@@ -134,7 +141,7 @@ async def load_paired_sso(
         tls = ssl.create_default_context(cafile=ca_file or None)
         allow_http = settings.deploy_mode == "single"
         client = ZensClient(zens, tls=tls, allow_http=allow_http, transport=transport)
-        link_updated = row["updated_at"]
+        paired_at = row["paired_at"]
         key_updated, key_version = key["updated_at"], key["version"]
 
         async def is_current() -> bool:
@@ -143,31 +150,47 @@ async def load_paired_sso(
                     """SELECT EXISTS (
                        SELECT 1 FROM df.zens_link AS l CROSS JOIN df.platform_secrets AS p
                        WHERE l.id=1 AND l.state='paired' AND l.client_id=$1
-                         AND l.updated_at=$2 AND 'openid'=ANY(l.scopes_allowed)
+                         AND l.paired_at=$2 AND 'openid'=ANY(l.scopes_allowed)
+                         AND l.protocol_version='1.0' AND l.issuer='zens'
+                         AND l.zens_url=$5 AND l.base_url=$6 AND l.web_origin=$7
                          AND p.name='zens_client_secret' AND p.version=$3 AND p.updated_at=$4
                        )""",
                     UUID(client_id),
-                    link_updated,
+                    paired_at,
                     key_version,
                     key_updated,
+                    zens,
+                    callback_base,
+                    public,
                 )
             return active is True
 
         repo = LoginRepository(db)
+        lookup = InstallationRefresh(repo.installation_exists)
         try:
-            verifier = TokenVerifier(JWKSCache(client.jwks), client_id, "df")
+            replica = PersistentJWKS(db, client, UUID(client_id), paired_at)
+            cache = JWKSCache(replica.fetch)
+            await replica.preload(cache)
+            verifier = TokenVerifier(cache, client_id, "df")
             flow = SsoFlow(
                 client=client,
                 verifier=verifier,
                 store=repo,
-                installation=repo.installation_exists,
+                installation=lookup.check,
                 client_credentials=(client_id, secret),
                 public_origin=public,
                 authorization_origin=zens_web_url(settings),
                 allow_http=allow_http,
                 pairing_current=is_current,
             )
-            return PairedSso(flow, client)
+            return PairedSso(
+                flow,
+                client,
+                (client_id, secret),
+                tuple(row["scopes_allowed"]),
+                ProtocolContext(verifier, lookup.check, repo.claim_replay, is_current),
+                lookup,
+            )
         except BaseException:
             await client.aclose()
             raise

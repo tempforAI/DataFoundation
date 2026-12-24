@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -100,7 +101,7 @@ def _positive_limit(value: object, *, memory: bool = False) -> bool:
         return False
     raw = str(value).strip()
     if memory:
-        match = re.fullmatch(r"(\d+(?:\.\d+)?)(?:[kmgtp]i?b?|b)?", raw, re.I)
+        match = re.fullmatch(r"(\d+(?:\.\d+)?)(?:[kmgtp]i?b?|b)?", raw, re.IGNORECASE)
         if match is None:
             return False
         raw = match.group(1)
@@ -120,7 +121,11 @@ def _resource_limits(service: dict[str, object]) -> dict[str, object]:
 
 
 def check_rendered(
-    config: dict[str, object], allow: dict[str, object], *, formal: bool, bind_roots: list[Path]
+    config: dict[str, object],
+    allow: dict[str, object],
+    *,
+    formal: bool,
+    bind_roots: list[Path],
 ) -> list[Finding]:
     findings: list[Finding] = []
     services: dict[str, dict[str, object]] = config.get("services", {})  # type: ignore[assignment]
@@ -158,7 +163,12 @@ def check_rendered(
                 findings.append(Finding("D4", svc_name, "ports", "df-postgres 不得发布端口"))
             if published == str(zens_port):
                 findings.append(
-                    Finding("D4", svc_name, "ports", f"宿主端口与主程序缺省 {zens_port} 相同")
+                    Finding(
+                        "D4",
+                        svc_name,
+                        "ports",
+                        f"宿主端口与主程序缺省 {zens_port} 相同",
+                    )
                 )
             if not formal and host_ip != "127.0.0.1":
                 findings.append(Finding("D4", svc_name, "ports", "测试依赖端口必须只绑本机回环"))
@@ -182,7 +192,13 @@ def check_rendered(
         if image and not formal and "@sha256:" not in image:
             findings.append(Finding("D7", svc_name, "image", "测试镜像未按摘要固定"))
         if image and not svc.get("build") and not _image_allowed(image, image_allow):
-            if not image.startswith(("datafoundation/", "df-")) or "zens" in image.lower():
+            if (
+                not image.startswith(("datafoundation/", "df-"))
+                and not re.fullmatch(
+                    r"datafoundation:[0-9]+(?:\.[0-9]+){2}(?:[-.][A-Za-z0-9.-]+)?",
+                    image,
+                )
+            ) or "zens" in image.lower():
                 findings.append(Finding("D7", svc_name, "image", "镜像不在允许清单"))
     return findings
 
@@ -224,14 +240,21 @@ def check_dockerfiles(root: Path, allow: dict[str, object]) -> tuple[list[Findin
         stages: set[str] = set()
         for line in path.read_text(encoding="utf-8").splitlines():
             match = re.match(
-                r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", line, re.I
+                r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?",
+                line,
+                re.IGNORECASE,
             )
             if not match:
                 continue
             image = match.group(1)
             if image not in stages and not _image_allowed(image, image_allow):
                 findings.append(
-                    Finding("D7", path.relative_to(root).as_posix(), "FROM", "基础镜像不在允许清单")
+                    Finding(
+                        "D7",
+                        path.relative_to(root).as_posix(),
+                        "FROM",
+                        "基础镜像不在允许清单",
+                    )
                 )
             if match.group(2):
                 stages.add(match.group(2))
@@ -239,13 +262,14 @@ def check_dockerfiles(root: Path, allow: dict[str, object]) -> tuple[list[Findin
 
 
 def render(root: Path, files: list[str], env: dict[str, str]) -> dict[str, object]:
-    if shutil.which("docker") is None:
+    docker = shutil.which("docker")
+    if docker is None:
         raise UsageError("需要本机 docker compose")
     with tempfile.NamedTemporaryFile("w", suffix=".env", delete=False, encoding="utf-8") as handle:
         handle.write("".join(f"{k}={v}\n" for k, v in env.items()))
         env_file = handle.name
     try:
-        args = ["docker", "compose", "--env-file", env_file]
+        args = [docker, "compose", "--env-file", env_file]
         for rel in files:
             args += ["-f", str(root / rel)]
         done = subprocess.run(
@@ -253,7 +277,14 @@ def render(root: Path, files: list[str], env: dict[str, str]) -> dict[str, objec
             capture_output=True,
             check=False,
             cwd=root,
-            env={"PATH": "/usr/bin:/bin:/usr/local/bin"},
+            env={
+                "PATH": "/usr/bin:/bin:/usr/local/bin",
+                **(
+                    {"DOCKER_CONFIG": os.environ["DOCKER_CONFIG"]}
+                    if "DOCKER_CONFIG" in os.environ
+                    else {}
+                ),
+            },
         )
     finally:
         Path(env_file).unlink()
@@ -303,7 +334,13 @@ def run(root: Path, zens_dir: Path | None, as_json: bool) -> int:
         if not example.exists():
             raise UsageError("正式编排存在但缺 deploy/.env.example,无法派生渲染变量")
         env = placeholder_env(example)
-        bind_roots = [root / "deploy", Path("/data")]
+        env["COMPOSE_PROFILES"] = "pg,worker,tools"
+        bind_roots = [
+            root / "deploy",
+            root / "backups",
+            root / "exports",
+            Path("/data"),
+        ]
         for combo in combos:
             config = render(root, combo, env)
             rendered.append(config)
@@ -414,7 +451,11 @@ SAMPLE = {
             "mem_limit": "1g",
             "cpus": 2.0,
         },
-        "df-postgres": {"image": "pgvector/pgvector:pg16", "mem_limit": "512m", "cpus": 1.0},
+        "df-postgres": {
+            "image": "pgvector/pgvector:pg16",
+            "mem_limit": "512m",
+            "cpus": 1.0,
+        },
     },
 }
 
@@ -432,9 +473,18 @@ def self_test() -> int:
 
     cases = {
         "D1 项目名为 zens": ("D1", lambda c: c.update(name="zens")),
-        "D2 external 网络": ("D2", lambda c: c["networks"].update(zens_net={"external": True})),
-        "D2 host 网络": ("D2", lambda c: c["services"]["df-server"].update(network_mode="host")),
-        "D3 external 卷": ("D3", lambda c: c["volumes"].update(zens_data={"external": True})),
+        "D2 external 网络": (
+            "D2",
+            lambda c: c["networks"].update(zens_net={"external": True}),
+        ),
+        "D2 host 网络": (
+            "D2",
+            lambda c: c["services"]["df-server"].update(network_mode="host"),
+        ),
+        "D3 external 卷": (
+            "D3",
+            lambda c: c["volumes"].update(zens_data={"external": True}),
+        ),
         "D3 越出的绑定挂载": (
             "D3",
             lambda c: c["services"]["df-server"].update(
@@ -484,7 +534,8 @@ def self_test() -> int:
         failed.append("干净样本有命中")
     with tempfile.TemporaryDirectory(prefix="df-deploysep-selftest-") as tmp:
         (Path(tmp) / "Dockerfile").write_text(
-            "FROM python:3.12-slim AS build\nFROM build\nFROM zens/agent:1\n", encoding="utf-8"
+            "FROM python:3.12-slim AS build\nFROM build\nFROM zens/agent:1\n",
+            encoding="utf-8",
         )
         hits, _ = check_dockerfiles(Path(tmp), allow)
         if len(hits) != 1:
@@ -525,7 +576,11 @@ def _resource_limits_self_test(allow: dict[str, object], roots: list[Path]) -> l
     import copy
 
     cases = (
-        ("仅保留量", {"reservations": {"memory": "64m", "cpus": "1"}}, {"mem_limit", "cpus"}),
+        (
+            "仅保留量",
+            {"reservations": {"memory": "64m", "cpus": "1"}},
+            {"mem_limit", "cpus"},
+        ),
         ("仅 CPU 上限", {"limits": {"cpus": "1"}}, {"mem_limit"}),
         ("仅内存上限", {"limits": {"memory": "64m"}}, {"cpus"}),
         ("无效上限", {"limits": {"memory": "0b", "cpus": "-1"}}, {"mem_limit", "cpus"}),

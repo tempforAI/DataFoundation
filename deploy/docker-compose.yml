@@ -1,0 +1,302 @@
+# 数据基座编排:独立的 compose 项目,与主程序不共享网络、不共享卷(《02》§3.1、§2 铁律 3)。
+# 依据:《14》§2–§5。用法(发布包根目录):
+#   scripts/init-env.sh && docker compose -f deploy/docker-compose.yml up -d --wait
+# 可选服务由 deploy/.env 的 COMPOSE_PROFILES 决定:
+#   pg     自带元数据库 df-postgres(改用客户已有 Postgres 时去掉,并在 .env 里填 DF_DB_URL、DF_DB_ADMIN_URL)
+#   worker df-worker(档 2 必须;档 1 只在要上传文件时需要)
+#   tools  df-tools(备份、恢复、导出;平时不运行,由 scripts/ 里的脚本按需 docker compose run)
+# 按最小权限分发变量:每个服务只列自己用到的变量,不整份注入 .env;本文件不含任何密钥。三种写法:
+#   - KEY=固定值          容器拓扑与镜像内固定路径,不从 .env 读;
+#   - KEY=${KEY:?说明}    必填,.env 缺失时 compose 在解析阶段报错;
+#   - KEY                 可选,.env 里有就传入,没有就不设置,程序用《14》§3 的缺省值。
+
+name: datafoundation
+
+x-df-image: &df-image datafoundation:0.1.0
+
+x-df-hardening: &df-hardening
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  pids_limit: 512
+  logging:
+    driver: json-file
+    options:
+      max-size: "50m"
+      max-file: "5"
+
+x-lake-ro: &lake-ro
+  type: volume
+  source: df-data
+  target: /data/lake
+  read_only: true
+  volume:
+    subpath: lake
+
+x-files-ro: &files-ro
+  type: volume
+  source: df-data
+  target: /data/files
+  read_only: true
+  volume:
+    subpath: files
+
+services:
+  df-init:
+    image: *df-image
+    command: ["df-admin", "init-dirs"]
+    user: "0:0"
+    read_only: true
+    tmpfs: [/tmp:size=16m,mode=1777]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    restart: "no"
+    volumes:
+      - df-data:/data
+    mem_limit: 128m                       # 一次性服务也设上限(《16》§5.4 D5)
+    cpus: 0.5
+
+  df-postgres:
+    image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+    profiles: [pg]
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=df_owner
+      - POSTGRES_DB=df
+      - POSTGRES_PASSWORD=${DF_PG_OWNER_PASSWORD:?请先运行 scripts/init-env.sh 生成 deploy/.env}
+      - DF_PG_APP_PASSWORD=${DF_PG_APP_PASSWORD:?请先运行 scripts/init-env.sh 生成 deploy/.env}
+    command: ["postgres", "-c", "max_connections=${DF_PG_MAX_CONNECTIONS:-100}",
+              "-c", "shared_buffers=128MB", "-c", "password_encryption=scram-sha-256"]
+    volumes:
+      - df-pg:/var/lib/postgresql/data
+      - ./pg-init:/docker-entrypoint-initdb.d:ro
+    # 不映射宿主端口:元数据库只给本项目用(《15》S-10)。排查用 docker compose exec df-postgres psql -U df_owner df
+    shm_size: 128m
+    mem_limit: ${DF_PG_MEM_LIMIT:-512m}
+    cpus: ${DF_PG_CPUS:-1.0}
+    healthcheck:
+      # 走 TCP:首次初始化时镜像会先起一个只听 Unix 套接字的临时实例,走套接字会误报健康。
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U df_owner -d df"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  df-server:
+    image: *df-image
+    <<: *df-hardening
+    command: ["df-server"]
+    restart: unless-stopped
+    stop_grace_period: 40s
+    environment:
+      # 固定拓扑
+      - DF_DATA_DIR=/data
+      # 必填
+      - DF_DEPLOY_MODE=${DF_DEPLOY_MODE:?请先运行 scripts/init-env.sh 生成 deploy/.env}
+      - DF_TIER=${DF_TIER:?请先运行 scripts/init-env.sh 生成 deploy/.env}
+      - DF_PUBLIC_URL=${DF_PUBLIC_URL:?请先运行 scripts/init-env.sh 生成 deploy/.env}
+      - DF_ZENS_URL=${DF_ZENS_URL:?请先运行 scripts/init-env.sh 生成 deploy/.env}
+      # 元数据库:用自带 df-postgres 时由密码拼出;用客户 Postgres 时在 .env 里直接写完整连接串
+      - DF_DB_URL=${DF_DB_URL:-postgresql://df_app:${DF_PG_APP_PASSWORD:-}@df-postgres:5432/df}
+      - DF_DB_ADMIN_URL=${DF_DB_ADMIN_URL:-postgresql://df_owner:${DF_PG_OWNER_PASSWORD:-}@df-postgres:5432/df}
+      # 主密钥只经环境变量提供(《15》§4.2);轮换期间另配 DF_MASTER_KEY_PREVIOUS(§4.8)
+      - DF_MASTER_KEY
+      - DF_MASTER_KEY_PREVIOUS
+      # 对接主程序
+      - DF_CALLBACK_URL
+      - DF_ZENS_WEB_URL
+      - DF_ZENS_CA_FILE
+      - DF_PAIRING_CODE
+      # 运行
+      - DF_TRUST_PROXY
+      - DF_LOG_LEVEL
+      - DF_DB_POOL_SIZE
+      - DF_JOBS_EMBEDDED
+      - DF_EGRESS_ALLOW
+      - DF_SCHEDULE_MIN_INTERVAL_SECONDS
+      - DF_TENANT_MAX_RUNNING_JOBS
+      # 引擎(交互)
+      - DF_ENGINE_MAX_INSTANCES
+      - DF_ENGINE_MEMORY_BUDGET
+      - DF_ENGINE_TENANT_CONCURRENCY
+      - DF_ENGINE_HOSTS
+      # 湖仓存储(对象存储时 df-server 只拿只读凭证)
+      - DF_LAKE_STORAGE
+      - DF_LAKE_S3_ENDPOINT
+      - DF_LAKE_S3_REGION
+      - DF_LAKE_S3_URL_STYLE
+      - DF_LAKE_S3_BUCKET
+      - DF_LAKE_S3_PREFIX
+      - DF_LAKE_S3_ACCESS_KEY_ID=${DF_LAKE_S3_RO_ACCESS_KEY_ID:-}
+      - DF_LAKE_S3_SECRET_ACCESS_KEY=${DF_LAKE_S3_RO_SECRET_ACCESS_KEY:-}
+      # 权限、组织与审计
+      - DF_ORG_POLL_SECONDS
+      - DF_ORG_MAX_STALE_SECONDS
+      - DF_INHERIT_TTL_SECONDS
+      - DF_INHERIT_MAX_KEYS
+      - DF_ACCESS_LOG_RETENTION_DAYS
+      # 智能能力
+      - DF_AI_ENABLED
+      - DF_AI_DEBUG_LOG
+      - DF_LLM_PROVIDER
+      - DF_LLM_BASE_URL
+      - DF_LLM_API_KEY
+      - DF_LLM_MODEL
+      - DF_LLM_TIMEOUT_SECONDS
+      - DF_LLM_MAX_RETRIES
+      - DF_LLM_MAX_OUTPUT_TOKENS
+      - DF_LLM_CONCURRENCY
+      - DF_EMBEDDING_PROVIDER
+      - DF_EMBEDDING_BASE_URL
+      - DF_EMBEDDING_API_KEY
+      - DF_EMBEDDING_MODEL
+      - DF_EMBEDDING_DIM
+      # 大引擎(期四档 3,《22》§5;不用时不设)
+      - DF_BIGENGINE_KIND
+      - DF_BIGENGINE_QUERY_URL
+      - DF_BIGENGINE_CA_FILE
+    volumes:
+      - *lake-ro
+      - *files-ro
+      - type: volume
+        source: df-data
+        target: /data/incoming
+        volume:
+          subpath: incoming
+      - ./certs:/etc/df/certs:ro
+    ports:
+      - "${DF_HTTP_PORT:-8700}:8700"
+    depends_on:
+      df-init:
+        condition: service_completed_successfully
+      df-postgres:
+        condition: service_healthy
+        required: false
+    mem_limit: ${DF_SERVER_MEM_LIMIT:-1g}
+    cpus: ${DF_SERVER_CPUS:-2.0}
+    healthcheck:
+      # 就绪 = 元数据库可用、迁移到位、主密钥自检通过、数据目录与扩展目录正常(§8.1);不探主程序。
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8700/readyz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
+  df-worker:
+    image: *df-image
+    <<: *df-hardening
+    profiles: [worker]
+    command: ["df-worker"]
+    restart: unless-stopped
+    stop_grace_period: 45s
+    environment:
+      - DF_DATA_DIR=/data
+      - DF_DEPLOY_MODE=${DF_DEPLOY_MODE:?请先运行 scripts/init-env.sh 生成 deploy/.env}
+      - DF_TIER=${DF_TIER:?请先运行 scripts/init-env.sh 生成 deploy/.env}
+      - DF_PUBLIC_URL=${DF_PUBLIC_URL:?请先运行 scripts/init-env.sh 生成 deploy/.env}
+      - DF_ZENS_URL=${DF_ZENS_URL:?请先运行 scripts/init-env.sh 生成 deploy/.env}
+      - DF_DB_URL=${DF_DB_URL:-postgresql://df_app:${DF_PG_APP_PASSWORD:-}@df-postgres:5432/df}
+      - DF_DB_ADMIN_URL=${DF_DB_ADMIN_URL:-postgresql://df_owner:${DF_PG_OWNER_PASSWORD:-}@df-postgres:5432/df}
+      - DF_MASTER_KEY
+      - DF_MASTER_KEY_PREVIOUS
+      - DF_ZENS_CA_FILE
+      - DF_LOG_LEVEL
+      - DF_DB_POOL_SIZE
+      - DF_EGRESS_ALLOW
+      - DF_TENANT_MAX_RUNNING_JOBS
+      - DF_WORKER_CONCURRENCY
+      - DF_WORKER_THREADS
+      - DF_WORKER_TASK_MEMORY
+      - DF_ENGINE_MEMORY_BUDGET
+      - DF_LAKE_STORAGE
+      - DF_LAKE_S3_ENDPOINT
+      - DF_LAKE_S3_REGION
+      - DF_LAKE_S3_URL_STYLE
+      - DF_LAKE_S3_BUCKET
+      - DF_LAKE_S3_PREFIX
+      - DF_LAKE_S3_ACCESS_KEY_ID=${DF_LAKE_S3_RW_ACCESS_KEY_ID:-}
+      - DF_LAKE_S3_SECRET_ACCESS_KEY=${DF_LAKE_S3_RW_SECRET_ACCESS_KEY:-}
+      - DF_ACCESS_LOG_RETENTION_DAYS
+      - DF_AI_ENABLED
+      - DF_AI_DEBUG_LOG
+      - DF_LLM_PROVIDER
+      - DF_LLM_BASE_URL
+      - DF_LLM_API_KEY
+      - DF_LLM_MODEL
+      - DF_LLM_TIMEOUT_SECONDS
+      - DF_LLM_MAX_RETRIES
+      - DF_LLM_MAX_OUTPUT_TOKENS
+      - DF_LLM_CONCURRENCY
+      - DF_EMBEDDING_PROVIDER
+      - DF_EMBEDDING_BASE_URL
+      - DF_EMBEDDING_API_KEY
+      - DF_EMBEDDING_MODEL
+      - DF_EMBEDDING_DIM
+      # 大引擎(期四档 3;管理账号只进 df-worker,《22》§5.4)
+      - DF_BIGENGINE_KIND
+      - DF_BIGENGINE_QUERY_URL
+      - DF_BIGENGINE_LOAD_URL
+      - DF_BIGENGINE_ADMIN_USER
+      - DF_BIGENGINE_ADMIN_PASSWORD
+      - DF_BIGENGINE_CA_FILE
+    volumes:
+      - {type: volume, source: df-data, target: /data/lake, volume: {subpath: lake}}
+      - {type: volume, source: df-data, target: /data/files, volume: {subpath: files}}
+      - {type: volume, source: df-data, target: /data/incoming, volume: {subpath: incoming}}
+      - {type: volume, source: df-data, target: /data/tmp/worker, volume: {subpath: tmp/worker}}
+      - ./certs:/etc/df/certs:ro
+    depends_on:
+      df-server:
+        condition: service_healthy        # 迁移由 df-server 启动时完成,worker 等它就绪
+    mem_limit: ${DF_WORKER_MEM_LIMIT:-1536m}
+    cpus: ${DF_WORKER_CPUS:-2.0}
+    healthcheck:
+      # worker 不开端口:每 30 秒写一次心跳(库里一行 + /tmp 文件),健康检查读本地心跳是否在 90 秒内。
+      test: ["CMD", "df-admin", "health", "--worker"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  df-tools:
+    image: *df-image
+    <<: *df-hardening
+    profiles: [tools]
+    command: ["df-admin", "status"]
+    restart: "no"
+    environment:
+      - DF_DATA_DIR=/data
+      - DF_DEPLOY_MODE=${DF_DEPLOY_MODE:?请先运行 scripts/init-env.sh 生成 deploy/.env}
+      - DF_TIER=${DF_TIER:?请先运行 scripts/init-env.sh 生成 deploy/.env}
+      - DF_DB_URL=${DF_DB_URL:-postgresql://df_app:${DF_PG_APP_PASSWORD:-}@df-postgres:5432/df}
+      - DF_DB_ADMIN_URL=${DF_DB_ADMIN_URL:-postgresql://df_owner:${DF_PG_OWNER_PASSWORD:-}@df-postgres:5432/df}
+      - DF_MASTER_KEY
+      - DF_MASTER_KEY_PREVIOUS
+      - DF_BACKUP_KEY
+      - DF_LOG_LEVEL
+      - DF_LAKE_STORAGE
+      - DF_LAKE_S3_ENDPOINT
+      - DF_LAKE_S3_REGION
+      - DF_LAKE_S3_URL_STYLE
+      - DF_LAKE_S3_BUCKET
+      - DF_LAKE_S3_PREFIX
+      - DF_LAKE_S3_ACCESS_KEY_ID=${DF_LAKE_S3_RO_ACCESS_KEY_ID:-}
+      - DF_LAKE_S3_SECRET_ACCESS_KEY=${DF_LAKE_S3_RO_SECRET_ACCESS_KEY:-}
+    volumes:
+      - *lake-ro
+      - *files-ro
+      - ../backups:/backups
+      - ../exports:/exports
+    mem_limit: 1g
+    cpus: 1.0
+
+volumes:
+  df-data:
+  df-pg:

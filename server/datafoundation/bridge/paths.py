@@ -11,9 +11,12 @@ class Endpoint(StrEnum):
     MANIFEST = "/api/v1/open/manifest"
     INSTALLATIONS = "/api/v1/open/installations"
     ROTATE_CREDENTIAL = "/api/v1/open/client-secret/rotate"
+    ORG_SNAPSHOT = "/api/v1/open/org/snapshot"
     ORG_VERSION = "/api/v1/open/org/version"
     RECORD_CHANGES = "/api/v1/open/records/changes"
     AUTHZ_VISIBLE = "/api/v1/open/authz/visible"
 
 
 AUTHORIZE_PAGE = "/oauth/authorize"
+
+OPEN_API_PREFIX = "/api/v1/open"

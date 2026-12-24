@@ -22,9 +22,12 @@ def _wall_time() -> float:
 class BridgeError(Exception):
     """Sanitized failure; no response body, URL, or credentials."""
 
-    def __init__(self, code: str, status: int | None = None) -> None:
+    def __init__(
+        self, code: str, status: int | None = None, retry_after: float | None = None
+    ) -> None:
         self.code = code
         self.status = status
+        self.retry_after = retry_after
         super().__init__(code)
 
 
@@ -49,6 +52,7 @@ _ENDPOINT_AUTH = {
     Endpoint.MANIFEST: ("PUT", "basic"),
     Endpoint.ROTATE_CREDENTIAL: ("POST", "basic"),
     Endpoint.USERINFO: ("GET", "bearer"),
+    Endpoint.ORG_SNAPSHOT: ("GET", "bearer"),
     Endpoint.ORG_VERSION: ("GET", "bearer"),
     Endpoint.RECORD_CHANGES: ("GET", "bearer"),
     Endpoint.AUTHZ_VISIBLE: ("POST", "bearer"),
@@ -172,10 +176,16 @@ class ZensClient:
                 # RFC Retry-After delta-seconds; default 60 if malformed or unavailable.
                 if response.status_code == 429:
                     raw = response.headers.get("Retry-After", "")
-                    self._retry_until[endpoint] = self._now() + self._delay(raw)
-                    raise BridgeError("retry_later", 429)
+                    delay = self._delay(raw)
+                    self._retry_until[endpoint] = self._now() + delay
+                    raise BridgeError("retry_later", 429, delay)
                 is_error = not 200 <= response.status_code < 300
-                if is_error and response.status_code != 403:
+                pair_error_status = endpoint is Endpoint.PAIR and response.status_code in (
+                    401,
+                    409,
+                    422,
+                )
+                if is_error and response.status_code != 403 and not pair_error_status:
                     raise BridgeError("remote_failure", response.status_code)
                 mime = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
                 if response.headers.get("Content-Encoding", "identity").lower() != "identity":
@@ -196,18 +206,36 @@ class ZensClient:
                     raise BridgeError("invalid_response")
                 if is_error:
                     error = decoded.get("error")
-                    if isinstance(error, dict) and error.get("code") == "extension_disabled":
+                    code = error.get("code") if isinstance(error, dict) else None
+                    if pair_error_status and code in (
+                        "pairing_code_invalid",
+                        "secret_key_not_configured",
+                        "extension_key_taken",
+                        "manifest_invalid",
+                        "scope_not_allowed",
+                        "protocol_incompatible",
+                        "callback_unreachable",
+                    ):
+                        raise BridgeError(str(code), response.status_code)
+                    if code == "extension_disabled":
                         # Before an authorization code is exchanged, the tenant is not known.
                         # One denied login must not pause the deployment-wide bootstrap client.
-                        if (
-                            endpoint is not Endpoint.OAUTH_EXCHANGE
-                            or body is None
-                            or body.get("grant_type") != "authorization_code"
+                        if bearer is not None or (
+                            endpoint is Endpoint.OAUTH_EXCHANGE
+                            and body is not None
+                            and body.get("grant_type") == "client_credentials"
                         ):
                             self._disabled = True
                             self._next_probe = self._now() + 300
                         raise BridgeError("extension_disabled", 403)
                     raise BridgeError("remote_failure", response.status_code)
                 return decoded
-        except (httpx.HTTPError, UnicodeError, ValueError, RecursionError):
+        except httpx.HTTPError as exc:
+            cause: BaseException | None = exc
+            while cause is not None:
+                if isinstance(cause, ssl.SSLError):
+                    raise BridgeError("tls_failure") from None
+                cause = cause.__cause__
+            raise BridgeError("transport_failure") from None
+        except (UnicodeError, ValueError, RecursionError):
             raise BridgeError("transport_failure") from None

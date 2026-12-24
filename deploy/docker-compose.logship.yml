@@ -1,0 +1,20 @@
+# 叠加:docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.logship.yml up -d --wait
+# 把 df-server、df-worker、df-tools 的日志经 syslog(TLS)送到另一台机器(《15》T-21 ③、S-14)。
+# Docker 20.10 起对非 json-file 驱动保留本地缓存(双日志),docker compose logs 仍可用。
+# !override 整体替换基础文件里的 json-file 配置,避免把 max-size 等 json-file 专用选项合并进 syslog。
+services:
+  df-server:
+    logging: !override
+      driver: syslog
+      options: &logship-options
+        syslog-address: ${DF_LOG_SYSLOG_ADDRESS:?叠加日志汇聚覆盖文件时必填,形如 tcp+tls://主机:端口}
+        syslog-format: rfc5424micro
+        tag: "datafoundation/{{.Name}}"
+  df-worker:
+    logging: !override
+      driver: syslog
+      options: *logship-options
+  df-tools:
+    logging: !override
+      driver: syslog
+      options: *logship-options

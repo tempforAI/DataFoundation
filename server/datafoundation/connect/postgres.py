@@ -1,0 +1,325 @@
+"""Pinned-IP PostgreSQL connectivity and bounded read-only catalog discovery.
+
+No DSN interpolations or arbitrary SQL. All connection parameters are typed.
+DNS names requiring original-host TLS verification fail closed until the driver
+can preserve SNI while dialing the pinned address.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import ssl
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from fnmatch import fnmatchcase
+from typing import Any
+
+import asyncpg
+
+from datafoundation.clock import SYSTEM_CLOCK, Clock
+from datafoundation.config import Secret
+
+from .egress import EgressDenied, EgressPolicy, pin_target
+from .source import PostgresConfig
+
+_SIGNATURES = ("ext_installations", "agent_turns", "record_history")
+_SYSTEM = ("pg_catalog", "information_schema", "pg_toast")
+
+
+class ProbeFailure(Exception):
+    def __init__(self, category: str) -> None:
+        super().__init__(category)
+        self.category = category
+
+
+@dataclass(frozen=True)
+class ProbeResult:
+    ok: bool
+    category: str
+    warnings: tuple[str, ...]
+    server_version: str
+    latency_ms: int
+    checked_at: datetime
+
+
+@dataclass(frozen=True)
+class ColumnInfo:
+    name: str
+    ordinal: int
+    native_type: str
+    logical_type: str
+    nullable: bool
+
+
+@dataclass(frozen=True)
+class TableInfo:
+    schema: str
+    name: str
+    kind: str
+    columns: tuple[ColumnInfo, ...]
+
+
+@dataclass(frozen=True)
+class Discovery:
+    tables: tuple[TableInfo, ...]
+    truncated: bool
+
+
+def _tls(config: PostgresConfig, host: str, ip: str) -> ssl.SSLContext | bool:
+    if config.sslmode == "disable":
+        return False
+    # Never silently retry plaintext for allow/prefer; use certificate validation.
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    if config.sslrootcert_pem:
+        context.load_verify_locations(cadata=config.sslrootcert_pem)
+    if config.sslmode == "verify-full":
+        if host != ip:
+            raise ProbeFailure("tls_failed")
+        context.check_hostname = True
+    else:
+        # Chain validation remains mandatory. verify-ca/require do not specify
+        # host identity, unlike verify-full. DNS is pinned by the egress layer.
+        context.check_hostname = False
+    return context
+
+
+async def _connect(
+    config: PostgresConfig, password: Secret, policy: EgressPolicy, *, statement_timeout: int
+) -> Any:
+    target = await pin_target(policy, config.host, config.port)
+    if policy.mode == "saas" and config.sslmode in ("disable", "allow", "prefer"):
+        raise ProbeFailure("tls_failed")
+    tls = _tls(config, target.host, str(target.ip))
+    try:
+        return await asyncpg.connect(
+            host=str(target.ip),
+            port=target.port,
+            database=config.database,
+            user=config.username,
+            password=password.reveal(),
+            ssl=tls,
+            timeout=config.connect_timeout_seconds,
+            command_timeout=statement_timeout,
+            server_settings={
+                "default_transaction_read_only": "on",
+                "statement_timeout": str(statement_timeout * 1000),
+                "search_path": "pg_catalog",
+            },
+        )
+    except TimeoutError:
+        raise ProbeFailure("connect_timeout") from None
+
+
+async def _close(conn: Any) -> None:
+    try:
+        await conn.close(timeout=1)
+    except asyncio.CancelledError:
+        conn.terminate()
+        raise
+    except Exception:
+        conn.terminate()
+
+
+async def _deny_internal_database(conn: Any) -> None:
+    # Inspect only names and migration signatures, never business table rows.
+    if await conn.fetchval(
+        """SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname <> ALL($1::text[])
+        AND (c.relname=ANY($2::text[]) OR
+             (n.nspname='df' AND c.relname='df_schema_migrations')))""",
+        list(_SYSTEM),
+        list(_SIGNATURES),
+    ):
+        raise ProbeFailure("egress_blocked")
+    migrations = await conn.fetch(
+        """SELECT n.nspname, c.relkind,
+        pg_catalog.has_table_privilege(c.oid,'SELECT') AS readable,
+        EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a
+            WHERE a.attrelid=c.oid AND a.attname='version' AND NOT a.attisdropped
+              AND a.atttypid IN ('pg_catalog.text'::pg_catalog.regtype,
+                                 'pg_catalog.varchar'::pg_catalog.regtype)) AS safe_version
+        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        WHERE c.relname='schema_migrations' AND n.nspname <> ALL($1::text[])""",
+        list(_SYSTEM),
+    )
+    for row in migrations:
+        if row["relkind"] not in ("r", "p") or not row["readable"] or not row["safe_version"]:
+            raise ProbeFailure("egress_blocked")
+        schema = str(row["nspname"]).replace('"', '""')
+        if await conn.fetchval(
+            f'SELECT EXISTS(SELECT 1 FROM "{schema}"."schema_migrations" '  # noqa: S608
+            "WHERE version ~ '^[0-9]{4}_[a-z0-9_]+$')"
+        ):
+            raise ProbeFailure("egress_blocked")
+
+
+_TABLE_SQL = """
+SELECT n.nspname AS schema,c.relname AS name,c.relkind AS kind,
+       pg_catalog.has_table_privilege(c.oid,'INSERT, UPDATE, DELETE') AS writable
+  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname=ANY($1::text[]) AND c.relkind IN ('r','p','v','m','f')
+   AND pg_catalog.has_table_privilege(c.oid,'SELECT')
+ ORDER BY n.nspname,c.relname LIMIT 5001
+"""
+
+
+def _allowed(config: PostgresConfig, schema: str, name: str) -> bool:
+    candidates = (name, f"{schema}.{name}")
+    includes = config.include_tables
+    excludes = config.exclude_tables
+    return (
+        not includes or any(fnmatchcase(x, pat) for pat in includes for x in candidates)
+    ) and not any(fnmatchcase(x, pat) for pat in excludes for x in candidates)
+
+
+def _category(exc: Exception) -> str:
+    if isinstance(exc, (EgressDenied, ProbeFailure)):
+        return exc.category
+    if isinstance(exc, ssl.SSLError):
+        return "tls_failed"
+    if isinstance(exc, ConnectionRefusedError):
+        return "connect_refused"
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    state = getattr(exc, "sqlstate", None)
+    if state in ("28P01", "28000"):
+        return "auth_failed"
+    if state == "3D000":
+        return "database_not_found"
+    if state == "42501":
+        return "permission_denied"
+    return "unknown"
+
+
+async def probe_postgres(
+    config: PostgresConfig,
+    password: Secret,
+    policy: EgressPolicy,
+    *,
+    allow_actions: bool = False,
+    clock: Clock = SYSTEM_CLOCK,
+) -> ProbeResult:
+    start = time.monotonic()
+    version = ""
+    warnings: tuple[str, ...] = ()
+    category = "ok"
+    conn: Any = None
+    try:
+        async with asyncio.timeout(20):
+            conn = await _connect(config, password, policy, statement_timeout=5)
+            async with conn.transaction(readonly=True):
+                if await conn.fetchval("SELECT 1") != 1:
+                    raise ProbeFailure("protocol_error")
+                if int(await conn.fetchval("SHOW server_version_num")) < 120000:
+                    raise ProbeFailure("protocol_error")
+                version = str(await conn.fetchval("SHOW server_version"))
+                await _deny_internal_database(conn)
+                tables = await conn.fetch(_TABLE_SQL, list(config.schemas))
+                if not tables:
+                    raise ProbeFailure("permission_denied")
+                if not allow_actions and any(row["writable"] for row in tables):
+                    warnings = ("account_not_read_only",)
+    except Exception as exc:
+        category = _category(exc)
+        version = ""
+        warnings = ()
+    finally:
+        if conn is not None:
+            await _close(conn)
+    return ProbeResult(
+        category == "ok",
+        category,
+        warnings,
+        version,
+        int((time.monotonic() - start) * 1000),
+        clock.now(),
+    )
+
+
+def _logical(native: str, udt: str, precision: int | None, scale: int | None) -> str:
+    if native == "ARRAY" or native in ("json", "jsonb"):
+        return "json"
+    if native in ("smallint", "integer", "bigint"):
+        return "integer"
+    if native == "numeric":
+        if (
+            precision is not None
+            and scale is not None
+            and 1 <= precision <= 38
+            and 0 <= scale <= precision
+        ):
+            return f"decimal({precision},{scale})"
+        return "unknown"
+    if native in ("real", "double precision"):
+        return "float"
+    if native in ("text", "character varying", "character", "interval", "money") or udt == "hstore":
+        return "string"
+    return {
+        "boolean": "boolean",
+        "date": "date",
+        "time without time zone": "time",
+        "timestamp without time zone": "timestamp",
+        "timestamp with time zone": "timestamptz",
+        "bytea": "binary",
+        "uuid": "uuid",
+    }.get(native, "unknown")
+
+
+_COLUMN_SQL = """
+SELECT column_name, ordinal_position, data_type, udt_name, numeric_precision,
+       numeric_scale, is_nullable
+ FROM information_schema.columns WHERE table_schema=$1 AND table_name=$2
+ ORDER BY ordinal_position LIMIT 1001
+"""
+
+
+async def discover_postgres(
+    config: PostgresConfig, password: Secret, policy: EgressPolicy
+) -> Discovery:
+    conn: Any = None
+    result: list[TableInfo] = []
+    truncated = False
+    remaining_columns = 100_000
+    try:
+        async with asyncio.timeout(600):
+            conn = await _connect(config, password, policy, statement_timeout=30)
+            async with conn.transaction(readonly=True):
+                await _deny_internal_database(conn)
+                tables = await conn.fetch(_TABLE_SQL, list(config.schemas))
+                truncated = len(tables) > 5000
+                for row in tables[:5000]:
+                    schema, name = str(row["schema"]), str(row["name"])
+                    if not _allowed(config, schema, name):
+                        continue
+                    if remaining_columns == 0:
+                        truncated = True
+                        break
+                    raw = await conn.fetch(_COLUMN_SQL, schema, name)
+                    limit = min(1000, remaining_columns)
+                    truncated = truncated or len(raw) > limit
+                    columns = tuple(
+                        ColumnInfo(
+                            str(col["column_name"]),
+                            int(col["ordinal_position"]),
+                            str(col["data_type"]),
+                            _logical(
+                                str(col["data_type"]),
+                                str(col["udt_name"]),
+                                col["numeric_precision"],
+                                col["numeric_scale"],
+                            ),
+                            col["is_nullable"] == "YES",
+                        )
+                        for col in raw[:limit]
+                    )
+                    remaining_columns -= len(columns)
+                    result.append(TableInfo(schema, name, str(row["kind"]), columns))
+    except Exception as exc:
+        raise ProbeFailure(_category(exc)) from None
+    finally:
+        if conn is not None:
+            await _close(conn)
+    return Discovery(tuple(result), truncated)

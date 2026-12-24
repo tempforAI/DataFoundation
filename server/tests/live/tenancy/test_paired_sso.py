@@ -16,6 +16,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from datafoundation.api.app import create_app
+from datafoundation.bridge.org_snapshot import parse_pages, publish_snapshot
 from datafoundation.bridge.paired_sso import PairedSsoError, load_paired_sso
 from datafoundation.bridge.paths import AUTHORIZE_PAGE, Endpoint
 from datafoundation.config import Role, load_settings
@@ -141,6 +142,10 @@ def test_paired_sso_composition_session_refresh_and_key_change(migrated_db: Meta
             transport=httpx.ASGITransport(app=baseline), base_url="https://df.test"
         ) as browser:
             old_health = await browser.get("/healthz")
+            ext_health = await browser.get("/zens/v1/health")
+            assert ext_health.status_code == 200
+            assert ext_health.headers["content-type"] == "application/json; charset=utf-8"
+            assert ext_health.headers["x-request-id"]
             old_ready = await browser.get("/readyz")
             old_me = await browser.get("/api/v1/me")
             assert (old_health.status_code, old_ready.status_code, old_me.status_code) == (
@@ -166,6 +171,15 @@ def test_paired_sso_composition_session_refresh_and_key_change(migrated_db: Meta
                    VALUES($1,$2,'Member','active','member')""",
                 tenant,
                 user,
+            )
+        async with db.in_tenant(tenant) as tx:
+            await tx.execute(
+                """INSERT INTO df.org_snapshots(tenant_id,authz_version,timezone,generated_at)
+                   VALUES($1,1,'UTC',clock_timestamp())""",
+                tenant,
+            )
+            await tx.execute(
+                "UPDATE df.tenants SET org_synced_at=clock_timestamp() WHERE id=$1", tenant
             )
         endpoints = {
             "token": Endpoint.OAUTH_EXCHANGE.value,
@@ -233,6 +247,86 @@ def test_paired_sso_composition_session_refresh_and_key_change(migrated_db: Meta
                 assert who.status_code == 200
                 assert who.json()["user"]["id"] == str(user)
                 assert (await resolve_session(db, token)).user_id == user
+                async with db.platform() as tx:
+                    assert (
+                        await tx.fetchval(
+                            "SELECT count(*) FROM df.zens_jwks_keys WHERE absent_since IS NULL"
+                        )
+                        == 1
+                    )
+                count = len(requests)
+                warmed = await load_paired_sso(db, settings, transport=transport)
+                assert warmed is not None
+                await warmed.aclose()
+                assert len(requests) == count
+                async with db.in_tenant(tenant) as tx:
+                    before = await tx.fetchrow(
+                        "SELECT last_seen_at,member_checked_at,idle_expires_at "
+                        "FROM df.web_sessions WHERE user_id=$1",
+                        user,
+                    )
+                    await tx.execute(
+                        "UPDATE df.org_snapshots SET synced_at=clock_timestamp()"
+                        "-interval '16 minutes' "
+                        "WHERE tenant_id=$1",
+                        tenant,
+                    )
+                    await tx.execute(
+                        "UPDATE df.tenants SET org_synced_at=clock_timestamp()"
+                        "-interval '16 minutes' "
+                        "WHERE id=$1",
+                        tenant,
+                    )
+                assert (await browser.get("/api/v1/me")).status_code == 401
+                async with db.in_tenant(tenant) as tx:
+                    after = await tx.fetchrow(
+                        "SELECT last_seen_at,member_checked_at,idle_expires_at "
+                        "FROM df.web_sessions WHERE user_id=$1",
+                        user,
+                    )
+                    assert after == before
+                fresh = {
+                    "authz_version": 2,
+                    "timezone": "UTC",
+                    "generated_at": datetime.now(UTC).isoformat(),
+                    "departments": [],
+                    "roles": [
+                        {
+                            "key": "member",
+                            "name": "Member",
+                            "builtin": "member",
+                            "description": "",
+                            "features": [],
+                        }
+                    ],
+                    "members": {
+                        "items": [
+                            {
+                                "id": str(user),
+                                "name": "Member",
+                                "email": "",
+                                "status": "active",
+                                "identity": "member",
+                                "department_id": None,
+                                "roles": ["member"],
+                            }
+                        ],
+                        "total": 1,
+                        "limit": 1000,
+                        "offset": 0,
+                    },
+                }
+                assert await publish_snapshot(db, tenant, install, parse_pages([fresh]))
+                assert (await browser.get("/api/v1/me")).status_code == 200
+                async with db.in_tenant(tenant) as tx:
+                    assert await tx.fetchval(
+                        """SELECT s.member_checked_at=LEAST(t.org_synced_at,o.synced_at,i.synced_at)
+                           FROM df.web_sessions s JOIN df.tenants t ON t.id=s.tenant_id
+                           JOIN df.org_snapshots o ON o.tenant_id=t.id
+                           JOIN df.zens_installations i ON i.tenant_id=t.id WHERE s.user_id=$1""",
+                        user,
+                    )
+
                 async with db.in_tenant(tenant) as tx:
                     await tx.execute(
                         """UPDATE df.web_sessions

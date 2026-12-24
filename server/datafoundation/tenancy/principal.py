@@ -70,11 +70,19 @@ async def resolve_session(db: Database, token: str) -> Principal:
     tenant_id: UUID = found["tenant_id"]
     async with db.in_tenant(tenant_id) as tx:
         session = await tx.fetchrow(
-            """SELECT s.user_id, s.absolute_expires_at, t.name AS tenant_name, t.status
+            """SELECT s.user_id, s.absolute_expires_at, t.name AS tenant_name, t.status,
+                       LEAST(t.org_synced_at,o.synced_at,i.synced_at) AS trusted_at
                  FROM df.web_sessions AS s JOIN df.tenants AS t ON t.id = s.tenant_id
+                 JOIN df.org_snapshots AS o ON o.tenant_id=t.id
+                 JOIN df.zens_installations AS i ON i.tenant_id=t.id
                 WHERE s.id = $1 AND s.ended_at IS NULL
                   AND s.idle_expires_at > clock_timestamp()
                   AND s.absolute_expires_at > clock_timestamp()
+                  AND i.status='active'
+                  AND EXISTS(SELECT 1 FROM df.zens_link WHERE id=1 AND state='paired')
+                  AND t.org_synced_at>clock_timestamp()-interval '15 minutes'
+                  AND o.synced_at>clock_timestamp()-interval '15 minutes'
+                  AND i.synced_at>clock_timestamp()-interval '15 minutes'
                 FOR UPDATE OF s""",
             found["session_id"],
         )
@@ -100,10 +108,11 @@ async def resolve_session(db: Database, token: str) -> Principal:
             if session["status"] == "active":
                 await tx.execute(
                     """WITH n AS (SELECT clock_timestamp() AS t)
-                       UPDATE df.web_sessions SET last_seen_at=n.t,member_checked_at=n.t,
+                       UPDATE df.web_sessions SET last_seen_at=n.t,member_checked_at=$2,
                          idle_expires_at=LEAST(absolute_expires_at,n.t+interval '30 minutes')
                        FROM n WHERE id=$1""",
                     found["session_id"],
+                    session["trusted_at"],
                 )
             role_rows = await tx.fetch(
                 "SELECT role_key FROM df.org_member_roles WHERE user_id = $1", session["user_id"]

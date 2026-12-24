@@ -55,6 +55,8 @@ class LoginRepository:
                      JOIN df.tenants AS t ON t.id=i.tenant_id
                      WHERE i.tenant_id=$1 AND i.installation_id=$2
                        AND i.status='active' AND t.status='active'
+                       AND EXISTS(SELECT 1 FROM df.zens_link WHERE id=1 AND state='paired')
+                       AND i.synced_at>clock_timestamp()-interval '15 minutes'
                    )""",
                 UUID(tenant_id),
                 UUID(installation_id),
@@ -71,14 +73,19 @@ class LoginRepository:
                          (tenant_id,user_id,token_hash,created_at,last_seen_at,
                           idle_expires_at,absolute_expires_at,member_checked_at)
                    SELECT $1,$3,$4,n.t,n.t,n.t+interval '30 minutes',
-                          n.t+interval '8 hours',n.t
+                          n.t+interval '8 hours',LEAST(t.org_synced_at,o.synced_at,i.synced_at)
                    FROM df.tenants AS t
                    JOIN df.zens_installations AS i ON i.tenant_id=t.id
                    JOIN df.org_members AS m ON m.tenant_id=t.id
+                   JOIN df.org_snapshots AS o ON o.tenant_id=t.id
                    CROSS JOIN n
                    WHERE t.id=$1 AND t.status='active'
+                     AND EXISTS(SELECT 1 FROM df.zens_link WHERE id=1 AND state='paired')
                      AND i.installation_id=$2 AND i.status='active'
                      AND m.id=$3 AND m.status='active'
+                     AND t.org_synced_at>n.t-interval '15 minutes'
+                     AND o.synced_at>n.t-interval '15 minutes'
+                     AND i.synced_at>n.t-interval '15 minutes'
                    RETURNING id""",
                 UUID(tenant_id),
                 UUID(installation_id),

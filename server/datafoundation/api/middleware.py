@@ -81,7 +81,11 @@ class RequestContextMiddleware:
             if message["type"] == "http.response.start":
                 result["status"] = message["status"]
                 result["started"] = True
-                message["headers"] = _decorate(list(message.get("headers", [])), request_id)
+                message["headers"] = _decorate(
+                    list(message.get("headers", [])),
+                    request_id,
+                    extension=str(scope.get("path", "")).startswith("/zens/v1/"),
+                )
             elif message["type"] == "http.response.body":
                 result["bytes"] = int(result["bytes"]) + len(message.get("body", b""))
             await send(message)
@@ -120,9 +124,21 @@ class RequestContextMiddleware:
         )
 
 
-def _decorate(headers: list[tuple[bytes, bytes]], request_id: str) -> list[tuple[bytes, bytes]]:
+def _decorate(
+    headers: list[tuple[bytes, bytes]], request_id: str, *, extension: bool = False
+) -> list[tuple[bytes, bytes]]:
     # 去掉内层可能带出的同名头(包括任何回显请求头的实现),只留本系统生成的值。
     kept = [(k, v) for k, v in headers if k.lower() != REQUEST_ID_HEADER]
+    if extension:
+        kept = [
+            (
+                k,
+                b"application/json; charset=utf-8"
+                if k.lower() == b"content-type" and v.lower() == b"application/json"
+                else v,
+            )
+            for k, v in kept
+        ]
     kept.append((REQUEST_ID_HEADER, request_id.encode()))
     names = {k.lower() for k, _ in kept}
     if b"x-content-type-options" not in names:

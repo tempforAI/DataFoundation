@@ -95,6 +95,13 @@ class JWKSCache:
         self._last_attempt = float("-inf")
         self._lock = asyncio.Lock()
 
+    def prime(self, document: dict[str, Any], ttl: float) -> None:
+        """Seed before first use without extending the authoritative freshness interval."""
+        if self._keys or not 0 < ttl <= 3600:
+            raise Unauthorized()
+        self._keys = self._parse(document)
+        self._expires = self._now() + ttl
+
     async def key(self, kid: str) -> Ed25519PublicKey:
         async with self._lock:
             now = self._now()
@@ -272,6 +279,34 @@ class TokenVerifier:
             tenant_id,
             installation_id,
             account_id,
+        ):
+            raise Unauthorized()
+        return claims
+
+    async def mcp_preflight(
+        self, authorization: str, *, installation: InstallationLookup
+    ) -> dict[str, Any]:
+        """Authenticate before the MCP body is read; method binding follows parsing."""
+        if not authorization.startswith("Bearer ") or len(authorization) > 16391:
+            raise Unauthorized()
+        token = authorization[7:]
+        parts = token.split(".")
+        if len(parts) != 3:
+            raise Unauthorized()
+        header = _object(_b64(parts[0]))
+        typ = header.get("typ")
+        if typ not in ("zens-call+jwt", "zens-user+jwt"):
+            raise Unauthorized()
+        claims = await self._verify(token, typ)
+        if not await installation(claims["tid"], claims["iid"]):
+            raise Unauthorized()
+        if typ == "zens-call+jwt":
+            if claims.get("pur") != "catalog":
+                raise Unauthorized()
+        elif (
+            claims.get("pur") != "tool"
+            or not _uuid(claims.get("trn"))
+            or not isinstance(claims.get("tcl"), str)
         ):
             raise Unauthorized()
         return claims

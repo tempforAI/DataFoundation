@@ -24,6 +24,39 @@ class QueryTimeout(RuntimeError):
     """Mapped by the future gateway to 504 query_timeout."""
 
 
+class QueryCanceled(RuntimeError):
+    """Mapped by the future gateway to 409 query_canceled."""
+
+
+class QueryControl:
+    """One query's cancellation admission and completion, shared across threads."""
+
+    def __init__(self) -> None:
+        self.canceled = threading.Event()
+        self._lock = threading.Lock()
+        self._finished = False
+
+    def cancel(self) -> bool:
+        with self._lock:
+            if self._finished:
+                return False
+            self.canceled.set()
+            return True
+
+    def begin_timeout(self) -> bool:
+        """Linearize timeout against user cancellation; True means timeout won."""
+        with self._lock:
+            if self.canceled.is_set():
+                return False
+            self._finished = True
+            return True
+
+    def finish(self) -> bool:
+        with self._lock:
+            self._finished = True
+            return self.canceled.is_set()
+
+
 class QueryResourceExceeded(RuntimeError):
     """Mapped by the future gateway to 422 query_resource_exceeded."""
 
@@ -45,6 +78,7 @@ def read_bounded(
     max_rows: int,
     timeout_s: float,
     grace_s: float = 5,
+    control: QueryControl | None = None,
 ) -> QueryRows:
     """Bounded rows; a timed-out native worker retains its lease until it exits."""
     if (
@@ -56,28 +90,37 @@ def read_bounded(
         or not 0 < grace_s <= 5
     ):
         raise ValueError("invalid query bounds")
+    if control is not None and control.canceled.is_set():
+        raise QueryCanceled("query canceled")
     lease = cache.acquire(tenant_id, generation)
     done = threading.Event()
     cancel = threading.Event()
     result: QueryRows | None = None
     error: Exception | None = None
 
+    def aborted() -> bool:
+        return (
+            cancel.is_set()
+            or lease.interrupted.is_set()
+            or (control is not None and control.canceled.is_set())
+        )
+
     def worker() -> None:
         nonlocal result, error
         try:
-            if cancel.is_set() or lease.interrupted.is_set():
+            if aborted():
                 error = QueryTimeout("query interrupted")
                 return
             cursor = lease.cursor
             cursor.execute(sql, list(params))
             columns = tuple(item[0] for item in cursor.description)
             rows: list[tuple[Any, ...]] = []
-            while len(rows) <= max_rows and not (cancel.is_set() or lease.interrupted.is_set()):
+            while len(rows) <= max_rows and not aborted():
                 batch = cursor.fetchmany(min(1024, max_rows + 1 - len(rows)))
                 if not batch:
                     break
                 rows.extend(batch)
-            if cancel.is_set() or lease.interrupted.is_set():
+            if aborted():
                 error = QueryTimeout("query interrupted")
             else:
                 result = QueryRows(columns, tuple(rows[:max_rows]), len(rows) > max_rows)
@@ -97,7 +140,20 @@ def read_bounded(
     except Exception:
         lease.release()
         raise EngineUnavailable("query worker could not start") from None
-    if not done.wait(timeout_s):
+    query_deadline = time.monotonic() + timeout_s
+    canceled = False
+    timed_out = False
+    while not done.is_set():
+        canceled = control is not None and control.canceled.is_set()
+        remaining = query_deadline - time.monotonic()
+        if canceled:
+            break
+        if remaining <= 0:
+            timed_out = control is None or control.begin_timeout()
+            canceled = not timed_out
+            break
+        done.wait(min(0.05, remaining) if control is not None else remaining)
+    if canceled or timed_out:
         cancel.set()
         deadline = time.monotonic() + grace_s
         # Repeated interruption also closes the race between scheduling the
@@ -109,7 +165,11 @@ def read_bounded(
                 lease.mark_bad()
                 break
             done.wait(min(0.05, remaining))
+        if canceled:
+            raise QueryCanceled("query canceled")
         raise QueryTimeout("query timed out")
+    if control is not None and control.canceled.is_set():
+        raise QueryCanceled("query canceled")
     if error is not None:
         raise error
     if result is None:

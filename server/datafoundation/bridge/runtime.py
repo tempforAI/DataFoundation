@@ -1,0 +1,341 @@
+"""Post-listen pairing and installation/organisation reconciliation (14 §4)."""
+
+from __future__ import annotations
+
+import asyncio
+import ssl
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from uuid import UUID
+
+from fastapi import FastAPI
+
+from datafoundation.api.routes import validate_registry
+from datafoundation.bridge.client import BridgeError, ZensClient
+from datafoundation.bridge.org_snapshot import SnapshotError, fetch_snapshot, publish_snapshot
+from datafoundation.bridge.paired_sso import PairedSso, PairedSsoError, load_paired_sso
+from datafoundation.bridge.pairing import (
+    PairingError,
+    pair_once,
+    parse_installations,
+    sync_manifest,
+)
+from datafoundation.bridge.paths import Endpoint
+from datafoundation.bridge.protocol import create_protocol_router
+from datafoundation.bridge.service_tokens import ServiceTokenCache
+from datafoundation.bridge.sso_routes import create_sso_router
+from datafoundation.clock import SYSTEM_CLOCK
+from datafoundation.config import Settings
+from datafoundation.store import Database, StoreError
+from datafoundation.tenancy.provision import (
+    Installation,
+    provision_tenant,
+    resume_tenant,
+    suspend_tenant,
+)
+
+
+def make_client(settings: Settings) -> ZensClient:
+    return ZensClient(
+        settings.zens_url,
+        tls=ssl.create_default_context(cafile=str(settings.zens_ca_file or "") or None),
+        allow_http=settings.deploy_mode == "single",
+    )
+
+
+async def installation_list(paired: PairedSso) -> tuple[tuple[UUID, Installation], ...]:
+    result: list[tuple[UUID, Installation]] = []
+    total: int | None = None
+    while True:
+        reply = await paired.client.request(
+            Endpoint.INSTALLATIONS,
+            basic=paired.credentials,
+            params={"limit": "200", "offset": str(len(result))},
+        )
+        count = reply.get("total")
+        if (
+            type(count) is not int
+            or not 0 <= count <= 100_000
+            or (total is not None and total != count)
+        ):
+            raise PairingError()
+        total = count
+        page = parse_installations(reply.get("items"), paired.allowed)
+        if len(page) != min(200, total - len(result)):
+            raise PairingError()
+        result.extend(page)
+        if len(result) == total:
+            if (
+                len({x[0] for x in result}) != total
+                or len({x[1].installation_id for x in result}) != total
+                or len({x[1].service_account_id for x in result}) != total
+            ):
+                raise PairingError()
+            return tuple(result)
+
+
+@dataclass
+class _TenantClient:
+    installation: Installation
+    client: ZensClient = field(repr=False)
+    credentials: ServiceTokenCache = field(repr=False)
+
+
+class BridgeRuntime:
+    def __init__(
+        self,
+        db: Database,
+        settings: Settings,
+        app: FastAPI,
+        paired: PairedSso | None,
+        *,
+        make: Callable[[Settings], ZensClient] = make_client,
+    ) -> None:
+        self.db, self.settings, self.app, self.paired = db, settings, app, paired
+        self._make = make
+        self._tenants: dict[UUID, _TenantClient] = {}
+        self._start = time.monotonic()
+        self._attempts = 0
+        self._callback_failures = 0
+        self._pair_finished = False
+        self._global_backoff_until = 0.0
+        self._manifest_done = False
+        self._refresh_lock = asyncio.Lock()
+        if paired is not None and paired.lookup is not None:
+            paired.lookup.configure(self.refresh)
+
+    async def aclose(self) -> None:
+        for value in self._tenants.values():
+            await value.client.aclose()
+        if self.paired is not None:
+            await self.paired.aclose()
+
+    async def pair_step(self) -> float:
+        if self.paired is not None or self._pair_finished:
+            return 60
+        try:
+            recovered = await load_paired_sso(self.db, self.settings)
+            if recovered is None:
+                client = self._make(self.settings)
+                try:
+                    await pair_once(self.db, self.settings, client)
+                finally:
+                    await client.aclose()
+                recovered = await load_paired_sso(self.db, self.settings)
+            if recovered is not None:
+                self.paired = recovered
+                if recovered.lookup is not None:
+                    recovered.lookup.configure(self.refresh)
+                self.app.include_router(create_sso_router(recovered.flow))
+                self.app.include_router(create_protocol_router(recovered.protocol))
+                validate_registry(self.app)
+                return 0
+            # No code / lock held / terminal state: poll without consuming another code.
+            return 60
+        except BridgeError as exc:
+            self._attempts += 1
+            if exc.code == "callback_unreachable":
+                self._callback_failures += 1
+                if self._callback_failures >= 3:
+                    self._pair_finished = True
+                return 30
+            transient = exc.code in {"transport_failure", "retry_later"} or (
+                exc.status is not None and 500 <= exc.status < 600
+            )
+            if not transient or time.monotonic() - self._start >= 900:
+                self._pair_finished = True
+            return max(float(min(60, 2 ** min(self._attempts - 1, 6))), exc.retry_after or 0)
+        except (PairingError, PairedSsoError, OSError, ValueError):
+            self._pair_finished = True
+            return 60
+
+    async def _reconcile(self, tenant: UUID, install: Installation, paired: PairedSso) -> None:
+        async with self.db.in_tenant(tenant) as tx:
+            current = await tx.fetchrow(
+                "SELECT status,suspended_reason FROM df.tenants WHERE id=$1", tenant
+            )
+        if install.status != "active":
+            existing = self._tenants.pop(tenant, None)
+            if existing is not None:
+                await existing.client.aclose()
+            if current is not None:
+                await provision_tenant(self.db, tenant, install)
+                if current["suspended_reason"] != "operator" and current["status"] != "suspended":
+                    reason = (
+                        "installation_revoked"
+                        if install.status == "revoked"
+                        else "installation_disabled"
+                    )
+                    await suspend_tenant(self.db, tenant, reason, SYSTEM_CLOCK)
+            return
+        await provision_tenant(self.db, tenant, install)
+        if current is not None and current["status"] == "suspended":
+            if current["suspended_reason"] == "operator":
+                return
+        if "org.read" not in install.scopes:
+            if current is not None and current["status"] == "suspended":
+                await resume_tenant(self.db, tenant)
+            return
+        cached = self._tenants.get(tenant)
+        if cached is None or cached.installation != install:
+            if cached is not None:
+                await cached.client.aclose()
+            client = self._make(self.settings)
+            cached = _TenantClient(
+                install,
+                client,
+                ServiceTokenCache(
+                    client,
+                    paired.protocol.verifier,
+                    paired.credentials,
+                    tenant_id=str(tenant),
+                    installation_id=str(install.installation_id),
+                    account_id=str(install.service_account_id),
+                ),
+            )
+            self._tenants[tenant] = cached
+        try:
+            try:
+                token = await cached.credentials.get()
+            except BridgeError as exc:
+                if exc.code != "extension_disabled":
+                    raise
+                token = await cached.credentials.get(recovery_probe=True)
+            version = await cached.client.request(Endpoint.ORG_VERSION, bearer=token)
+        except BridgeError as exc:
+            if exc.code == "extension_disabled":
+                if current is None or current["status"] != "suspended":
+                    await suspend_tenant(self.db, tenant, "installation_disabled", SYSTEM_CLOCK)
+            raise
+        if current is not None and current["status"] == "suspended":
+            await resume_tenant(self.db, tenant)
+        if type(version.get("authz_version")) is not int or not isinstance(
+            version.get("timezone"), str
+        ):
+            raise SnapshotError()
+        async with self.db.in_tenant(tenant) as tx:
+            previous = await tx.fetchrow(
+                "SELECT authz_version,timezone FROM df.org_snapshots WHERE tenant_id=$1", tenant
+            )
+        if (
+            previous is not None
+            and previous["authz_version"] == version["authz_version"]
+            and previous["timezone"] == version["timezone"]
+        ):
+            async with self.db.in_tenant(tenant) as tx:
+                refreshed = await tx.fetchval(
+                    """UPDATE df.org_snapshots SET synced_at=clock_timestamp()
+                       WHERE tenant_id=$1 AND authz_version=$2 AND timezone=$3
+                         AND EXISTS(SELECT 1 FROM df.zens_installations i
+                            WHERE i.tenant_id=$1 AND i.installation_id=$4 AND i.status='active')
+                       RETURNING true""",
+                    tenant,
+                    version["authz_version"],
+                    version["timezone"],
+                    install.installation_id,
+                )
+                if refreshed:
+                    await tx.execute(
+                        "UPDATE df.tenants SET org_synced_at=clock_timestamp() WHERE id=$1", tenant
+                    )
+            return
+        snapshot = await fetch_snapshot(cached.client, cached.credentials)
+        await publish_snapshot(self.db, tenant, install.installation_id, snapshot)
+
+    async def _missing(self, present: set[UUID], *, remote_disabled: bool = False) -> None:
+        async with self.db.platform() as tx:
+            tenants = await tx.fetch("SELECT id,status FROM df.list_tenants()")
+        for row in tenants:
+            tenant = row["id"]
+            if tenant in present:
+                continue
+            existing = self._tenants.pop(tenant, None)
+            if existing is not None:
+                await existing.client.aclose()
+            async with self.db.in_tenant(tenant) as tx:
+                local = await tx.fetchrow(
+                    "SELECT status,suspended_reason FROM df.tenants WHERE id=$1", tenant
+                )
+                if local is None:
+                    continue
+                if not remote_disabled:
+                    await tx.execute(
+                        """UPDATE df.zens_installations SET status='revoked',
+                           synced_at=clock_timestamp() WHERE tenant_id=$1""",
+                        tenant,
+                    )
+            if local["status"] != "suspended":
+                await suspend_tenant(
+                    self.db,
+                    tenant,
+                    "installation_disabled" if remote_disabled else "installation_revoked",
+                    SYSTEM_CLOCK,
+                )
+
+    async def refresh(self) -> None:
+        async with self._refresh_lock:
+            await self._refresh_once()
+
+    async def _refresh_once(self) -> None:
+        paired = self.paired
+        if (
+            paired is None
+            or time.monotonic() < self._global_backoff_until
+            or not await paired.protocol.pairing_current()
+        ):
+            return
+        try:
+            rows = await installation_list(paired)
+        except BridgeError as exc:
+            if exc.status in (401, 403):
+                self._global_backoff_until = time.monotonic() + 300
+                await self._missing(set(), remote_disabled=True)
+                return
+            raise
+        if not await paired.protocol.pairing_current():
+            return
+        await self._missing({tenant for tenant, _ in rows})
+        for tenant, install in rows:
+            if not await paired.protocol.pairing_current():
+                return
+            try:
+                await self._reconcile(tenant, install, paired)
+            except (BridgeError, SnapshotError, StoreError):
+                continue
+
+    async def submit_manifest(self) -> None:
+        if self._manifest_done or self.paired is None:
+            return
+        try:
+            await sync_manifest(self.db, self.settings, self.paired.client, self.paired.credentials)
+        except BridgeError as exc:
+            if exc.status is not None and 400 <= exc.status < 500 and exc.status != 429:
+                self._manifest_done = True
+            return
+        except PairingError:
+            self._manifest_done = True
+            return
+        self._manifest_done = True
+
+    async def run(self, stop: asyncio.Event, listening: Callable[[], bool]) -> None:
+        while not stop.is_set() and not listening():
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=0.1)
+            except TimeoutError:
+                pass
+        while not stop.is_set():
+            delay = 60.0
+            try:
+                if self.paired is None:
+                    delay = await self.pair_step()
+                if self.paired is not None:
+                    await self.submit_manifest()
+                    await self.refresh()
+                    delay = 60
+            except (BridgeError, PairingError, StoreError):
+                pass
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=delay)
+            except TimeoutError:
+                pass

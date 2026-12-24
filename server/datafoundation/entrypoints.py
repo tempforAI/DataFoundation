@@ -49,12 +49,15 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
 
     from datafoundation.api.app import create_app
     from datafoundation.bridge.paired_sso import PairedSso, PairedSsoError, load_paired_sso
+    from datafoundation.bridge.runtime import BridgeRuntime
 
     booted = await boot(env, Role.SERVER)
     logging.getLogger().setLevel(booted.settings.log_level)
     paired: PairedSso | None = None
     stop = asyncio.Event()
     embedded: asyncio.Task[None] | None = None
+    bridge: BridgeRuntime | None = None
+    bridge_task: asyncio.Task[None] | None = None
     try:
         try:
             paired = await load_paired_sso(booted.db, booted.settings)
@@ -64,7 +67,11 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
             booted.settings, booted.db, Role.SERVER, Path(booted.settings.data_dir)
         )
         app = create_app(
-            booted.settings, booted.db, readiness, sso=paired.flow if paired is not None else None
+            booted.settings,
+            booted.db,
+            readiness,
+            sso=paired.flow if paired is not None else None,
+            protocol=paired.protocol if paired is not None else None,
         )
         config = uvicorn.Config(
             app,
@@ -76,13 +83,20 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
             proxy_headers=False,
         )
         embedded = start_embedded(booted, stop)
-        await uvicorn.Server(config).serve()
+        server = uvicorn.Server(config)
+        bridge = BridgeRuntime(booted.db, booted.settings, app, paired)
+        bridge_task = asyncio.create_task(bridge.run(stop, lambda: server.started))
+        await server.serve()
     finally:
         stop.set()
         if embedded is not None:
             await asyncio.gather(embedded, return_exceptions=True)
         try:
-            if paired is not None:
+            if bridge_task is not None:
+                await asyncio.gather(bridge_task, return_exceptions=True)
+            if bridge is not None:
+                await bridge.aclose()
+            elif paired is not None:
                 await paired.aclose()
         finally:
             await booted.db.close()

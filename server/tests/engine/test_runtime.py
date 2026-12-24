@@ -1,0 +1,82 @@
+"""Configuration adapter tests using real Settings and DuckDB."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+
+from datafoundation.config import Role, Settings
+from datafoundation.engine.async_query import QueryContext
+from datafoundation.engine.factory import EngineUnavailable
+from datafoundation.engine.runtime import ServerSnapshotRuntime, WorkerSnapshotSettings
+from datafoundation.engine.worker import worker_snapshot
+
+TENANT = UUID(int=81)
+JOB = UUID(int=82)
+
+
+def _settings(tmp_path: Path, role: Role, budget: int | None = None) -> Settings:
+    return Settings(
+        role,
+        {
+            "DF_DATA_DIR": str(tmp_path),
+            "DF_ENGINE_MEMORY_BUDGET": budget,
+            "DF_ENGINE_MAX_INSTANCES": 2,
+            "DF_ENGINE_TENANT_CONCURRENCY": 3,
+            "DF_WORKER_TASK_MEMORY": 256,
+            "DF_WORKER_THREADS": 1,
+        },
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.req("08:S-09")
+async def test_server_settings_activate_real_snapshot(tmp_path: Path) -> None:
+    (tmp_path / "files" / str(TENANT)).mkdir(parents=True)
+    ext = tmp_path / "extensions"
+    ext.mkdir()
+    runtime = ServerSnapshotRuntime.from_settings(
+        _settings(tmp_path, Role.SERVER), ext, container_limit_mib=1000
+    )
+    try:
+        assert runtime.cache.limits.memory_budget_mib == 600
+        assert runtime.cache.limits.tenant_concurrency == 3
+        runtime.activate(TENANT, 1)
+        result = await runtime.engine.query(
+            QueryContext(TENANT, 1, JOB), "SELECT 42", max_rows=1, timeout_s=2
+        )
+        assert result.rows == ((42,),)
+    finally:
+        assert runtime.close()
+
+
+@pytest.mark.req("08:S-05")
+def test_worker_settings_bind_task_identity_and_memory(tmp_path: Path) -> None:
+    (tmp_path / "files" / str(TENANT)).mkdir(parents=True)
+    (tmp_path / "tmp" / "worker" / str(TENANT)).mkdir(parents=True)
+    ext = tmp_path / "extensions"
+    ext.mkdir()
+    runtime = WorkerSnapshotSettings.from_settings(_settings(tmp_path, Role.WORKER, 512), ext)
+    with worker_snapshot(runtime.task(TENANT, JOB)) as conn:
+        assert conn.execute("SELECT current_setting('threads')").fetchone() == (1,)
+    with pytest.raises(EngineUnavailable):
+        runtime.task(TENANT, JOB, memory_mib=513)
+
+
+@pytest.mark.req("08:S-09")
+def test_invalid_role_and_budget_fail_closed(tmp_path: Path) -> None:
+    for role in (Role.WORKER, Role.TOOLS):
+        with pytest.raises(EngineUnavailable):
+            ServerSnapshotRuntime.from_settings(_settings(tmp_path, role, 512), tmp_path)
+    with pytest.raises(EngineUnavailable):
+        ServerSnapshotRuntime.from_settings(_settings(tmp_path, Role.SERVER), tmp_path)
+    with pytest.raises(EngineUnavailable):
+        ServerSnapshotRuntime.from_settings(
+            _settings(tmp_path, Role.SERVER, 1024), tmp_path, container_limit_mib=512
+        )
+    with pytest.raises(EngineUnavailable):
+        WorkerSnapshotSettings.from_settings(_settings(tmp_path, Role.SERVER, 512), tmp_path)
+    with pytest.raises(EngineUnavailable):
+        WorkerSnapshotSettings.from_settings(_settings(tmp_path, Role.WORKER, 128), tmp_path)

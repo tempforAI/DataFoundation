@@ -14,12 +14,14 @@ from datafoundation.bridge.sso import LoginState
 from datafoundation.store import Database
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
+from tests.support.tenants import ensure_test_pair
 
 pytestmark = [pytest.mark.live, pytest.mark.security]
 
 
 def test_state_single_use_session_tenant_binding_and_replay(migrated_db: MetaDb) -> None:
     async def body(db: Database) -> None:
+        await ensure_test_pair(db)
         repo = LoginRepository(db)
         tenant, install, user, account, other = (uuid4() for _ in range(5))
         for tid in (tenant, other):
@@ -39,6 +41,15 @@ def test_state_single_use_session_tenant_binding_and_replay(migrated_db: MetaDb)
                    VALUES($1,$2,'test','active','member')""",
                 tenant,
                 user,
+            )
+        async with db.in_tenant(tenant) as tx:
+            await tx.execute(
+                """INSERT INTO df.org_snapshots(tenant_id,authz_version,timezone,generated_at)
+                   VALUES($1,1,'UTC',clock_timestamp())""",
+                tenant,
+            )
+            await tx.execute(
+                "UPDATE df.tenants SET org_synced_at=clock_timestamp() WHERE id=$1", tenant
             )
         assert await repo.installation_exists(str(tenant), str(install))
         assert not await repo.installation_exists(str(other), str(install))

@@ -50,6 +50,10 @@ class RecordingDb:
         self.calls.append(("fetchrow", sql, *args))
         return self.rows.pop(0)
 
+    async def fetch(self, sql: str, *args: Any) -> list[Any]:
+        self.calls.append(("fetch", sql, *args))
+        return []
+
     async def fetchval(self, sql: str, *args: Any) -> Any:
         self.calls.append(("fetchval", sql, *args))
         return self.values.pop(0)
@@ -117,6 +121,7 @@ def paired_rows() -> tuple[Any, dict[str, Any], dict[str, Any]]:
         "issuer": "zens",
         "protocol_version": "1.0",
         "client_id": uuid4(),
+        "paired_at": now,
         "updated_at": now,
         "endpoints": json.dumps(
             {
@@ -166,7 +171,7 @@ async def test_paired_loader_fail_closed_default_and_changed_version() -> None:
     for disabled in disabled_rows:
         db = RecordingDb(rows=[disabled])
         assert await load_paired_sso(cast(Database, db), settings) is None
-    db = RecordingDb(rows=[row, key], values=[True, False])
+    db = RecordingDb(rows=[row, key], values=[True, True, False])
 
     def forbidden(_: httpx.Request) -> httpx.Response:
         raise AssertionError("SSO bootstrap must not contact upstream")
