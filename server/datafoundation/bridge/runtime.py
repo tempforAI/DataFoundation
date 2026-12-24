@@ -14,6 +14,7 @@ from fastapi import FastAPI
 
 from datafoundation.api.routes import validate_registry
 from datafoundation.bridge.client import BridgeError, ZensClient
+from datafoundation.bridge.master_sync_sender import MasterRecordClient
 from datafoundation.bridge.org_snapshot import SnapshotError, fetch_snapshot, publish_snapshot
 from datafoundation.bridge.paired_sso import PairedSso, PairedSsoError, load_paired_sso
 from datafoundation.bridge.pairing import (
@@ -189,6 +190,47 @@ class BridgeRuntime:
         payload = result.unrestricted, values, frozenset(result.hidden_properties)
         self._visible_cache.put(cache_key, payload, weight=max(1, len(values)))
         return payload
+
+    async def master_target(self, tenant: UUID) -> MasterRecordClient:
+        """Bound target factory for an authenticated tenant-owned system job."""
+        paired = self.paired
+        cached = self._tenants.get(tenant)
+        needed = {"ontology.read", "records.write"}
+        if (
+            paired is None
+            or cached is None
+            or not needed <= set(paired.allowed)
+            or not needed <= set(cached.installation.scopes)
+        ):
+            raise BridgeError("permission_denied", 403)
+
+        async def guard() -> None:
+            if self.paired is not paired or self._tenants.get(tenant) is not cached:
+                raise BridgeError("permission_denied", 403)
+            async with self.db.in_tenant(tenant) as tx:
+                valid = await tx.fetchval(
+                    """SELECT EXISTS(SELECT 1 FROM df.tenants t JOIN df.zens_installations i
+                         ON i.tenant_id=t.id WHERE t.id=$1 AND t.status='active'
+                         AND i.status='active' AND i.installation_id=$2
+                         AND i.service_account_id=$3
+                         AND ARRAY['ontology.read','records.write']::text[] <@ i.scopes)""",
+                    tenant,
+                    cached.installation.installation_id,
+                    cached.installation.service_account_id,
+                )
+            if not valid:
+                raise BridgeError("permission_denied", 403)
+
+        await guard()
+        return MasterRecordClient(
+            cached.client,
+            cached.credentials,
+            paired.protocol.verifier,
+            tenant=tenant,
+            installation=cached.installation.installation_id,
+            account=cached.installation.service_account_id,
+            guard=guard,
+        )
 
     async def aclose(self) -> None:
         self._visible_cache.clear()

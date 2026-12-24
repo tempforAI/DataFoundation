@@ -116,10 +116,24 @@ def describe_lineage(
 
         masks = tuple(projection(scope, index, 0) for index in range(len(root_selects)))
         refs: set[tuple[str, str, str]] = set()
+
         # Scope.columns can omit an unresolved qualified star; audit all
         # exposed inputs rather than under-reporting an incomplete shape.
+        def known_order_alias(column: exp.Column) -> bool:
+            ordered = column.parent
+            order = ordered.parent if isinstance(ordered, exp.Ordered) else None
+            owner = order.parent if isinstance(order, exp.Order) else None
+            return (
+                isinstance(owner, exp.Query)
+                and sum(
+                    select.alias_or_name.lower() == column.name.lower() for select in owner.selects
+                )
+                == 1
+            )
+
         incomplete = any(
-            isinstance(column.this, exp.Star) or not column.table
+            isinstance(column.this, exp.Star)
+            or (not column.table and not known_order_alias(column))
             for column in root.find_all(exp.Column)
         )
         for current in traverse_scope(root):

@@ -24,6 +24,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import datafoundation
+from datafoundation.actions.backend import ProductionBackend
+from datafoundation.actions.runs import Actions
 from datafoundation.clock import Clock
 from datafoundation.config import Settings
 from datafoundation.connect.discovery import register_discovery
@@ -45,7 +47,7 @@ def new_worker_id() -> str:
     return f"{socket.gethostname()}:{os.getpid()}:{secrets.token_hex(4)}"
 
 
-def build_registry(settings: Settings) -> Registry:
+def build_registry(settings: Settings, *, db: Database | None = None) -> Registry:
     registry = Registry()
     maintenance.register(
         registry, access_log_retention_days=int(settings.access_log_retention_days)
@@ -53,6 +55,8 @@ def build_registry(settings: Settings) -> Registry:
     register_discovery(registry, settings)
     if settings.tier == 1:
         register_file_ingest(registry, Path(settings.data_dir), EXTENSION_DIR)
+    if db is not None:
+        Actions(db, settings.master_key, ProductionBackend(db, settings)).register(registry)
     return registry
 
 
@@ -80,7 +84,7 @@ class Runtime:
         self.housekeeping_seconds = housekeeping_seconds
         self.executor = Executor(
             db,
-            registry if registry is not None else build_registry(settings),
+            registry if registry is not None else build_registry(settings, db=db),
             clock,
             worker_id=self.worker_id,
             role=role,

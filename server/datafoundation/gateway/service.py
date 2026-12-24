@@ -200,6 +200,8 @@ def _details(
     snapshot: Snapshot,
     now: datetime,
     visible_sets: Mapping[tuple[str, str], VisibleSet] | None = None,
+    *,
+    purpose: str = "query",
 ) -> tuple[
     tuple[dict[str, str], ...],
     tuple[dict[str, str], ...],
@@ -208,13 +210,16 @@ def _details(
     dict[str, Any],
 ]:
     datasets = []
-    columns = []
+    columns = [
+        {"dataset": dataset, "column": column, "rule": rule}
+        for dataset, column, rule in plan.referenced_columns
+    ]
     grants: set[str] = set()
     filters = []
     applied = []
     for key in plan.datasets:
         ds = catalog[key].dataset
-        d = decide(snapshot.principal, ds, "query", snapshot.grants, now, visible_sets=visible_sets)
+        d = decide(snapshot.principal, ds, purpose, snapshot.grants, now, visible_sets=visible_sets)
         datasets.append({"id": str(ds.id), "name": key})
         grants.update(str(g) for g in d.grants)
         masked = []
@@ -222,7 +227,6 @@ def _details(
             rule = d.cols.get(c.id, ColumnRule.HIDDEN)
             if rule == ColumnRule.HIDDEN:
                 continue
-            columns.append({"dataset": key, "column": c.name, "rule": rule.name.lower()})
             if rule == ColumnRule.MASK:
                 masked.append(c.name)
         row_filtered = not (isinstance(d.rows, exp.Boolean) and d.rows.this is True)

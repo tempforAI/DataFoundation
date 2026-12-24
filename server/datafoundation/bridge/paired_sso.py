@@ -15,6 +15,9 @@ from uuid import UUID
 
 import httpx
 
+from datafoundation.actions.backend import ProductionBackend
+from datafoundation.actions.callbacks import ActionCallbacks
+from datafoundation.actions.runs import Actions
 from datafoundation.bridge.client import ZensClient
 from datafoundation.bridge.installation_lookup import InstallationRefresh
 from datafoundation.bridge.jwks_store import PersistentJWKS
@@ -188,7 +191,15 @@ async def load_paired_sso(
                 client,
                 (client_id, secret),
                 tuple(row["scopes_allowed"]),
-                ProtocolContext(verifier, lookup.check, repo.claim_replay, is_current),
+                ProtocolContext(
+                    verifier,
+                    lookup.check,
+                    repo.claim_replay,
+                    is_current,
+                    ActionCallbacks(
+                        Actions(db, settings.master_key, ProductionBackend(db, settings))
+                    ),
+                ),
                 lookup,
             )
         except BaseException:

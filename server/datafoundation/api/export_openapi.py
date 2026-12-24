@@ -20,6 +20,7 @@ from typing import Any
 from fastapi import APIRouter, FastAPI
 from fastapi.openapi.utils import get_openapi
 
+from datafoundation.actions import routes as actions_routes
 from datafoundation.api import me, queries
 from datafoundation.connect.files import routes as file_routes
 from datafoundation.policy import routes as policy_routes
@@ -35,6 +36,7 @@ PAGE_ROUTERS: tuple[APIRouter, ...] = (
     policy_routes.router,
     file_routes.router,
     queries.router,
+    actions_routes.router,
 )
 
 

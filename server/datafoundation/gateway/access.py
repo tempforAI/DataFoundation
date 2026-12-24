@@ -39,6 +39,8 @@ class AccessRecord:
     authz_version: int | None = None
     policy_version: int | None = None
     turn_id: UUID | None = None
+    purpose: str = "query"
+    export_id: UUID | None = None
 
 
 _SQL_SECRET = re.compile(
@@ -64,9 +66,9 @@ async def append_access(tx: Tx, record: AccessRecord) -> None:
         (tenant_id,principal_kind,principal_id,principal_name,request_id,query_id,occurred_at,
          duration_ms,sql_text,sql_hash,rewritten_hash,channel,origin,status,error_code,
          datasets,columns,grants,row_filters,result_refs,rows_returned,bytes_returned,truncated,
-         truncated_by,authz_version,policy_version,agent_turn_id)
+         truncated_by,authz_version,policy_version,agent_turn_id,purpose,export_id)
         VALUES($1,'member',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,
-         $15::jsonb,$16::jsonb,$17::jsonb,$18::jsonb,$19::jsonb,$20,$21,$22,$23,$24,$25,$26)""",
+         $15::jsonb,$16::jsonb,$17::jsonb,$18::jsonb,$19::jsonb,$20,$21,$22,$23,$24,$25,$26,$27,$28)""",
         record.tenant_id,
         str(record.principal_id),
         record.principal_name,
@@ -93,4 +95,6 @@ async def append_access(tx: Tx, record: AccessRecord) -> None:
         record.authz_version,
         record.policy_version,
         record.turn_id,
+        record.purpose,
+        record.export_id,
     )

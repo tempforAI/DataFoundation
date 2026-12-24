@@ -15,10 +15,16 @@ from datafoundation.clock import SYSTEM_CLOCK
 from datafoundation.config import Role, Settings, load_settings
 from datafoundation.connect.files import routes as file_routes
 from datafoundation.connect.files.task import register
+from datafoundation.engine.runtime import WorkerSnapshotSettings
 from datafoundation.gateway.assembly import create_query_assembly
+from datafoundation.gateway.exports.jobs import register_export, submit_query_csv
+from datafoundation.gateway.exports.repository import consume_download, issue_download
+from datafoundation.gateway.rewrite import GatewayError
+from datafoundation.jobs.errors import JobFailed
 from datafoundation.jobs.queue import claim, finish
 from datafoundation.jobs.registry import JobContext, Registry
 from datafoundation.store import Database
+from datafoundation.tenancy.principal import resolve_session
 from tests.support.apptest import StaticReadiness
 from tests.support.env import base_env
 from tests.support.metadb import MetaDb, run
@@ -209,6 +215,90 @@ def test_real_file_routes_worker_publication_and_query_audit(
                         json.dumps(physical),
                     )
                 assert (await query(member.token)).status_code == 200
+                # Actual export admission -> original queue claim -> streaming worker -> token.
+                export_registry = Registry()
+                register_export(export_registry, WorkerSnapshotSettings(root, ext, 256, 2, 512))
+                export_handler = export_registry.get("export_run")
+                assert export_handler is not None
+                actor = await resolve_session(db, member.token)
+                sql = "SELECT id,phone FROM raw.orders ORDER BY id"
+                with pytest.raises(GatewayError, match="dataset_export_forbidden"):
+                    await submit_query_csv(assembly.service, actor, sql, uuid4())
+                async with db.in_tenant(tenant) as tx:
+                    assert await tx.fetchval("SELECT count(*) FROM df.exports") == 0
+                    await tx.execute(
+                        "UPDATE df.grants SET actions=ARRAY['discover','query','export'] "
+                        "WHERE subject_ref=$1 AND resource_ref=$2",
+                        str(member.user_id),
+                        str(dataset["id"]),
+                    )
+                    await tx.execute("UPDATE df.tenants SET policy_version=policy_version+1")
+                queued = await submit_query_csv(assembly.service, actor, sql, uuid4())
+                export_job = await claim(db, ("export_run",), 2, "fixture-worker")
+                assert export_job is not None and export_job.id == queued.job_id
+                result = await export_handler.handler(JobContext(db, export_job, SYSTEM_CLOCK))
+                async with db.in_tenant(tenant) as tx:
+                    assert await finish(tx, export_job, "done", result=result)
+                    row = await tx.fetchrow(
+                        "SELECT status,row_count,file_path FROM df.exports WHERE id=$1", queued.id
+                    )
+                    assert (
+                        row is not None and row["status"] == "succeeded" and row["row_count"] == 1
+                    )
+                    export_audit = await tx.fetchrow(
+                        "SELECT status,purpose,columns::text,rows_returned FROM df.access_log "
+                        "WHERE export_id=$1",
+                        queued.id,
+                    )
+                    assert (
+                        export_audit is not None
+                        and export_audit["purpose"] == "export"
+                        and export_audit["status"] == "ok"
+                    )
+                    assert export_audit["rows_returned"] == 1
+                    assert {c["column"] for c in json.loads(export_audit["columns"])} == {
+                        "id",
+                        "phone",
+                    }
+                    assert (
+                        await tx.fetchval(
+                            "SELECT count(*) FROM df.audit_log WHERE action='export.create' "
+                            "AND target_id=$1",
+                            str(queued.id),
+                        )
+                        == 1
+                    )
+                link = await issue_download(db, root, actor, queued.id)
+                with await consume_download(db, root, actor, queued.id, link.token) as stream:
+                    assert stream.read() == b"\xef\xbb\xbfid,phone\r\n1,138****1111\r\n"
+                stale = await submit_query_csv(assembly.service, actor, sql, uuid4())
+                stale_job = await claim(db, ("export_run",), 2, "fixture-worker")
+                assert stale_job is not None and stale_job.id == stale.job_id
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        "UPDATE df.grants SET actions=ARRAY['discover','query'] "
+                        "WHERE subject_ref=$1 AND resource_ref=$2",
+                        str(member.user_id),
+                        str(dataset["id"]),
+                    )
+                    await tx.execute("UPDATE df.tenants SET policy_version=policy_version+1")
+                with pytest.raises(JobFailed, match="dataset_export_forbidden"):
+                    await export_handler.handler(JobContext(db, stale_job, SYSTEM_CLOCK))
+                async with db.in_tenant(tenant) as tx:
+                    failed = await tx.fetchrow(
+                        "SELECT status,file_path FROM df.exports WHERE id=$1", stale.id
+                    )
+                    assert (
+                        failed is not None
+                        and failed["status"] == "failed"
+                        and failed["file_path"] is None
+                    )
+                    assert (
+                        await tx.fetchval(
+                            "SELECT status FROM df.access_log WHERE export_id=$1", stale.id
+                        )
+                        == "denied"
+                    )
                 # Actual stored query is audited; no filesystem path/Parquet data in audit values.
                 async with db.in_tenant(tenant) as tx:
                     audit = await tx.fetch(

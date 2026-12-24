@@ -11,10 +11,12 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Request
 
 import datafoundation
+from datafoundation.actions.callbacks import ActionCallbacks
 from datafoundation.api.errors import ApiError
 from datafoundation.bridge.manifest import MCP_VERSION
 from datafoundation.bridge.tokens import (
@@ -33,6 +35,7 @@ class ProtocolContext:
     installation: InstallationLookup
     claim_replay: ReplayClaim
     pairing_current: Callable[[], Awaitable[bool]]
+    action_callbacks: ActionCallbacks | None = None
 
 
 def _pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -139,7 +142,7 @@ def create_protocol_router(context: ProtocolContext) -> APIRouter:
             return _unknown(id_)
         return {"jsonrpc": "2.0", "id": id_, "result": result}
 
-    async def action(request: Request, ref: str, purpose: str) -> None:
+    async def action(request: Request, ref: str, purpose: str) -> dict[str, Any]:
         _version(request)
         await current()
         if not _REF.fullmatch(ref):
@@ -166,15 +169,34 @@ def create_protocol_router(context: ProtocolContext) -> APIRouter:
                 raise ApiError("unauthorized")
         elif body.get("reason") not in ("cancelled", "expired"):
             raise ApiError("bad_request")
-        # No P1-13 preview implementation: never synthesize success.
-        raise ApiError("preview_not_found")
+        # Preserve the original fail-closed behavior until the production
+        # composition supplies a concrete authenticated action handler.
+        if context.action_callbacks is None:
+            raise ApiError("preview_not_found")
+        try:
+            request_id = UUID(str(getattr(request.state, "request_id", "")))
+        except ValueError:
+            request_id = uuid4()
+        try:
+            zens_id = str(UUID(request.headers.get("zens-request-id", "")))
+        except ValueError:
+            zens_id = ""
+        return await context.action_callbacks.handle(
+            purpose,
+            claims,
+            ref,
+            body,
+            request_id,
+            zens_id,
+            request.headers.get("idempotency-key"),
+        )
 
     @router.post("/proposals/{ref}/execute", include_in_schema=False)
-    async def execute(request: Request, ref: str) -> None:
-        await action(request, ref, "action")
+    async def execute(request: Request, ref: str) -> dict[str, Any]:
+        return await action(request, ref, "action")
 
     @router.post("/proposals/{ref}/cancel", include_in_schema=False)
-    async def cancel(request: Request, ref: str) -> None:
-        await action(request, ref, "cancel")
+    async def cancel(request: Request, ref: str) -> dict[str, Any]:
+        return await action(request, ref, "cancel")
 
     return router

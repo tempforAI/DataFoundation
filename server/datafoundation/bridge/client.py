@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 
-from datafoundation.bridge.paths import Endpoint
+from datafoundation.bridge.paths import Endpoint, record_upsert_path, valid_record_match
 from datafoundation.clock import SYSTEM_CLOCK
 
 
@@ -56,6 +56,8 @@ _ENDPOINT_AUTH = {
     Endpoint.ORG_VERSION: ("GET", "bearer"),
     Endpoint.RECORD_CHANGES: ("GET", "bearer"),
     Endpoint.AUTHZ_VISIBLE: ("POST", "bearer"),
+    Endpoint.ONTOLOGY: ("GET", "bearer"),
+    Endpoint.RECORD_UPSERT: ("POST", "bearer"),
 }
 
 
@@ -138,6 +140,7 @@ class ZensClient:
         body: dict[str, Any] | None = None,
         params: Mapping[str, str] | None = None,
         recovery_probe: bool = False,
+        object_key: str | None = None,
     ) -> dict[str, Any]:
         if not isinstance(endpoint, Endpoint):
             raise BridgeError("invalid_endpoint")
@@ -148,8 +151,45 @@ class ZensClient:
             raise BridgeError("invalid_credentials")
         if data is not None and body is not None:
             raise BridgeError("invalid_request")
-        if self._now() < self._retry_until.get(endpoint, 0):
-            raise BridgeError("retry_later", 429)
+        path = endpoint.value
+        if endpoint is Endpoint.RECORD_UPSERT:
+            if object_key is None or params is not None or data is not None or body is None:
+                raise BridgeError("invalid_request")
+            try:
+                path = record_upsert_path(object_key)
+                if set(body) != {"match", "items", "dry_run"}:
+                    raise ValueError
+                items = body["items"]
+                if (
+                    not isinstance(body["match"], str)
+                    or not valid_record_match(body["match"])
+                    or type(body["dry_run"]) is not bool
+                    or not isinstance(items, list)
+                    or not 1 <= len(items) <= 500
+                    or any(
+                        not isinstance(x, dict)
+                        or set(x) != {"data"}
+                        or not isinstance(x["data"], dict)
+                        for x in items
+                    )
+                ):
+                    raise ValueError
+                if (
+                    len(
+                        json.dumps(
+                            body, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+                        ).encode("utf-8")
+                    )
+                    > 1024 * 1024
+                ):
+                    raise BridgeError("request_too_large")
+            except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
+                raise BridgeError("invalid_request") from exc
+        elif object_key is not None:
+            raise BridgeError("invalid_endpoint")
+        remaining = self._retry_until.get(endpoint, 0) - self._now()
+        if remaining > 0:
+            raise BridgeError("retry_later", 429, remaining)
         if recovery_probe:
             if (
                 endpoint is not Endpoint.OAUTH_EXCHANGE
@@ -163,15 +203,18 @@ class ZensClient:
         elif endpoint not in {Endpoint.JWKS, Endpoint.PAIR}:
             self.ensure_available()
         headers = {"Authorization": "Bearer " + bearer} if bearer is not None else {}
+        if endpoint is Endpoint.RECORD_UPSERT:
+            headers["ZenS-Protocol-Version"] = "1.0"
         try:
             async with self._http.stream(
                 method,
-                endpoint.value,
+                path,
                 auth=basic,
                 headers=headers,
                 data=data,
                 json=body,
                 params=params,
+                timeout=30.0 if endpoint is Endpoint.RECORD_UPSERT else 5.0,
             ) as response:
                 # RFC Retry-After delta-seconds; default 60 if malformed or unavailable.
                 if response.status_code == 429:
