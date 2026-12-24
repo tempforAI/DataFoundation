@@ -229,7 +229,10 @@ class PlatformMaintenance:
 
     async def run_once(self, now: datetime) -> PlatformReport:
         report = await run_platform_maintenance(
-            self.admin_dsn, access_log_retention_days=self.retention_days, now=now
+            self.admin_dsn,
+            runtime_db=self.db,
+            access_log_retention_days=self.retention_days,
+            now=now,
         )
         async with self.db.platform() as tx:
             counts = await retention.apply(tx, retention.PLATFORM_RULES, now)

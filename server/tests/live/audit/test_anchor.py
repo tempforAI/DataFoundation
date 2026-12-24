@@ -7,8 +7,9 @@ from datetime import timedelta
 
 import pytest
 
+from datafoundation.audit import anchor
 from datafoundation.audit.anchor import anchor_tenant, verify_tenant
-from datafoundation.store import Database
+from datafoundation.store import Database, Tx
 from datafoundation.tenancy.provision import (
     resume_tenant,
     suspend_tenant,
@@ -70,3 +71,29 @@ def test_anchor_chain_verifies_and_detects_tampering(
         assert hasattr(daily[0], field)
     alerts = [r for r in caplog.records if r.getMessage() == "audit.integrity.mismatch"]
     assert len(alerts) == 1 and alerts[0].levelno == logging.ERROR
+
+
+def test_verify_sql_error_persists_error_receipt(
+    migrated_db: MetaDb, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def broken(tx: Tx, *args: object) -> None:
+        # A real PostgreSQL division-by-zero aborts the current subtransaction.
+        await tx.fetchval("SELECT 1 / 0")
+
+    monkeypatch.setattr(anchor, "_verify_chain", broken)
+
+    async def body(db: Database) -> None:
+        tenant = await new_tenant(db)
+        result = await verify_tenant(db, tenant, await db_clock(db))
+        assert (result.status, result.anchors_checked, result.first_bad_anchor_id) == (
+            "error",
+            0,
+            None,
+        )
+        async with db.in_tenant(tenant) as tx:
+            assert await tx.fetchval("SELECT status FROM df.audit_integrity_checks") == "error"
+
+    with caplog.at_level(logging.INFO, logger="datafoundation.audit.anchor"):
+        run(with_db(migrated_db, body))
+    assert "audit.integrity.error" in caplog.messages
+    assert "audit.anchor.daily" in caplog.messages

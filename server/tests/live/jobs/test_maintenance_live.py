@@ -12,15 +12,16 @@ from zoneinfo import ZoneInfo
 import asyncpg
 import pytest
 
+from datafoundation.audit.anchor import anchor_tenant, verify_tenant
 from datafoundation.jobs import maintenance, queue
 from datafoundation.jobs.executor import Executor
 from datafoundation.jobs.runtime import build_registry
-from datafoundation.store import Database
+from datafoundation.store import Database, StoreError, migrate
 from datafoundation.store.maintenance import run_platform_maintenance
 from datafoundation.tenancy.provision import suspend_tenant
 from tests.live.jobs.support import db_clock, db_now, make_due, row, settings_for
 from tests.support.clock import FrozenClock
-from tests.support.metadb import MetaDb, run
+from tests.support.metadb import NS_OWNER, MetaCluster, MetaDb, run
 from tests.support.metadb_fixtures import with_db
 from tests.support.tenants import new_tenant
 
@@ -202,7 +203,7 @@ def test_platform_maintenance_manages_partitions_and_append_only_retention(
                 now,
             )
         report = await run_platform_maintenance(
-            migrated_db.owner_secret, access_log_retention_days=180, now=now
+            migrated_db.owner_secret, runtime_db=db, access_log_retention_days=180, now=now
         )
         assert not report.skipped
         assert report.partitions_dropped == 1 and report.default_partition_rows == 0
@@ -235,7 +236,7 @@ async def _owner(meta: MetaDb, sql: str) -> list[Any]:
 
 
 def test_platform_maintenance_runs_on_one_instance_at_a_time(migrated_db: MetaDb) -> None:
-    async def body() -> bool:
+    async def body(db: Database) -> bool:
         conn = await asyncpg.connect(migrated_db.owner_dsn)
         try:
             async with conn.transaction():
@@ -244,6 +245,7 @@ def test_platform_maintenance_runs_on_one_instance_at_a_time(migrated_db: MetaDb
                 )
                 report = await run_platform_maintenance(
                     migrated_db.owner_secret,
+                    runtime_db=db,
                     access_log_retention_days=180,
                     now=datetime.now(UTC),
                 )
@@ -251,7 +253,7 @@ def test_platform_maintenance_runs_on_one_instance_at_a_time(migrated_db: MetaDb
             await conn.close()
         return report.skipped
 
-    assert run(body()) is True
+    assert run(with_db(migrated_db, body)) is True
 
 
 def test_platform_tick_runs_first_then_waits_for_0430_and_cleans_platform_tables(
@@ -295,3 +297,148 @@ def test_concurrent_refill_from_two_instances_schedules_one_next_per_kind(
         return [len(await jobs_of(db, tenant, p.kind)) for p in maintenance.PERIODIC]
 
     assert run(with_db(migrated_db, body)) == [1, 1, 1]
+
+
+def test_platform_retention_preserves_late_anchored_rows_until_anchor_expires(
+    migrated_db: MetaDb,
+) -> None:
+    async def body(db: Database) -> None:
+        tenant = await new_tenant(db)
+        now = await db_now(db)
+        await _owner(migrated_db, _OLD_PARTITION)
+        async with db.in_tenant(tenant) as tx:
+            await tx.execute(
+                """INSERT INTO df.audit_log (tenant_id, occurred_at, actor_kind, action)
+                   VALUES ($1, $2::timestamptz - interval '402 days', 'system', 'test.delayed')""",
+                tenant,
+                now,
+            )
+            await tx.execute(
+                """INSERT INTO df.access_log (tenant_id, occurred_at, request_id, channel, origin,
+                                               principal_kind, principal_id, status)
+                   VALUES ($1, '2025-01-15 00:00+00', gen_random_uuid(), 'sql', 'console',
+                           'system', 'system', 'ok')""",
+                tenant,
+            )
+        clock = FrozenClock(now + timedelta(minutes=2))
+        assert await anchor_tenant(db, tenant, clock, "operation") is not None
+        assert await anchor_tenant(db, tenant, clock, "access") is not None
+
+        report = await run_platform_maintenance(
+            migrated_db.owner_secret, runtime_db=db, access_log_retention_days=180, now=clock.now()
+        )
+        assert report.audit_rows_deleted == 0
+        async with db.in_tenant(tenant) as tx:
+            assert (
+                await tx.fetchval("SELECT count(*) FROM df.audit_log WHERE action = 'test.delayed'")
+                == 1
+            )
+            assert await tx.fetchval("SELECT count(*) FROM df.access_log") == 1
+        assert (await verify_tenant(db, tenant, clock)).status == "ok"
+        assert (
+            await verify_tenant(db, tenant, clock, log_kind="access", retention_days=180)
+        ).status == "ok"
+
+        # Once the anchors themselves expire, ordinary retention can resume.
+        later = FrozenClock(clock.now() + timedelta(days=402))
+        report = await run_platform_maintenance(
+            migrated_db.owner_secret, runtime_db=db, access_log_retention_days=180, now=later.now()
+        )
+        assert report.audit_rows_deleted >= 1
+        async with db.in_tenant(tenant) as tx:
+            assert (
+                await tx.fetchval("SELECT count(*) FROM df.audit_log WHERE action = 'test.delayed'")
+                == 0
+            )
+            assert await tx.fetchval("SELECT count(*) FROM df.access_log") == 0
+        assert (await verify_tenant(db, tenant, later)).status == "ok"
+        assert (
+            await verify_tenant(db, tenant, later, log_kind="access", retention_days=180)
+        ).status == "ok"
+
+    run(with_db(migrated_db, body))
+
+
+def test_platform_retention_does_not_wait_behind_active_audit_transaction(
+    migrated_db: MetaDb,
+) -> None:
+    async def body(db: Database) -> None:
+        conn = await asyncpg.connect(migrated_db.owner_dsn)
+        try:
+            async with conn.transaction():
+                await conn.execute("LOCK TABLE df.audit_log IN ACCESS SHARE MODE")
+                with pytest.raises(StoreError) as error:
+                    await asyncio.wait_for(
+                        run_platform_maintenance(
+                            migrated_db.owner_secret,
+                            runtime_db=db,
+                            access_log_retention_days=180,
+                            now=datetime.now(UTC),
+                        ),
+                        timeout=5,
+                    )
+                assert error.value.sqlstate == "55P03"
+        finally:
+            await conn.close()
+        report = await run_platform_maintenance(
+            migrated_db.owner_secret,
+            runtime_db=db,
+            access_log_retention_days=180,
+            now=datetime.now(UTC),
+        )
+        assert not report.skipped
+
+    run(with_db(migrated_db, body))
+
+
+@pytest.mark.parametrize("wrong_kind", ["other_df", "zens_signature"])
+def test_platform_maintenance_wrong_database_fails_before_any_mutation(
+    migrated_db: MetaDb, meta_cluster: MetaCluster, wrong_kind: str
+) -> None:
+    with meta_cluster.database(NS_OWNER) as wrong:
+        if wrong_kind == "other_df":
+            run(migrate.migrate(wrong.owner_secret, "0.1.0-test"))
+
+            async def seed_wrong(db: Database) -> None:
+                tenant = await new_tenant(db)
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        """INSERT INTO df.audit_log (tenant_id, occurred_at, actor_kind, action)
+                           VALUES ($1, clock_timestamp() - interval '402 days',
+                                   'system', 'test.wrong_db')""",
+                        tenant,
+                    )
+                await _owner(wrong, _OLD_PARTITION)
+
+            run(with_db(wrong, seed_wrong))
+            expected_reason = "admin_target_mismatch"
+        else:
+            run(wrong.owner_fetch("CREATE TABLE public.ext_installations (id integer)"))
+            run(wrong.owner_fetch("INSERT INTO public.ext_installations VALUES (7)"))
+            expected_reason = "zens_signature_table"
+
+        async def wrong_state() -> tuple[object, ...]:
+            if wrong_kind == "other_df":
+                audit = await wrong.owner_fetch(
+                    "SELECT id, seq, action FROM df.audit_log ORDER BY seq"
+                )
+                parts = await wrong.owner_fetch(
+                    """SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+                        WHERE i.inhparent = 'df.access_log'::regclass ORDER BY 1"""
+                )
+                return (audit, parts)
+            row = await wrong.owner_fetch("SELECT id FROM public.ext_installations")
+            df_schema = await wrong.owner_fetch("SELECT to_regnamespace('df')")
+            return (row, df_schema)
+
+        async def body(db: Database) -> None:
+            before = await wrong_state()
+            clock = await db_clock(db)
+            platform = maintenance.PlatformMaintenance(
+                db, wrong.owner_secret, clock, access_log_retention_days=180
+            )
+            with pytest.raises(StoreError, match=expected_reason):
+                await platform.run_once(clock.now())
+            assert await wrong_state() == before
+
+        run(with_db(migrated_db, body))
