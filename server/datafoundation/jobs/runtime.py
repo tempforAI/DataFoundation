@@ -26,9 +26,12 @@ from pathlib import Path
 import datafoundation
 from datafoundation.clock import Clock
 from datafoundation.config import Settings
+from datafoundation.connect.discovery import register_discovery
+from datafoundation.connect.files.task import register as register_file_ingest
 from datafoundation.jobs import maintenance
 from datafoundation.jobs.executor import Executor
 from datafoundation.jobs.registry import Registry
+from datafoundation.startup import EXTENSION_DIR
 from datafoundation.store import Database, StoreError
 
 log = logging.getLogger(__name__)
@@ -47,6 +50,9 @@ def build_registry(settings: Settings) -> Registry:
     maintenance.register(
         registry, access_log_retention_days=int(settings.access_log_retention_days)
     )
+    register_discovery(registry, settings)
+    if settings.tier == 1:
+        register_file_ingest(registry, Path(settings.data_dir), EXTENSION_DIR)
     return registry
 
 

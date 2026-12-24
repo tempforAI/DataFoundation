@@ -29,6 +29,7 @@ from datafoundation.bridge.sso import SsoFlow
 from datafoundation.bridge.sso_routes import create_sso_router
 from datafoundation.clock import SYSTEM_CLOCK, Clock
 from datafoundation.config import Settings
+from datafoundation.gateway.service import QueryService
 from datafoundation.store import Database
 
 
@@ -41,6 +42,7 @@ def create_app(
     routers: Sequence[APIRouter] = PAGE_ROUTERS,
     sso: SsoFlow | None = None,
     protocol: ProtocolContext | None = None,
+    query_service: QueryService | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title=TITLE, version=SCHEMA_VERSION, docs_url=None, redoc_url=None, openapi_url=None
@@ -49,6 +51,8 @@ def create_app(
     app.state.db = db
     app.state.readiness = readiness
     app.state.clock = clock
+    if query_service is not None:
+        app.state.query_service = query_service
     app.state.cookie_names = CookieNames.for_public_url(str(settings.public_url))
     install_error_handlers(app)
     app.include_router(health.router)

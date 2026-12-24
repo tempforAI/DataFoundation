@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -18,6 +18,8 @@ import duckdb
 
 from .cache import InstanceCache
 from .factory import EngineUnavailable
+from .file_views import FileBinding, check_bindings, cleanup_file_views, install_file_views
+from .query_io import TemporaryVisible, cleanup_visible, install_visible, validate_visible, wire_row
 
 
 class QueryTimeout(RuntimeError):
@@ -66,6 +68,25 @@ class QueryRows:
     columns: tuple[str, ...]
     rows: tuple[tuple[Any, ...], ...]
     truncated: bool
+    types: tuple[str, ...] = ()
+    bytes_returned: int = 0
+    truncated_by: str | None = None
+
+
+class QueryInvalid(EngineUnavailable):
+    pass
+
+
+class QueryRuntimeError(EngineUnavailable):
+    pass
+
+
+class SourceUnreachable(EngineUnavailable):
+    pass
+
+
+class QueryInternalError(EngineUnavailable):
+    pass
 
 
 def read_bounded(
@@ -73,12 +94,15 @@ def read_bounded(
     tenant_id: UUID,
     generation: int,
     sql: str,
-    params: Sequence[Any] = (),
+    params: Sequence[Any] | Mapping[str, Any] = (),
     *,
     max_rows: int,
     timeout_s: float,
     grace_s: float = 5,
     control: QueryControl | None = None,
+    visible: tuple[TemporaryVisible, ...] = (),
+    max_bytes: int | None = None,
+    files: tuple[FileBinding, ...] = (),
 ) -> QueryRows:
     """Bounded rows; a timed-out native worker retains its lease until it exits."""
     if (
@@ -90,6 +114,12 @@ def read_bounded(
         or not 0 < grace_s <= 5
     ):
         raise ValueError("invalid query bounds")
+    if max_bytes is not None and (
+        type(max_bytes) is not int or not 2 <= max_bytes <= 32 * 1024 * 1024
+    ):
+        raise ValueError("invalid query byte limit")
+    validate_visible(visible)
+    check_bindings(tenant_id, files)
     if control is not None and control.canceled.is_set():
         raise QueryCanceled("query canceled")
     lease = cache.acquire(tenant_id, generation)
@@ -107,32 +137,94 @@ def read_bounded(
 
     def worker() -> None:
         nonlocal result, error
+        created: list[str] = []
+        file_views: list[str] = []
+        cursor = None
         try:
             if aborted():
                 error = QueryTimeout("query interrupted")
                 return
             cursor = lease.cursor
-            cursor.execute(sql, list(params))
+            install_visible(cursor, visible, created, aborted)
+            install_file_views(cursor, tenant_id, files, file_views, aborted)
+            if aborted():
+                error = QueryTimeout("query interrupted")
+                return
+            cursor.execute(sql, dict(params) if isinstance(params, Mapping) else list(params))
             columns = tuple(item[0] for item in cursor.description)
+            types = tuple(str(item[1]) for item in cursor.description)
             rows: list[tuple[Any, ...]] = []
+            bytes_returned = 2  # enclosing JSON array
+            truncated_by = None
             while len(rows) <= max_rows and not aborted():
-                batch = cursor.fetchmany(min(1024, max_rows + 1 - len(rows)))
+                # A byte-bounded response stops after one oversized native row;
+                # never prefetch a batch of unbounded Python objects.
+                batch = cursor.fetchmany(
+                    1 if max_bytes is not None else min(1024, max_rows + 1 - len(rows))
+                )
                 if not batch:
                     break
-                rows.extend(batch)
+                for row in batch:
+                    if len(rows) >= max_rows:
+                        truncated_by = "rows"
+                        break
+                    if max_bytes is not None:
+                        encoded, size = wire_row(row)
+                        incremental = size + (1 if rows else 0)
+                        if bytes_returned + incremental > max_bytes:
+                            truncated_by = "bytes"
+                            break
+                        bytes_returned += incremental
+                        rows.append(encoded)
+                    else:
+                        rows.append(row)
+                if truncated_by is not None:
+                    break
             if aborted():
                 error = QueryTimeout("query interrupted")
             else:
-                result = QueryRows(columns, tuple(rows[:max_rows]), len(rows) > max_rows)
+                check_bindings(tenant_id, files)
+                result = QueryRows(
+                    columns,
+                    tuple(rows),
+                    truncated_by is not None,
+                    types,
+                    bytes_returned if max_bytes is not None else 0,
+                    truncated_by,
+                )
         except duckdb.OutOfMemoryException:
             error = QueryResourceExceeded("query memory limit exceeded")
         except duckdb.InterruptException:
             error = QueryTimeout("query interrupted")
+        except duckdb.BinderException:
+            error = QueryInvalid("query invalid")
+        except (
+            duckdb.ConversionException,
+            duckdb.OutOfRangeException,
+            duckdb.InvalidInputException,
+        ):
+            error = QueryRuntimeError("query runtime error")
+        except (duckdb.IOException, duckdb.HTTPException):
+            error = SourceUnreachable("source unavailable")
+        except (duckdb.PermissionException, duckdb.CatalogException, duckdb.ParserException):
+            lease.mark_bad()
+            error = QueryInternalError("query execution failed")
         except Exception:
             error = EngineUnavailable("query execution failed")
         finally:
-            lease.release()
-            done.set()
+            try:
+                if cursor is not None:
+                    if file_views:
+                        cleanup_file_views(cursor, file_views)
+                    if created:
+                        cleanup_visible(cursor, created)
+            except Exception:
+                lease.mark_bad()
+                if error is None:
+                    error = EngineUnavailable("query temporary relation cleanup failed")
+            finally:
+                lease.release()
+                done.set()
 
     thread = threading.Thread(target=worker, name="df-engine-query", daemon=True)
     try:

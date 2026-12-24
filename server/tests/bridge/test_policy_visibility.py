@@ -120,7 +120,10 @@ async def test_visibility_callback_scope_version_and_unavailable() -> None:
     tenant, user = UUID(s.tenant), UUID(s.user)
     gate = Gate(tenant)
     settings = load_settings(base_env(), Role.SERVER)
-    service = BridgeRuntime(cast(Database, gate), settings, FastAPI(), None)
+    clock = [0.0]
+    service = BridgeRuntime(
+        cast(Database, gate), settings, FastAPI(), None, visibility_now=lambda: clock[0]
+    )
     try:
         with pytest.raises(BridgeError):
             await service.get_policy_visible(tenant, user, 4, "item", "identity")
@@ -136,7 +139,11 @@ async def test_visibility_callback_scope_version_and_unavailable() -> None:
         result = await service.get_policy_visible(tenant, user, 4, "item", "identity")
         assert result == (False, (("synthetic-identity",),), frozenset({"secret"}))
         assert gate.calls[-1] == (tenant, 4, UUID(s.install), UUID(s.account), user)
+        before = wire.calls
+        assert await service.get_policy_visible(tenant, user, 4, "item", "identity") == result
+        assert wire.calls == before
         wire.version = 5
+        clock[0] += 61
         with pytest.raises(BridgeError):
             await service.get_policy_visible(tenant, user, 4, "item", "identity")
         wire.version = 4
@@ -149,6 +156,7 @@ async def test_visibility_callback_scope_version_and_unavailable() -> None:
         wire.scope = "authz.check"
         wire.bind(service)
         wire.fail = True
+        clock[0] += 61
         with pytest.raises(BridgeError):
             await service.get_policy_visible(tenant, user, 4, "item", "identity")
         with pytest.raises(BridgeError):

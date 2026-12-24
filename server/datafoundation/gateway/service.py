@@ -1,0 +1,555 @@
+"""Authenticated query orchestration and fail-closed access audit."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections import deque
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlglot import exp
+
+from datafoundation.clock import SYSTEM_CLOCK, Clock
+from datafoundation.engine.async_query import QueryContext
+from datafoundation.engine.cache import EngineBusy
+from datafoundation.engine.factory import EngineUnavailable
+from datafoundation.engine.query import (
+    QueryCanceled,
+    QueryInternalError,
+    QueryInvalid,
+    QueryResourceExceeded,
+    QueryRows,
+    QueryRuntimeError,
+    QueryTimeout,
+    SourceUnreachable,
+)
+from datafoundation.engine.query_io import TemporaryVisible
+from datafoundation.policy.decision import ColumnRule, PolicyError, VisibleSet, decide
+from datafoundation.policy.repository import Snapshot, load_snapshot_tx
+from datafoundation.store import Database, Tx
+from datafoundation.tenancy.principal import Principal
+
+from .access import AccessRecord, append_access, sql_hash
+from .file_publisher import FileCatalogPublisher
+from .registry import MountedCatalog, TrustedCatalogRegistry
+from .results import expand_results
+from .rewrite import CatalogEntry, GatewayError, Rewritten, rewrite
+from .syntax import _parse_single
+
+_LIMITS = {
+    "web": (10_000, 30, 32 * 1024 * 1024),
+    "sql": (10_000, 30, 32 * 1024 * 1024),
+    "dashboard": (10_000, 30, 32 * 1024 * 1024),
+    "agent": (200, 10, 256 * 1024),
+}
+_ORIGINS = {"sql": "console", "web": "preview", "dashboard": "dashboard", "agent": "agent_tool"}
+
+
+@dataclass(frozen=True)
+class QueryLimits:
+    max_rows: int | None = None
+    timeout_seconds: int | None = None
+
+
+@dataclass(frozen=True)
+class QueryResult:
+    query_id: UUID
+    columns: tuple[dict[str, Any], ...]
+    rows: tuple[tuple[Any, ...], ...] = field(repr=False)
+    row_count: int
+    truncated: bool
+    truncated_by: str | None
+    elapsed_ms: int
+    applied: dict[str, Any]
+
+
+@dataclass
+class _Active:
+    user: UUID
+    canceled: bool = False
+
+
+def _normalized_limits(
+    channel: str, requested: QueryLimits, settings: object
+) -> tuple[int, int, int]:
+    rows, timeout, size = _LIMITS[channel]
+    if isinstance(settings, dict):
+        actual = settings.get(channel, {})
+        if isinstance(actual, dict):
+            for name, bound in (
+                ("max_rows", rows),
+                ("timeout_seconds", timeout),
+                ("max_bytes", size),
+            ):
+                value = actual.get(name, bound)
+                if (
+                    type(value) is not int
+                    or not (2 if name == "max_bytes" else 1) <= value <= bound
+                ):
+                    raise GatewayError("policy_error", "tenant query bounds invalid")
+                if name == "max_rows":
+                    rows = value
+                elif name == "timeout_seconds":
+                    timeout = value
+                else:
+                    size = value
+    for value, bound in ((requested.max_rows, rows), (requested.timeout_seconds, timeout)):
+        if value is not None and (type(value) is not int or not 1 <= value <= bound):
+            raise GatewayError("policy_error", "requested query limit exceeds policy")
+    return requested.max_rows or rows, requested.timeout_seconds or timeout, size
+
+
+def _preview_sql(sql: str) -> None:
+    """The no-sql-feature route is a simple catalog sample, not a free SQL bypass."""
+    root = _parse_single(sql)
+    if not isinstance(root, exp.Select):
+        raise GatewayError("permission_denied", "preview supports a single dataset")
+    allowed = {"expressions", "from_", "limit"}
+    if any(value for key, value in root.args.items() if key not in allowed):
+        raise GatewayError("permission_denied", "preview supports a simple projection")
+    tables = list(root.find_all(exp.Table))
+    if (
+        len(tables) != 1
+        or not isinstance(tables[0].this, exp.Identifier)
+        or not tables[0].db
+        or tables[0].catalog
+    ):
+        raise GatewayError("permission_denied", "preview supports a single dataset")
+    if not all(isinstance(value, (exp.Column, exp.Star)) for value in root.expressions):
+        raise GatewayError("permission_denied", "preview supports simple columns")
+
+
+async def _active_session(
+    tx: Tx, p: Principal, channel: str, *, lock_session: bool = False
+) -> None:
+    if lock_session:
+        await tx.fetchval(
+            "SELECT id FROM df.web_sessions WHERE tenant_id=$1 AND id=$2 FOR SHARE",
+            p.tenant_id,
+            p.session_id,
+        )
+    row = await tx.fetchrow(
+        """SELECT t.status,m.identity FROM df.tenants t JOIN df.org_members m ON m.tenant_id=t.id
+        JOIN df.web_sessions s ON s.tenant_id=t.id AND s.user_id=m.id
+        WHERE t.id=$1 AND m.id=$2 AND s.id=$3 AND m.status='active' AND s.ended_at IS NULL
+        AND s.idle_expires_at>clock_timestamp() AND s.absolute_expires_at>clock_timestamp()""",
+        p.tenant_id,
+        p.user_id,
+        p.session_id,
+    )
+    if row is None:
+        raise GatewayError("unauthorized", "session unavailable")
+    if row["status"] != "active" or p.tenant_suspended:
+        raise GatewayError("tenant_suspended", "tenant suspended")
+    if channel == "sql":
+        allowed = await tx.fetchval(
+            """SELECT EXISTS(SELECT 1 FROM df.org_members m WHERE m.id=$1 AND
+            (m.identity='owner' OR EXISTS(SELECT 1 FROM df.feature_grants f
+              WHERE 'df.sql.use'=ANY(f.features) AND (f.role_key=m.identity OR
+              f.role_key IN(SELECT role_key FROM df.org_member_roles WHERE user_id=m.id)))))""",
+            p.user_id,
+        )
+        if not p.has("df.sql.use") or not allowed:
+            raise GatewayError("permission_denied", "missing feature")
+
+
+async def _current_catalog(
+    tx: Tx, snapshot: Snapshot, mounted: MountedCatalog
+) -> dict[str, CatalogEntry]:
+    rows = await tx.fetch(
+        """SELECT d.id,d.updated_at,d.required_filters,d.row_estimate,d.api_has_required_params,
+        s.config_version AS source_version,s.lifecycle AS source_status
+        FROM df.datasets d LEFT JOIN df.sources s ON s.tenant_id=d.tenant_id
+          AND s.id=d.source_id LIMIT 10001""",
+    )
+    if len(rows) > 10000:
+        raise GatewayError("policy_error", "catalog size limit")
+    by_id = {row["id"]: row for row in rows}
+    catalog = {}
+    for ds in snapshot.datasets:
+        key = f"{ds.space}.{ds.name}"
+        entry = mounted.entries.get(key)
+        row = by_id.get(ds.id)
+        if (
+            entry is None
+            or row is None
+            or entry.entry.dataset.id != ds.id
+            or entry.dataset_updated_at != row["updated_at"]
+            or entry.source_version != row["source_version"]
+            or (row["source_status"] is not None and row["source_status"] != "enabled")
+        ):
+            continue
+        catalog[key] = CatalogEntry(
+            ds,
+            entry.entry.physical,
+            tuple(row["required_filters"]),
+            bool(row["api_has_required_params"]),
+            row["row_estimate"],
+        )
+    return catalog
+
+
+def _details(
+    plan: Rewritten,
+    catalog: dict[str, CatalogEntry],
+    snapshot: Snapshot,
+    now: datetime,
+    visible_sets: Mapping[tuple[str, str], VisibleSet] | None = None,
+) -> tuple[
+    tuple[dict[str, str], ...],
+    tuple[dict[str, str], ...],
+    tuple[str, ...],
+    tuple[dict[str, str], ...],
+    dict[str, Any],
+]:
+    datasets = []
+    columns = []
+    grants: set[str] = set()
+    filters = []
+    applied = []
+    for key in plan.datasets:
+        ds = catalog[key].dataset
+        d = decide(snapshot.principal, ds, "query", snapshot.grants, now, visible_sets=visible_sets)
+        datasets.append({"id": str(ds.id), "name": key})
+        grants.update(str(g) for g in d.grants)
+        masked = []
+        for c in ds.columns:
+            rule = d.cols.get(c.id, ColumnRule.HIDDEN)
+            if rule == ColumnRule.HIDDEN:
+                continue
+            columns.append({"dataset": key, "column": c.name, "rule": rule.name.lower()})
+            if rule == ColumnRule.MASK:
+                masked.append(c.name)
+        row_filtered = not (isinstance(d.rows, exp.Boolean) and d.rows.this is True)
+        if row_filtered:
+            filters.append({"dataset": key, "text": "authorized predicate"})
+        applied.append({"name": key, "row_filtered": row_filtered, "masked_columns": masked})
+    filtered = any(d["row_filtered"] or d["masked_columns"] for d in applied)
+    return (
+        tuple(datasets),
+        tuple(columns),
+        tuple(sorted(grants)),
+        tuple(filters),
+        {
+            "filtered": bool(filtered),
+            "summary": "已按权限过滤数据" if filtered else "",
+            "datasets": applied,
+        },
+    )
+
+
+def _error_code(exc: Exception) -> str:
+    if isinstance(exc, GatewayError):
+        return exc.code
+    if isinstance(exc, EngineBusy):
+        return "engine_busy"
+    if isinstance(exc, QueryCanceled):
+        return "query_canceled"
+    if isinstance(exc, QueryTimeout):
+        return "query_timeout"
+    if isinstance(exc, QueryResourceExceeded):
+        return "query_resource_exceeded"
+    if isinstance(exc, QueryInvalid):
+        return "query_invalid"
+    if isinstance(exc, QueryRuntimeError):
+        return "query_runtime_error"
+    if isinstance(exc, SourceUnreachable):
+        return "source_unreachable"
+    if isinstance(exc, QueryInternalError):
+        return "internal_error"
+    if isinstance(exc, EngineUnavailable):
+        return "engine_unavailable"
+    if isinstance(exc, PolicyError):
+        return "org_snapshot_stale"
+    return "internal_error"
+
+
+def _status(code: str) -> str:
+    if code == "query_timeout":
+        return "timeout"
+    if code == "query_canceled":
+        return "cancelled"
+    if code in {
+        "permission_denied",
+        "dataset_not_found",
+        "dataset_query_forbidden",
+        "dataset_export_forbidden",
+        "tenant_suspended",
+        "unauthorized",
+        "org_snapshot_stale",
+    }:
+        return "denied"
+    if code in {
+        "input_too_large",
+        "syntax_error",
+        "multiple_statements",
+        "statement_not_allowed",
+        "syntax_not_allowed",
+        "function_not_allowed",
+        "too_complex",
+        "column_not_found",
+        "reserved_name",
+        "required_filter_missing",
+        "policy_error",
+        "query_invalid",
+    }:
+        return "rejected"
+    return "error"
+
+
+class QueryService:
+    """Session-backed web query service, internal caller supplies trusted channel."""
+
+    def __init__(
+        self,
+        db: Database,
+        registry: TrustedCatalogRegistry,
+        clock: Clock = SYSTEM_CLOCK,
+        publisher: FileCatalogPublisher | None = None,
+    ) -> None:
+        self.db, self.registry, self.clock = db, registry, clock
+        self.publisher = publisher
+        self._active: dict[tuple[UUID, UUID], _Active] = {}
+        self._rates: dict[tuple[UUID, UUID], deque[float]] = {}
+        self._lock = asyncio.Lock()
+
+    async def _admit(self, p: Principal, query: UUID) -> _Active:
+        async with self._lock:
+            now = time.monotonic()
+            member = (p.tenant_id, p.user_id)
+            if len(self._rates) >= 10_000 and member not in self._rates:
+                for key in list(self._rates):
+                    if not self._rates[key] or self._rates[key][-1] < now - 60:
+                        self._rates.pop(key)
+                if len(self._rates) >= 10_000:
+                    raise GatewayError("engine_busy", "query admission full")
+            rate = self._rates.setdefault(member, deque())
+            while rate and rate[0] <= now - 60:
+                rate.popleft()
+            if len(rate) >= 60:
+                raise GatewayError("too_many_requests", "query rate limit")
+            rate.append(now)
+            if (
+                sum(t == p.tenant_id and a.user == p.user_id for (t, _), a in self._active.items())
+                >= 2
+            ):
+                raise GatewayError("engine_busy", "member query limit")
+            key = (p.tenant_id, query)
+            if key in self._active:
+                raise GatewayError("engine_busy", "query already active")
+            active = _Active(p.user_id)
+            self._active[key] = active
+            return active
+
+    async def cancel(self, p: Principal, query_id: UUID) -> bool:
+        async with self._lock:
+            key = (p.tenant_id, query_id)
+            active = self._active.get(key)
+            if active is None or active.user != p.user_id or active.canceled:
+                return False
+            active.canceled = True
+        await self.registry.runtime.engine.cancel(p.tenant_id, query_id)
+        return True
+
+    async def execute(
+        self,
+        p: Principal,
+        sql: str,
+        request_id: UUID,
+        *,
+        channel: str = "sql",
+        limits: QueryLimits = QueryLimits(),
+        query_id: UUID | None = None,
+        turn_id: UUID | None = None,
+        visible_sets: Mapping[tuple[str, str], VisibleSet] | None = None,
+    ) -> QueryResult:
+        start = time.monotonic()
+        qid = query_id or uuid4()
+        when = self.clock.now()
+        if channel not in _LIMITS:
+            raise GatewayError("policy_error", "invalid query channel")
+        record = AccessRecord(
+            p.tenant_id,
+            p.user_id,
+            p.name,
+            request_id,
+            qid,
+            when,
+            0,
+            sql,
+            channel=channel,
+            origin=_ORIGINS[channel],
+            turn_id=turn_id,
+        )
+        active = None
+        plan: Rewritten | None = None
+        snapshot = None
+        mounted = None
+        result = None
+        failure = None
+        try:
+            active = await self._admit(p, qid)
+            async with self.db.in_tenant(p.tenant_id) as tx:
+                await _active_session(tx, p, channel)
+                snapshot = await load_snapshot_tx(tx, p.tenant_id, p.user_id, channel)
+                record = replace(
+                    record,
+                    authz_version=snapshot.principal.authz_version,
+                    policy_version=snapshot.principal.policy_version,
+                )
+                raw = await tx.fetchval("SELECT query_limits::text FROM df.tenant_settings")
+                max_rows, timeout, max_bytes = _normalized_limits(
+                    channel, limits, json.loads(raw) if raw else {}
+                )
+                if channel == "web":
+                    _preview_sql(sql)
+                    max_rows = min(max_rows, 20)
+                if channel == "agent" and len(sql) > 20_000:
+                    raise GatewayError("input_too_large", "SQL too long")
+                expanded, refs = await expand_results(
+                    tx, sql, p.tenant_id, p.user_id, turn_id, channel
+                )
+                if self.publisher is not None:
+                    await self.publisher.refresh(tx, p.tenant_id, snapshot)
+                mounted = self.registry.snapshot(p.tenant_id)
+                catalog = await _current_catalog(tx, snapshot, mounted)
+                record = replace(record, result_refs=refs)
+            plan = rewrite(
+                expanded,
+                catalog,
+                snapshot.principal,
+                snapshot.grants,
+                when,
+                max_rows=max_rows,
+                visible_sets=visible_sets,
+            )
+            datasets, columns, grants, filters, applied = _details(
+                plan, catalog, snapshot, when, visible_sets
+            )
+            record = replace(
+                record,
+                rewritten_hash=sql_hash(plan.sql),
+                datasets=datasets,
+                columns=columns,
+                grants=grants,
+                row_filters=filters,
+            )
+            if active.canceled:
+                raise QueryCanceled("query canceled")
+            rows = await self.registry.runtime.engine.query(
+                QueryContext(p.tenant_id, mounted.generation, qid),
+                plan.sql,
+                plan.parameters,
+                max_rows=plan.max_rows,
+                timeout_s=timeout,
+                max_bytes=max_bytes,
+                visible=tuple(
+                    TemporaryVisible(rel.name, rel.keys) for rel in plan.visible_relations
+                ),
+                files=tuple(
+                    binding
+                    for key in plan.datasets
+                    if (binding := mounted.entries[key].file) is not None
+                ),
+            )
+            if active.canceled:
+                raise QueryCanceled("query canceled")
+            result = self._make_result(qid, rows, applied, start, plan.output_masks)
+            record = replace(
+                record,
+                status="ok",
+                rows=len(rows.rows),
+                bytes=rows.bytes_returned,
+                truncated_by=rows.truncated_by,
+            )
+        except asyncio.CancelledError:
+            failure = GatewayError("query_canceled", "query canceled")
+            record = replace(record, status="cancelled", error_code=failure.code)
+        except Exception as exc:
+            code = _error_code(exc)
+            failure = GatewayError(code, code)
+            record = replace(record, status=_status(code), error_code=code)
+        finally:
+            if active is not None:
+                async with self._lock:
+                    self._active.pop((p.tenant_id, qid), None)
+        record = replace(record, duration_ms=int((time.monotonic() - start) * 1000))
+        try:
+            async with self.db.in_tenant(p.tenant_id) as tx:
+                if (
+                    result is not None
+                    and plan is not None
+                    and snapshot is not None
+                    and mounted is not None
+                    and failure is None
+                ):
+                    current = await tx.fetchrow(
+                        "SELECT policy_version,org_authz_version,status FROM df.tenants "
+                        "WHERE id=$1 FOR SHARE",
+                        p.tenant_id,
+                    )
+                    final_catalog = await _current_catalog(tx, snapshot, mounted)
+                    try:
+                        await _active_session(tx, p, channel, lock_session=True)
+                    except GatewayError as exc:
+                        result = None
+                        failure = GatewayError(exc.code, exc.code)
+                    if (
+                        current is None
+                        or current["status"] != "active"
+                        or current["policy_version"] != snapshot.principal.policy_version
+                        or current["org_authz_version"] != snapshot.principal.authz_version
+                        or not self.registry.current(p.tenant_id, mounted.generation)
+                        or not all(key in final_catalog for key in plan.datasets)
+                    ):
+                        result = None
+                        failure = GatewayError("permission_denied", "authorization changed")
+                    if failure is not None:
+                        record = replace(
+                            record,
+                            status=_status(failure.code),
+                            error_code=failure.code,
+                            rows=0,
+                            bytes=0,
+                            truncated_by=None,
+                        )
+                await append_access(tx, record)
+        except Exception:
+            raise GatewayError("audit_unavailable", "audit unavailable") from None
+        if failure is not None:
+            raise failure
+        if result is None:
+            raise GatewayError("internal_error", "query result unavailable")
+        return result
+
+    @staticmethod
+    def _make_result(
+        qid: UUID,
+        rows: QueryRows,
+        applied: dict[str, Any],
+        start: float,
+        masks: tuple[bool, ...] = (),
+    ) -> QueryResult:
+        # Until output lineage mapping is complete, mark conservatively when any
+        # masked input exists rather than under-reporting derived masked values.
+        masked = any(d["masked_columns"] for d in applied["datasets"])
+        flags = masks if len(masks) == len(rows.columns) else (masked,) * len(rows.columns)
+        columns = tuple(
+            {"name": name, "type": type_name, "masked": flag}
+            for name, type_name, flag in zip(rows.columns, rows.types, flags, strict=True)
+        )
+        return QueryResult(
+            qid,
+            columns,
+            rows.rows,
+            len(rows.rows),
+            rows.truncated,
+            rows.truncated_by,
+            int((time.monotonic() - start) * 1000),
+            applied,
+        )

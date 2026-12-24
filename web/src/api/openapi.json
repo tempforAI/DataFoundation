@@ -1,6 +1,58 @@
 {
   "components": {
     "schemas": {
+      "AppliedDataset": {
+        "properties": {
+          "masked_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Masked Columns",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "row_filtered": {
+            "title": "Row Filtered",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "row_filtered",
+          "masked_columns"
+        ],
+        "title": "AppliedDataset",
+        "type": "object"
+      },
+      "AppliedFilters": {
+        "properties": {
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/AppliedDataset"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "filtered": {
+            "title": "Filtered",
+            "type": "boolean"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "filtered",
+          "summary",
+          "datasets"
+        ],
+        "title": "AppliedFilters",
+        "type": "object"
+      },
       "AttributeInput": {
         "additionalProperties": false,
         "properties": {
@@ -210,6 +262,153 @@
         "title": "FeatureInput",
         "type": "object"
       },
+      "FileVersionResponse": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "encoding": {
+            "title": "Encoding",
+            "type": "string"
+          },
+          "encoding_confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encoding Confidence"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "error_details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Details"
+          },
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "options": {
+            "additionalProperties": true,
+            "title": "Options",
+            "type": "object"
+          },
+          "original_deleted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Deleted At"
+          },
+          "parsed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parsed At"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "sheets": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Sheets",
+            "type": "array"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source_id",
+          "file_name",
+          "size_bytes",
+          "sha256",
+          "format",
+          "encoding",
+          "encoding_confidence",
+          "options",
+          "sheets",
+          "status",
+          "error_code",
+          "error_details",
+          "job_id",
+          "original_deleted_at",
+          "created_at",
+          "parsed_at"
+        ],
+        "title": "FileVersionResponse",
+        "type": "object"
+      },
       "GrantInput": {
         "additionalProperties": false,
         "properties": {
@@ -335,6 +534,154 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HistoryItem": {
+        "properties": {
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "query_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query Id"
+          },
+          "rows_returned": {
+            "title": "Rows Returned",
+            "type": "integer"
+          },
+          "sql_preview": {
+            "title": "Sql Preview",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query_id",
+          "occurred_at",
+          "duration_ms",
+          "status",
+          "error_code",
+          "sql_preview",
+          "rows_returned"
+        ],
+        "title": "HistoryItem",
+        "type": "object"
+      },
+      "HistoryResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "HistoryResponse",
+        "type": "object"
+      },
+      "JobResponse": {
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "JobResponse",
+        "type": "object"
+      },
+      "LandBody": {
+        "additionalProperties": false,
+        "properties": {
+          "sheets": {
+            "items": {
+              "$ref": "#/components/schemas/SheetChoice"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Sheets",
+            "type": "array"
+          },
+          "write_mode": {
+            "default": "replace",
+            "enum": [
+              "replace",
+              "append"
+            ],
+            "title": "Write Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sheets"
+        ],
+        "title": "LandBody",
+        "type": "object"
+      },
+      "LimitsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "max_rows": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Rows"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "maximum": 30.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
+          }
+        },
+        "title": "LimitsInput",
         "type": "object"
       },
       "Me": {
@@ -696,6 +1043,206 @@
         "title": "MeZens",
         "type": "object"
       },
+      "Options": {
+        "additionalProperties": false,
+        "properties": {
+          "column_overrides": {
+            "additionalProperties": true,
+            "title": "Column Overrides",
+            "type": "object"
+          },
+          "delimiter": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              ",",
+              ";",
+              "\t",
+              "|"
+            ],
+            "title": "Delimiter",
+            "type": "string"
+          },
+          "encoding": {
+            "default": "auto",
+            "title": "Encoding",
+            "type": "string"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "enum": [
+                  "csv",
+                  "xlsx"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
+          },
+          "header": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auto",
+                  "true",
+                  "false"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              }
+            ],
+            "default": "auto",
+            "title": "Header"
+          },
+          "sheets": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Sheets",
+            "type": "array"
+          },
+          "skip_rows": {
+            "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Skip Rows",
+            "type": "integer"
+          },
+          "write_mode": {
+            "default": "replace",
+            "enum": [
+              "replace",
+              "append"
+            ],
+            "title": "Write Mode",
+            "type": "string"
+          }
+        },
+        "title": "Options",
+        "type": "object"
+      },
+      "QueryColumn": {
+        "properties": {
+          "masked": {
+            "title": "Masked",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "masked"
+        ],
+        "title": "QueryColumn",
+        "type": "object"
+      },
+      "QueryInput": {
+        "additionalProperties": false,
+        "properties": {
+          "context": {
+            "enum": [
+              "console",
+              "dataset_sample"
+            ],
+            "title": "Context",
+            "type": "string"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/LimitsInput"
+          },
+          "sql": {
+            "title": "Sql",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sql",
+          "context"
+        ],
+        "title": "QueryInput",
+        "type": "object"
+      },
+      "QueryResponse": {
+        "properties": {
+          "applied": {
+            "$ref": "#/components/schemas/AppliedFilters"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/QueryColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "query_id": {
+            "format": "uuid",
+            "title": "Query Id",
+            "type": "string"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "truncated_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "rows",
+                  "bytes"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated By"
+          }
+        },
+        "required": [
+          "query_id",
+          "columns",
+          "rows",
+          "row_count",
+          "truncated",
+          "truncated_by",
+          "elapsed_ms",
+          "applied"
+        ],
+        "title": "QueryResponse",
+        "type": "object"
+      },
       "Ref": {
         "additionalProperties": false,
         "properties": {
@@ -719,6 +1266,19 @@
           "type"
         ],
         "title": "Ref",
+        "type": "object"
+      },
+      "ReparseBody": {
+        "additionalProperties": false,
+        "properties": {
+          "options": {
+            "$ref": "#/components/schemas/Options"
+          }
+        },
+        "required": [
+          "options"
+        ],
+        "title": "ReparseBody",
         "type": "object"
       },
       "ResourceInput": {
@@ -777,6 +1337,32 @@
         "title": "SelfExplainInput",
         "type": "object"
       },
+      "SheetChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "column_overrides": {
+            "additionalProperties": true,
+            "title": "Column Overrides",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "table_name": {
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Table Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "table_name"
+        ],
+        "title": "SheetChoice",
+        "type": "object"
+      },
       "SubjectInput": {
         "additionalProperties": false,
         "properties": {
@@ -795,6 +1381,26 @@
           "id"
         ],
         "title": "SubjectInput",
+        "type": "object"
+      },
+      "UploadResponse": {
+        "properties": {
+          "file_version_id": {
+            "format": "uuid",
+            "title": "File Version Id",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "file_version_id"
+        ],
+        "title": "UploadResponse",
         "type": "object"
       },
       "ValidationError": {
@@ -937,6 +1543,146 @@
         "tags": [
           "policy"
         ]
+      }
+    },
+    "/api/v1/file-versions/{id}": {
+      "get": {
+        "operationId": "view_api_v1_file_versions__id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "View"
+      }
+    },
+    "/api/v1/file-versions/{id}/land": {
+      "post": {
+        "operationId": "land_api_v1_file_versions__id__land_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LandBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Land"
+      }
+    },
+    "/api/v1/file-versions/{id}/reparse": {
+      "post": {
+        "operationId": "reparse_api_v1_file_versions__id__reparse_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReparseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reparse"
       }
     },
     "/api/v1/grants": {
@@ -1456,6 +2202,194 @@
         "tags": [
           "policy"
         ]
+      }
+    },
+    "/api/v1/queries": {
+      "post": {
+        "operationId": "execute_query_api_v1_queries_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Execute Query"
+      }
+    },
+    "/api/v1/queries/history": {
+      "get": {
+        "operationId": "query_history_api_v1_queries_history_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Query History"
+      }
+    },
+    "/api/v1/queries/{query_id}/cancel": {
+      "post": {
+        "operationId": "cancel_query_api_v1_queries__query_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Query Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Query"
+      }
+    },
+    "/api/v1/sources/{id}/files": {
+      "post": {
+        "operationId": "upload_api_v1_sources__id__files_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "options": {
+                    "description": "JSON file parsing options",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload"
       }
     },
     "/api/v1/user-attributes": {

@@ -644,3 +644,44 @@ def test_required_left_inner_on_and_outer_on_not_sufficient(con: duckdb.DuckDBPy
     assert con.execute(plan.sql, dict(plan.parameters)).fetchall() == [(1,)]
     with pytest.raises(GatewayError, match="required_filter_missing"):
         rewrite(sql.replace("JOIN", "LEFT JOIN"), restricted, P, GRANTS, NOW)
+
+
+@pytest.mark.security
+@pytest.mark.req("07:E-01")
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        ("SELECT id,phone,amount FROM sales.orders", (False, True, False)),
+        ("SELECT id+1 AS id2,lower(phone) AS p FROM sales.orders", (False, True)),
+        ("WITH x AS (SELECT id,phone FROM sales.orders) SELECT id,phone FROM x", (False, True)),
+        (
+            "SELECT id AS x FROM sales.orders UNION ALL "
+            "SELECT length(phone) AS x FROM sales.orders",
+            (True,),
+        ),
+        ("SELECT count(*) AS n,sum(amount) AS total FROM sales.orders", (False, False)),
+        ("SELECT id AS x,phone AS x FROM sales.orders", (False, True)),
+        (
+            "SELECT id,(SELECT max(phone) FROM sales.orders) AS probe FROM sales.orders",
+            (False, True),
+        ),
+    ],
+)
+def test_precise_output_mask_lineage(sql: str, expected: tuple[bool, ...]) -> None:
+    plan = rewrite(sql, CATALOG, P, GRANTS, NOW)
+    assert plan.output_masks == expected
+    assert all(column != "secret" for _, column, _ in plan.referenced_columns)
+
+
+@pytest.mark.security
+@pytest.mark.req("07:E-01")
+def test_audited_references_include_filter_and_hide_unreferenced_columns() -> None:
+    plan = rewrite("SELECT id FROM sales.orders WHERE amount>10", CATALOG, P, GRANTS, NOW)
+    assert plan.referenced_columns == (
+        ("sales.orders", "amount", "visible"),
+        ("sales.orders", "id", "visible"),
+    )
+    assert (
+        rewrite("SELECT count(*) FROM sales.orders", CATALOG, P, GRANTS, NOW).referenced_columns
+        == ()
+    )

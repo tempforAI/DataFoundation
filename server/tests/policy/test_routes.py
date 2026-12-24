@@ -10,7 +10,8 @@ from datafoundation.config import Role, load_settings
 from datafoundation.policy.decision import PolicyError
 from datafoundation.policy.explain import decide_with_visibility, explain_result
 from datafoundation.policy.repository import Snapshot, load_app_snapshot
-from datafoundation.policy.routes import _csv_value, _error, _filter_columns
+from datafoundation.policy.route_context import _error
+from datafoundation.policy.routes import _csv_value, _filter_columns
 from datafoundation.store import Database
 from datafoundation.store.db import Row
 from datafoundation.tenancy.features import FEATURE_SET
@@ -71,6 +72,8 @@ class RouteTx(AttrTx):
         if "SELECT doc FROM df.zens_ontology_cache" in sql:
             return None
         result = await super().fetchval(sql, *args)
+        if "UPDATE df.tenants" in sql and self.tenant is not None:
+            self.tenant = dict(self.tenant, policy_version=self.version)
         if self.grant and ("INSERT INTO df.grants" in sql or "UPDATE df.grants" in sql):
             self.grant.update(created_by=U, created_at=NOW, updated_at=NOW)
         return result

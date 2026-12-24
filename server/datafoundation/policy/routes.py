@@ -13,11 +13,10 @@ from typing import cast
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
 from datafoundation.api.errors import ApiError
 from datafoundation.api.routes import API_PREFIX, LOGIN, RouteSpec, current_principal, page_route
-from datafoundation.audit.oplog import Actor, record
 from datafoundation.policy.attributes import (
     AttributeDefinition,
     delete_attribute,
@@ -25,45 +24,34 @@ from datafoundation.policy.attributes import (
     set_attribute_values,
 )
 from datafoundation.policy.catalog import permission_catalog
-from datafoundation.policy.decision import Grant, PolicyError, VisibleSet
+from datafoundation.policy.decision import Grant, PolicyError
 from datafoundation.policy.explain import (
-    VisibilityProvider,
     dataset_for,
-    decide_with_visibility,
-    explain_result,
 )
-from datafoundation.policy.meta import MetaDenied
+from datafoundation.policy.permission_routes import register_permission_routes
 from datafoundation.policy.repository import (
     Snapshot,
     _ancestors,
     _attrs,
     _grant,
     _json,
-    load_app_snapshot,
-    load_snapshot,
     load_snapshot_tx,
 )
+from datafoundation.policy.route_context import Body, _as_list, _db, _error, _now, _snapshot
 from datafoundation.policy.service import (
-    PolicyConflict,
     _resource_exists,
     _subject_exists,
     delete_grant,
     save_grant,
     set_role_features,
 )
-from datafoundation.store import Database, Tx
+from datafoundation.store import Tx
 from datafoundation.store.db import Row
 from datafoundation.tenancy.features import FEATURES
 
 router = APIRouter(prefix=API_PREFIX, tags=["policy"])
 _READ = RouteSpec(feature="df.policy.manage", mutating=False)
 _WRITE = RouteSpec(feature="df.policy.manage", mutating=True)
-_AUDIT = RouteSpec(feature="df.audit.view", mutating=True)
-_SELF = RouteSpec(login_only=True, mutating=True)
-
-
-class Body(BaseModel):
-    model_config = ConfigDict(extra="forbid")
 
 
 class Ref(Body):
@@ -112,77 +100,6 @@ class AttributePatch(Body):
 
 class ValuesInput(Body):
     value_list: tuple[object, ...] = Field(min_length=1, max_length=100)
-
-
-class SubjectInput(Body):
-    type: str
-    id: UUID
-
-
-class ResourceInput(Body):
-    type: str
-    id: UUID | None = None
-    name: str | None = None
-
-
-class ExplainInput(Body):
-    subject: SubjectInput
-    resource: ResourceInput
-    action: str = "query"
-    channel: str = "web"
-    at: datetime | None = None
-
-
-class SelfExplainInput(Body):
-    dataset: str
-    channel: str = "web"
-
-
-def _db(request: Request) -> Database:
-    return cast(Database, request.app.state.db)
-
-
-def _now(request: Request) -> datetime:
-    return cast(datetime, request.app.state.clock.now())
-
-
-def _provider(request: Request) -> VisibilityProvider | None:
-    return cast(VisibilityProvider | None, getattr(request.app.state, "policy_visibility", None))
-
-
-def _error(exc: PolicyError, default: str = "policy_error") -> ApiError:
-    code = str(exc)
-    if isinstance(exc, PolicyConflict):
-        return ApiError("version_conflict")
-    if isinstance(exc, MetaDenied):
-        if code.startswith("grant_exceeds_own"):
-            return ApiError("grant_exceeds_own", details={"exceeds": code.partition(":")[2]})
-        return ApiError(
-            "self_grant_forbidden" if code == "self_grant_forbidden" else "permission_denied"
-        )
-    if code in {"dataset_not_found", "attribute_in_use", "zens_unavailable"}:
-        return ApiError(code)
-    if code in {"member unavailable", "app unavailable"}:
-        return ApiError("subject_not_found")
-    if code == "organization unavailable":
-        return ApiError("zens_unavailable")
-    if default == "grant_invalid":
-        return ApiError(
-            default,
-            details={
-                "problems": [{"path": "grant", "code": "bad_filter", "message": "授权规格不合法"}]
-            },
-        )
-    return ApiError(default)
-
-
-async def _snapshot(request: Request, channel: str = "web") -> Snapshot:
-    p = current_principal(request)
-    age = min(900, int(request.app.state.settings.org_max_stale_seconds))
-    try:
-        return await load_snapshot(_db(request), p.tenant_id, p.user_id, channel, stale_seconds=age)
-    except PolicyError as exc:
-        raise _error(exc) from None
 
 
 def _filter_columns(node: object, names: Mapping[str, str], depth: int = 1) -> object:
@@ -524,12 +441,6 @@ async def attribute_delete(request: Request, aid: UUID) -> Response:
     return Response(status_code=204)
 
 
-def _as_list(value: object) -> list[object]:
-    if value is None:
-        return []
-    return list(value) if isinstance(value, tuple) else [value]
-
-
 async def _value_rows(
     request: Request,
     aid: UUID,
@@ -705,92 +616,4 @@ async def attribute_import(request: Request, aid: UUID) -> dict[str, object]:
     return {"imported": len(values), "users": len(values)}
 
 
-@page_route(router, "POST", "/policy/explain", spec=_AUDIT)
-async def policy_explain(request: Request, body: ExplainInput) -> Mapping[str, object]:
-    actor = current_principal(request)
-    if body.resource.type != "dataset":
-        raise ApiError("resource_not_found")
-    at = body.at or _now(request)
-    if at.tzinfo is None:
-        raise ApiError("validation_failed")
-    try:
-        if body.subject.type == "member":
-            snap = await load_snapshot(_db(request), actor.tenant_id, body.subject.id, body.channel)
-        elif body.subject.type == "app":
-            snap = await load_app_snapshot(_db(request), actor.tenant_id, body.subject.id)
-        else:
-            raise ApiError("subject_not_found")
-        ref = str(body.resource.id) if body.resource.id else body.resource.name or ""
-        ds = dataset_for(snap, ref)
-        decision = await decide_with_visibility(snap, ds, body.action, at, _provider(request))
-        result = explain_result(snap, ds, decision, privileged=True)
-    except PolicyError as exc:
-        if str(exc) == "dataset_not_found":
-            raise ApiError("resource_not_found") from None
-        raise _error(exc) from None
-    async with _db(request).in_tenant(actor.tenant_id) as tx:
-        await record(
-            tx,
-            tenant_id=actor.tenant_id,
-            action="policy.explain",
-            actor=Actor("member", str(actor.user_id)),
-            target_type=body.subject.type,
-            target_id=str(body.subject.id),
-            detail={"dataset": str(ds.id)},
-        )
-    return result
-
-
-@page_route(router, "POST", "/me/permissions/explain", spec=_SELF)
-async def self_explain(request: Request, body: SelfExplainInput) -> Mapping[str, object]:
-    snap = await _snapshot(request, body.channel)
-    try:
-        ds = dataset_for(snap, body.dataset)
-        decision = await decide_with_visibility(
-            snap, ds, "query", _now(request), _provider(request)
-        )
-        if not decision.allowed:
-            raise ApiError("dataset_not_found")
-        return explain_result(snap, ds, decision, privileged=False)
-    except PolicyError as exc:
-        raise _error(exc) from None
-
-
-@page_route(router, "GET", "/me/permissions", spec=LOGIN)
-async def self_permissions(
-    request: Request,
-    q: str = "",
-    limit: int = Query(50, ge=1, le=100),
-    offset: int = Query(0, ge=0),
-) -> dict[str, object]:
-    p = current_principal(request)
-    snap = await _snapshot(request)
-    items = []
-    memo: dict[tuple[str, str], VisibleSet] = {}
-    try:
-        for ds in snap.datasets:
-            full = f"{ds.space}.{ds.name}"
-            if q.lower() not in full.lower():
-                continue
-            decision = await decide_with_visibility(
-                snap, ds, "discover", _now(request), _provider(request), memo
-            )
-            if not decision.allowed:
-                continue
-            actions = []
-            for action in ("discover", "query", "export", "write", "manage"):
-                result = await decide_with_visibility(
-                    snap, ds, action, _now(request), _provider(request), memo
-                )
-                if result.allowed:
-                    actions.append(action)
-            items.append({"id": ds.id, "full_name": full, "label": "", "actions": actions})
-    except PolicyError as exc:
-        raise _error(exc) from None
-    return {
-        "features": sorted(p.features),
-        "attributes": [
-            {"key": k, "label": k, "values": _as_list(v)} for k, v in snap.principal.attrs.items()
-        ],
-        "datasets": {"items": items[offset : offset + limit], "total": len(items)},
-    }
+register_permission_routes(router)

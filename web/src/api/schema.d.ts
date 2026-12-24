@@ -1,4 +1,4 @@
-// 由 gen-api 生成,勿手改。输入 src/api/openapi.json 的 SHA-256:97e6dda6ed9ba4b8186ccde51c08920ff94054e33026a8eb61adebc2235988de
+// 由 gen-api 生成,勿手改。输入 src/api/openapi.json 的 SHA-256:c401693f4015629b33b19e3cbf4b9ee5cc219cce73916dd5daec0fe5861370ee
 export interface paths {
     "/api/v1/feature-grants": {
         parameters: {
@@ -28,6 +28,57 @@ export interface paths {
         /** Feature Set */
         put: operations["feature_set_api_v1_feature_grants__role_key__put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/file-versions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** View */
+        get: operations["view_api_v1_file_versions__id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/file-versions/{id}/land": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Land */
+        post: operations["land_api_v1_file_versions__id__land_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/file-versions/{id}/reparse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reparse */
+        post: operations["reparse_api_v1_file_versions__id__reparse_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -156,6 +207,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Execute Query */
+        post: operations["execute_query_api_v1_queries_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queries/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Query History */
+        get: operations["query_history_api_v1_queries_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queries/{query_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Query */
+        post: operations["cancel_query_api_v1_queries__query_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload */
+        post: operations["upload_api_v1_sources__id__files_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/user-attributes": {
         parameters: {
             query?: never;
@@ -248,6 +367,24 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AppliedDataset */
+        AppliedDataset: {
+            /** Masked Columns */
+            masked_columns: string[];
+            /** Name */
+            name: string;
+            /** Row Filtered */
+            row_filtered: boolean;
+        };
+        /** AppliedFilters */
+        AppliedFilters: {
+            /** Datasets */
+            datasets: components["schemas"]["AppliedDataset"][];
+            /** Filtered */
+            filtered: boolean;
+            /** Summary */
+            summary: string;
+        };
         /** AttributeInput */
         AttributeInput: {
             /** Dept Map */
@@ -319,6 +456,58 @@ export interface components {
             /** Features */
             features: string[];
         };
+        /** FileVersionResponse */
+        FileVersionResponse: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Encoding */
+            encoding: string;
+            /** Encoding Confidence */
+            encoding_confidence: number | null;
+            /** Error Code */
+            error_code: string;
+            /** Error Details */
+            error_details: {
+                [key: string]: unknown;
+            } | null;
+            /** File Name */
+            file_name: string;
+            /** Format */
+            format: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Job Id */
+            job_id: string | null;
+            /** Options */
+            options: {
+                [key: string]: unknown;
+            };
+            /** Original Deleted At */
+            original_deleted_at: string | null;
+            /** Parsed At */
+            parsed_at: string | null;
+            /** Sha256 */
+            sha256: string;
+            /** Sheets */
+            sheets: {
+                [key: string]: unknown;
+            }[];
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            /** Status */
+            status: string;
+        };
         /** GrantInput */
         GrantInput: {
             /** Actions */
@@ -356,6 +545,59 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HistoryItem */
+        HistoryItem: {
+            /** Duration Ms */
+            duration_ms: number;
+            /** Error Code */
+            error_code: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Query Id */
+            query_id: string | null;
+            /** Rows Returned */
+            rows_returned: number;
+            /** Sql Preview */
+            sql_preview: string;
+            /** Status */
+            status: string;
+        };
+        /** HistoryResponse */
+        HistoryResponse: {
+            /** Items */
+            items: components["schemas"]["HistoryItem"][];
+            /** Total */
+            total: number;
+        };
+        /** JobResponse */
+        JobResponse: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+        };
+        /** LandBody */
+        LandBody: {
+            /** Sheets */
+            sheets: components["schemas"]["SheetChoice"][];
+            /**
+             * Write Mode
+             * @default replace
+             * @enum {string}
+             */
+            write_mode: "replace" | "append";
+        };
+        /** LimitsInput */
+        LimitsInput: {
+            /** Max Rows */
+            max_rows?: number | null;
+            /** Timeout Seconds */
+            timeout_seconds?: number | null;
         };
         /** Me */
         Me: {
@@ -495,12 +737,95 @@ export interface components {
             /** Web Url */
             web_url: string;
         };
+        /** Options */
+        Options: {
+            /** Column Overrides */
+            column_overrides?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Delimiter
+             * @default auto
+             * @enum {string}
+             */
+            delimiter: "auto" | "," | ";" | "\t" | "|";
+            /**
+             * Encoding
+             * @default auto
+             */
+            encoding: string;
+            /** Format */
+            format?: ("csv" | "xlsx") | null;
+            /**
+             * Header
+             * @default auto
+             */
+            header: ("auto" | "true" | "false") | boolean;
+            /** Sheets */
+            sheets?: string[];
+            /**
+             * Skip Rows
+             * @default 0
+             */
+            skip_rows: number;
+            /**
+             * Write Mode
+             * @default replace
+             * @enum {string}
+             */
+            write_mode: "replace" | "append";
+        };
+        /** QueryColumn */
+        QueryColumn: {
+            /** Masked */
+            masked: boolean;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+        };
+        /** QueryInput */
+        QueryInput: {
+            /**
+             * Context
+             * @enum {string}
+             */
+            context: "console" | "dataset_sample";
+            limits?: components["schemas"]["LimitsInput"];
+            /** Sql */
+            sql: string;
+        };
+        /** QueryResponse */
+        QueryResponse: {
+            applied: components["schemas"]["AppliedFilters"];
+            /** Columns */
+            columns: components["schemas"]["QueryColumn"][];
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /**
+             * Query Id
+             * Format: uuid
+             */
+            query_id: string;
+            /** Row Count */
+            row_count: number;
+            /** Rows */
+            rows: unknown[][];
+            /** Truncated */
+            truncated: boolean;
+            /** Truncated By */
+            truncated_by: ("rows" | "bytes") | null;
+        };
         /** Ref */
         Ref: {
             /** Ref */
             ref?: string | null;
             /** Type */
             type: string;
+        };
+        /** ReparseBody */
+        ReparseBody: {
+            options: components["schemas"]["Options"];
         };
         /** ResourceInput */
         ResourceInput: {
@@ -521,6 +846,17 @@ export interface components {
             /** Dataset */
             dataset: string;
         };
+        /** SheetChoice */
+        SheetChoice: {
+            /** Column Overrides */
+            column_overrides?: {
+                [key: string]: unknown;
+            };
+            /** Name */
+            name: string;
+            /** Table Name */
+            table_name: string;
+        };
         /** SubjectInput */
         SubjectInput: {
             /**
@@ -530,6 +866,19 @@ export interface components {
             id: string;
             /** Type */
             type: string;
+        };
+        /** UploadResponse */
+        UploadResponse: {
+            /**
+             * File Version Id
+             * Format: uuid
+             */
+            file_version_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -604,6 +953,107 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    view_api_v1_file_versions__id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileVersionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    land_api_v1_file_versions__id__land_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LandBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reparse_api_v1_file_versions__id__reparse_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReparseBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobResponse"];
                 };
             };
             /** @description Validation Error */
@@ -926,6 +1376,140 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    execute_query_api_v1_queries_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QueryInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    query_history_api_v1_queries_history_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_query_api_v1_queries__query_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                query_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_api_v1_sources__id__files_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                    /** @description JSON file parsing options */
+                    options?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadResponse"];
                 };
             };
             /** @description Validation Error */

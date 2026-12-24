@@ -85,7 +85,12 @@ async def decide_with_visibility(
                         sets[obj, match] = VisibleSet(unrestricted, rows, hidden)
         except Exception as exc:
             # No remote error or identifying value is exposed to callers.
-            raise PolicyError("zens_unavailable") from exc
+            code = (
+                "inherit_set_too_large"
+                if getattr(exc, "code", None) == "inherit_set_too_large"
+                else "zens_unavailable"
+            )
+            raise PolicyError(code) from exc
     return decide(p, ds, action, snapshot.grants, now, visible_sets=sets)
 
 

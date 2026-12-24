@@ -31,7 +31,14 @@ def test_live_policy_visibility_binding_and_redaction(migrated_db: MetaDb) -> No
     app = create_app(settings, db, StaticReadiness())
     client = Client(app, loop)
     wire = VisibilityWire()
-    service = BridgeRuntime(db, settings, app, paired_fixture(wire.setup, wire.setup.client))
+    clock = [0.0]
+    service = BridgeRuntime(
+        db,
+        settings,
+        app,
+        paired_fixture(wire.setup, wire.setup.client),
+        visibility_now=lambda: clock[0],
+    )
 
     async def seed() -> tuple[Member, Member, Member]:
         tenant, other = await new_tenant(db), await new_tenant(db)
@@ -111,6 +118,7 @@ def test_live_policy_visibility_binding_and_redaction(migrated_db: MetaDb) -> No
         )
         assert wire.calls == before
         wire.version = 5
+        clock[0] += 61
         response = client.post("/api/v1/me/permissions/explain", json=self_body, **_auth(member))
         assert response.status_code == 503 and "synthetic-identity" not in response.text
         wire.version = 4

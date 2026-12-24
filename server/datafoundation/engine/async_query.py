@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
@@ -18,7 +18,9 @@ from uuid import UUID
 
 from .cache import EngineBusy, InstanceCache
 from .factory import EngineUnavailable
+from .file_views import FileBinding
 from .query import QueryCanceled, QueryControl, QueryRows, read_bounded
+from .query_io import TemporaryVisible
 
 
 @dataclass(frozen=True)
@@ -88,10 +90,13 @@ class AsyncSnapshotEngine:
         self,
         ctx: QueryContext,
         sql: str,
-        params: Sequence[Any] = (),
+        params: Sequence[Any] | Mapping[str, Any] = (),
         *,
         max_rows: int,
         timeout_s: float,
+        visible: tuple[TemporaryVisible, ...] = (),
+        max_bytes: int | None = None,
+        files: tuple[FileBinding, ...] = (),
     ) -> QueryRows:
         self._check_process()
         key = self._key(ctx)
@@ -105,10 +110,13 @@ class AsyncSnapshotEngine:
                     ctx.tenant_id,
                     ctx.generation,
                     sql,
-                    tuple(params),
+                    dict(params) if isinstance(params, Mapping) else tuple(params),
                     max_rows=max_rows,
                     timeout_s=timeout_s,
                     control=control,
+                    visible=visible,
+                    max_bytes=max_bytes,
+                    files=files,
                 ),
             )
         except BaseException:

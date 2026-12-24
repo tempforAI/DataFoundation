@@ -7,6 +7,7 @@ import ssl
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from uuid import UUID
 
 from fastapi import FastAPI
@@ -29,6 +30,7 @@ from datafoundation.bridge.tokens import Unauthorized
 from datafoundation.bridge.visible import VisibleError, list_visible
 from datafoundation.clock import SYSTEM_CLOCK
 from datafoundation.config import Settings
+from datafoundation.policy.cache import VisibleKey, visible_cache
 from datafoundation.store import Database, StoreError
 from datafoundation.tenancy.provision import (
     Installation,
@@ -36,6 +38,10 @@ from datafoundation.tenancy.provision import (
     resume_tenant,
     suspend_tenant,
 )
+
+
+def _belongs_to_tenant(key: VisibleKey, *, tenant: UUID) -> bool:
+    return key[0] == tenant
 
 
 def make_client(settings: Settings) -> ZensClient:
@@ -93,6 +99,7 @@ class BridgeRuntime:
         paired: PairedSso | None,
         *,
         make: Callable[[Settings], ZensClient] = make_client,
+        visibility_now: Callable[[], float] = time.monotonic,
     ) -> None:
         self.db, self.settings, self.app, self.paired = db, settings, app, paired
         self._make = make
@@ -104,6 +111,9 @@ class BridgeRuntime:
         self._global_backoff_until = 0.0
         self._manifest_done = False
         self._refresh_lock = asyncio.Lock()
+        self._visible_cache = visible_cache(
+            ttl=float(settings.inherit_ttl_seconds), now=visibility_now
+        )
         # A bound, instance-local DI callback for policy; no credentials leave bridge.
         self.app.state.policy_visibility = self.get_policy_visible
         if paired is not None and paired.lookup is not None:
@@ -139,6 +149,16 @@ class BridgeRuntime:
             )
         if not active:
             raise BridgeError("zens_unavailable")
+        cache_key: VisibleKey = (
+            tenant,
+            user,
+            authz_version,
+            cached.installation.installation_id,
+            cached.installation.service_account_id,
+            self.paired.credentials[0],
+            object_key,
+            match,
+        )
         try:
             async with asyncio.timeout(5):
                 token = await cached.credentials.get()
@@ -151,6 +171,11 @@ class BridgeRuntime:
                 scope = claims.get("scope")
                 if not isinstance(scope, str) or "authz.check" not in scope.split():
                     raise BridgeError("zens_unavailable")
+                if self._tenants.get(tenant) is not cached:
+                    raise BridgeError("zens_unavailable")
+                hit = self._visible_cache.get(cache_key)
+                if hit is not None:
+                    return hit
                 result = await list_visible(
                     cached.client, token, object_key, service=True, user=user, match=match
                 )
@@ -159,9 +184,14 @@ class BridgeRuntime:
         if result.authz_version != authz_version or self._tenants.get(tenant) is not cached:
             raise BridgeError("zens_unavailable")
         values = tuple((x,) if isinstance(x, str) else x for x in result.values)
-        return result.unrestricted, values, frozenset(result.hidden_properties)
+        if len(values) > int(self.settings.inherit_max_keys):
+            raise BridgeError("inherit_set_too_large")
+        payload = result.unrestricted, values, frozenset(result.hidden_properties)
+        self._visible_cache.put(cache_key, payload, weight=max(1, len(values)))
+        return payload
 
     async def aclose(self) -> None:
+        self._visible_cache.clear()
         for value in self._tenants.values():
             await value.client.aclose()
         if self.paired is not None:
@@ -212,6 +242,7 @@ class BridgeRuntime:
                 "SELECT status,suspended_reason FROM df.tenants WHERE id=$1", tenant
             )
         if install.status != "active":
+            self._visible_cache.discard_where(partial(_belongs_to_tenant, tenant=tenant))
             existing = self._tenants.pop(tenant, None)
             if existing is not None:
                 await existing.client.aclose()
@@ -235,6 +266,7 @@ class BridgeRuntime:
             return
         cached = self._tenants.get(tenant)
         if cached is None or cached.installation != install:
+            self._visible_cache.discard_where(partial(_belongs_to_tenant, tenant=tenant))
             if cached is not None:
                 await cached.client.aclose()
             client = self._make(self.settings)
@@ -306,6 +338,7 @@ class BridgeRuntime:
             tenant = row["id"]
             if tenant in present:
                 continue
+            self._visible_cache.discard_where(partial(_belongs_to_tenant, tenant=tenant))
             existing = self._tenants.pop(tenant, None)
             if existing is not None:
                 await existing.client.aclose()

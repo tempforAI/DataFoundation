@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
+from datafoundation.clock import SYSTEM_CLOCK
+from datafoundation.policy.cache import BoundedCache, until_boundary
 from datafoundation.policy.decision import (
     ColumnSpec,
     DatasetSpec,
@@ -133,6 +136,14 @@ async def _attrs(
     return attrs
 
 
+SnapshotKey = tuple[UUID, UUID, str, int, int, str, str, UUID | None]
+SnapshotCache = BoundedCache[SnapshotKey, Snapshot]
+
+
+def new_snapshot_cache() -> SnapshotCache:
+    return BoundedCache(max_entries=5000, max_weight=250_000, ttl=600)
+
+
 async def load_snapshot(
     db: Database,
     tenant_id: UUID,
@@ -140,15 +151,13 @@ async def load_snapshot(
     channel: str,
     *,
     stale_seconds: int = 600,
+    cache: SnapshotCache | None = None,
 ) -> Snapshot:
-    """Load a member's current roles/attributes/grants and catalog; reject stale org data.
-
-    The tenant row is locked against writers which increment policy_version or
-    org_authz_version in the same transaction. The returned version is for this
-    request, not a permission to reuse decisions indefinitely.
-    """
+    """Load member state; optional process cache is checked only after current DB validation."""
     async with db.in_tenant(tenant_id) as tx:
-        return await load_snapshot_tx(tx, tenant_id, user_id, channel, stale_seconds=stale_seconds)
+        return await _load_snapshot_tx(
+            tx, tenant_id, user_id, channel, stale_seconds=stale_seconds, cache=cache
+        )
 
 
 async def load_snapshot_tx(
@@ -159,7 +168,21 @@ async def load_snapshot_tx(
     *,
     stale_seconds: int = 600,
 ) -> Snapshot:
-    """Same transaction as authorization-sensitive resource mutation."""
+    """No transaction cache: ABAC self-check must see uncommitted mutations."""
+    return await _load_snapshot_tx(
+        tx, tenant_id, user_id, channel, stale_seconds=stale_seconds, cache=None
+    )
+
+
+async def _load_snapshot_tx(
+    tx: Tx,
+    tenant_id: UUID,
+    user_id: UUID,
+    channel: str,
+    *,
+    stale_seconds: int,
+    cache: SnapshotCache | None,
+) -> Snapshot:
     if not 60 <= stale_seconds <= 900:
         raise PolicyError("invalid freshness limit")
     if channel not in {"web", "sql", "agent", "dashboard"}:
@@ -192,6 +215,21 @@ async def load_snapshot_tx(
     )
     if member is None or member["status"] != "active":
         raise PolicyError("member unavailable")
+    cache_key: SnapshotKey = (
+        tenant_id,
+        user_id,
+        channel,
+        snap["authz_version"],
+        tenant["policy_version"],
+        snap["timezone"],
+        member["identity"],
+        member["department_id"],
+    )
+    if cache is not None:
+        cached = cache.get(cache_key)
+        if cached is not None:
+            # Never let downstream code mutate a cached policy or nested JSON tree.
+            return copy.deepcopy(cached)
     departments = {
         r["id"]: r for r in await tx.fetch("SELECT id,parent_id,code FROM df.org_departments")
     }
@@ -221,7 +259,17 @@ async def load_snapshot_tx(
         policy_version=tenant["policy_version"],
         timezone=snap["timezone"],
     )
-    return await _catalog_snapshot(tx, p)
+    result = await _catalog_snapshot(tx, p)
+    if cache is not None:
+        boundary = tuple(x for g in result.grants for x in (g.valid_from, g.valid_until))
+        weight = max(1, len(result.grants) + sum(len(d.columns) + 1 for d in result.datasets))
+        cache.put(
+            cache_key,
+            copy.deepcopy(result),
+            weight=weight,
+            ttl=until_boundary(SYSTEM_CLOCK.now(), boundary),
+        )
+    return result
 
 
 async def load_app_snapshot(db: Database, tenant_id: UUID, app_id: UUID) -> Snapshot:

@@ -50,6 +50,13 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
     from datafoundation.api.app import create_app
     from datafoundation.bridge.paired_sso import PairedSso, PairedSsoError, load_paired_sso
     from datafoundation.bridge.runtime import BridgeRuntime
+    from datafoundation.engine.factory import EngineUnavailable
+    from datafoundation.gateway.assembly import (
+        QueryAssembly,
+        container_memory_mib,
+        create_query_assembly,
+    )
+    from datafoundation.startup import EXTENSION_DIR
 
     booted = await boot(env, Role.SERVER)
     logging.getLogger().setLevel(booted.settings.log_level)
@@ -58,6 +65,7 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
     embedded: asyncio.Task[None] | None = None
     bridge: BridgeRuntime | None = None
     bridge_task: asyncio.Task[None] | None = None
+    queries: QueryAssembly | None = None
     try:
         try:
             paired = await load_paired_sso(booted.db, booted.settings)
@@ -66,12 +74,22 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
         readiness = Readiness(
             booted.settings, booted.db, Role.SERVER, Path(booted.settings.data_dir)
         )
+        try:
+            queries = create_query_assembly(
+                booted.settings,
+                booted.db,
+                EXTENSION_DIR,
+                container_limit_mib=container_memory_mib(),
+            )
+        except EngineUnavailable:
+            raise StartupFailed(EXIT_CONFIG, ["query_engine_budget_unavailable"]) from None
         app = create_app(
             booted.settings,
             booted.db,
             readiness,
             sso=paired.flow if paired is not None else None,
             protocol=paired.protocol if paired is not None else None,
+            query_service=queries.service,
         )
         config = uvicorn.Config(
             app,
@@ -99,6 +117,9 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
             elif paired is not None:
                 await paired.aclose()
         finally:
+            if queries is not None:
+                if not await asyncio.to_thread(queries.close):
+                    log.error("query_engine_shutdown_incomplete")
             await booted.db.close()
 
 

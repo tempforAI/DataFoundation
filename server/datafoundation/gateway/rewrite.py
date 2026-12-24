@@ -34,6 +34,7 @@ from datafoundation.policy.decision import (
 )
 from datafoundation.policy.masking import mask_expression
 
+from .lineage import describe_lineage
 from .syntax import (
     ALLOWED_ROOTS,
     DIALECT,
@@ -66,6 +67,8 @@ class Rewritten:
     datasets: tuple[str, ...]
     parameters: Mapping[str, object] = field(repr=False)
     visible_relations: tuple[VisibleRelation, ...]
+    output_masks: tuple[bool, ...] = ()
+    referenced_columns: tuple[tuple[str, str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -142,6 +145,13 @@ def rewrite(
             raise GatewayError("cross_source_too_large", "cross-source relation exceeds bound")
         root = _qualify_columns(root, datasets)
         _required_filters(root, datasets)
+        lineage = describe_lineage(
+            root,
+            {
+                key: {c.name: ds.decision.cols[c.id] for c in ds.exposed}
+                for key, ds in datasets.items()
+            },
+        )
         expected = _rewrite_tables(root, datasets, params, visible)
         _apply_limit(root, max_rows)
         out = root.sql(dialect=DIALECT, identify=True, comments=False)
@@ -150,7 +160,15 @@ def rewrite(
         raise GatewayError("too_complex", "query nesting too deep") from None
     except PolicyError:
         raise GatewayError("policy_error", "authorization unavailable") from None
-    return Rewritten(out, max_rows, tuple(datasets), MappingProxyType(dict(params)), tuple(visible))
+    return Rewritten(
+        out,
+        max_rows,
+        tuple(datasets),
+        MappingProxyType(dict(params)),
+        tuple(visible),
+        lineage.output_masks,
+        lineage.referenced,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -226,7 +244,16 @@ def _authorize(
             for x in physical
         ):
             raise GatewayError("policy_error", "catalog mapping invalid")
-        if not (physical[0] == "lake" or physical[0].startswith("src_") or physical[0] == "memory"):
+        if not (
+            physical[0] == "lake"
+            or physical[0].startswith("src_")
+            or physical[0] == "memory"
+            or (
+                physical[0] == "temp"
+                and physical[1] == "main"
+                and physical[2] == f"snap_{ds.id.hex}"
+            )
+        ):
             raise GatewayError("policy_error", "catalog mapping invalid")
         if any(x.lower().startswith(("__", "pg_catalog", "information_schema")) for x in physical):
             raise GatewayError("policy_error", "catalog mapping invalid")
