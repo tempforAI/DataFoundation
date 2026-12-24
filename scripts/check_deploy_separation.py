@@ -30,12 +30,24 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOW_FILE = "scripts/separation-allow.json"
 BASE = "deploy/docker-compose.yml"
 TEST_DEPS = "deploy/docker-compose.test-deps.yml"
+# 与主程序 tests/deploy/check_compose_env.py 的五种叠加一致(16 §5.4)。
+ZENS_SINGLE = "deploy/docker-compose.single.yml"
+ZENS_HTTPS = "deploy/docker-compose.https.yml"
+ZENS_TEST = "deploy/docker-compose.test.yml"
+ZENS_COMBINATIONS = (
+    (BASE,),
+    (BASE, ZENS_SINGLE),
+    (BASE, ZENS_HTTPS),
+    (BASE, ZENS_SINGLE, ZENS_HTTPS),
+    (BASE, ZENS_TEST),
+)
 # 不属于正式组合的覆盖文件:测试依赖、联调与测试覆盖(SEP-3.8 只允许 DF_TEST_* 出现在这些里)。
 NON_FORMAL = re.compile(r"docker-compose\.(test|joint)[^/]*\.yml$")
 APP_SERVICES = {"df-server", "df-worker"}
@@ -82,6 +94,31 @@ def _image_allowed(image: str, allow: list[str]) -> bool:
     )
 
 
+def _positive_limit(value: object, *, memory: bool = False) -> bool:
+    """只认有限、正的限额。compose 渲染内存可能为字节数或带单位的字符串。"""
+    if value is None or isinstance(value, bool):
+        return False
+    raw = str(value).strip()
+    if memory:
+        match = re.fullmatch(r"(\d+(?:\.\d+)?)(?:[kmgtp]i?b?|b)?", raw, re.I)
+        if match is None:
+            return False
+        raw = match.group(1)
+    try:
+        amount = Decimal(raw)
+    except InvalidOperation:
+        return False
+    return amount.is_finite() and amount > 0
+
+
+def _resource_limits(service: dict[str, object]) -> dict[str, object]:
+    """部署资源的 reservations 是保留量,不是 limits;两个字段各自独立判定。"""
+    deploy = service.get("deploy")
+    resources = deploy.get("resources") if isinstance(deploy, dict) else None
+    limits = resources.get("limits") if isinstance(resources, dict) else None
+    return limits if isinstance(limits, dict) else {}
+
+
 def check_rendered(
     config: dict[str, object], allow: dict[str, object], *, formal: bool, bind_roots: list[Path]
 ) -> list[Finding]:
@@ -125,10 +162,14 @@ def check_rendered(
                 )
             if not formal and host_ip != "127.0.0.1":
                 findings.append(Finding("D4", svc_name, "ports", "测试依赖端口必须只绑本机回环"))
-        if not svc.get("mem_limit") and not (svc.get("deploy") or {}).get("resources"):  # type: ignore[union-attr]
-            findings.append(Finding("D5", svc_name, "mem_limit", "未设置内存上限"))
-        if not svc.get("cpus") and not (svc.get("deploy") or {}).get("resources"):  # type: ignore[union-attr]
-            findings.append(Finding("D5", svc_name, "cpus", "未设置 CPU 上限"))
+        limits = _resource_limits(svc)
+        if not any(
+            _positive_limit(value, memory=True)
+            for value in (svc.get("mem_limit"), limits.get("memory"))
+        ):
+            findings.append(Finding("D5", svc_name, "mem_limit", "未设置有效内存上限"))
+        if not any(_positive_limit(value) for value in (svc.get("cpus"), limits.get("cpus"))):
+            findings.append(Finding("D5", svc_name, "cpus", "未设置有效 CPU 上限"))
         names = _env_names(svc)
         if formal:
             findings += _main_db_refs(svc_name, svc)
@@ -268,6 +309,8 @@ def run(root: Path, zens_dir: Path | None, as_json: bool) -> int:
             rendered.append(config)
             findings += check_rendered(config, allow, formal=True, bind_roots=bind_roots)
     else:
+        if zens_dir is not None:
+            raise UsageError("正式编排尚未建立(P1-19),不能验收 D8")
         notes.append(
             "正式编排 deploy/docker-compose.yml 尚未建立(P1-19);D1–D6 本次只跑测试组合与自测样例"
         )
@@ -292,7 +335,10 @@ def run(root: Path, zens_dir: Path | None, as_json: bool) -> int:
     )
     if zens_dir is not None:
         findings += check_disjoint(rendered, zens_dir)
-        notes.append(f"D8 已渲染主程序编排,与本仓 {len(rendered)} 个正式组合比对网络、卷、端口")
+        notes.append(
+            f"D8 已渲染主程序 {len(ZENS_COMBINATIONS)} 个编排,与本仓 {len(rendered)} 个正式组合"
+            "比对网络、卷、端口"
+        )
     if as_json:
         print(
             json.dumps(
@@ -331,19 +377,28 @@ def _names(config: dict[str, object]) -> tuple[set[str], set[str], set[str]]:
 
 def check_disjoint(ours: list[dict[str, object]], zens_dir: Path) -> list[Finding]:
     """D8(期闸门):与主程序编排的网络、卷、宿主端口不相交。主程序组合按其 deploy/ 下文件渲染。"""
-    zens_compose = zens_dir / "deploy" / "docker-compose.yml"
-    if not zens_compose.exists():
-        raise UsageError("--zens-dir 下没有 deploy/docker-compose.yml")
-    # 主程序编排里的必填变量(${X:?…})由它自己的 init-env.sh 生成,闸门机上没有;D8 只比网络、卷、
-    # 端口名,这些不依赖密钥值,故给必填变量填占位值即可渲染。只读主程序文件,不在其目录下写任何东西。
-    theirs = render(zens_dir, ["deploy/docker-compose.yml"], required_placeholders(zens_compose))
+    if not ours:
+        raise UsageError("本仓无正式组合,不能验收 D8")
     findings = []
-    zn, zv, zp = _names(theirs)
-    for config in ours:
-        n, v, p = _names(config)
-        for label, a, b in (("networks", n, zn), ("volumes", v, zv), ("ports", p, zp)):
-            for item in sorted(a & b):
-                findings.append(Finding("D8", "-", label, f"与主程序重名或冲突:{item}"))
+    for combo in ZENS_COMBINATIONS:
+        # 所有覆盖文件也可能包含必填变量(例如 ZENS_DOMAIN);仅放占位值,不读真实密钥。
+        env: dict[str, str] = {}
+        for rel in combo:
+            path = zens_dir / rel
+            if not path.exists():
+                raise UsageError(f"--zens-dir 下没有 {rel}")
+            env.update(required_placeholders(path))
+        theirs = render(zens_dir, list(combo), env)
+        for config in ours:
+            for hit in _disjoint_pair(config, theirs):
+                findings.append(
+                    Finding(
+                        hit.rule,
+                        hit.service,
+                        hit.field,
+                        f"与主程序组合 {' + '.join(combo)} 重名或冲突:{hit.message}",
+                    )
+                )
     return findings
 
 
@@ -457,11 +512,72 @@ def self_test() -> int:
         failed.append("D8 重名")
     if not _placeholders_ok():
         failed.append("D8 必填变量占位")
+    failed.extend(_resource_limits_self_test(allow, roots))
+    failed.extend(_disjoint_combinations_self_test())
     if failed:
         print("check_deploy_separation 自测失败:" + "、".join(failed))
         return 1
-    print(f"check_deploy_separation 自测通过({len(cases) + 6} 项)")
+    print(f"check_deploy_separation 自测通过({len(cases) + 13} 项)")
     return 0
+
+
+def _resource_limits_self_test(allow: dict[str, object], roots: list[Path]) -> list[str]:
+    import copy
+
+    cases = (
+        ("仅保留量", {"reservations": {"memory": "64m", "cpus": "1"}}, {"mem_limit", "cpus"}),
+        ("仅 CPU 上限", {"limits": {"cpus": "1"}}, {"mem_limit"}),
+        ("仅内存上限", {"limits": {"memory": "64m"}}, {"cpus"}),
+        ("无效上限", {"limits": {"memory": "0b", "cpus": "-1"}}, {"mem_limit", "cpus"}),
+        ("有效双上限", {"limits": {"memory": "64m", "cpus": "1"}}, set()),
+    )
+    failed = []
+    for label, resources, expected in cases:
+        config = copy.deepcopy(SAMPLE)
+        svc = config["services"]["df-server"]
+        svc.pop("mem_limit")
+        svc.pop("cpus")
+        svc["deploy"] = {"resources": resources}
+        actual = {
+            f.field
+            for f in check_rendered(config, allow, formal=True, bind_roots=roots)
+            if f.rule == "D5"
+        }
+        if actual != expected:
+            failed.append(f"D5 {label}")
+    return failed
+
+
+def _disjoint_combinations_self_test() -> list[str]:
+    from unittest.mock import patch
+
+    failures = []
+    with tempfile.TemporaryDirectory(prefix="df-deploysep-combos-") as tmp:
+        root = Path(tmp)
+        (root / "deploy").mkdir()
+        for combo in ZENS_COMBINATIONS:
+            for rel in combo:
+                (root / rel).write_text(
+                    "${ZENS_DOMAIN:?需要域名}" if rel == ZENS_HTTPS else "services: {}",
+                    encoding="utf-8",
+                )
+
+        def rendered(_root: Path, files: list[str], env: dict[str, str]) -> dict[str, object]:
+            if ZENS_HTTPS in files:
+                if env.get("ZENS_DOMAIN") != "placeholder":
+                    failures.append("D8 HTTPS 组合必填变量未占位")
+                return {"services": {"caddy": {"ports": [{"published": "8700"}]}}}
+            return {"services": {}}
+
+        # D8 真实入口(不是另写逻辑的测试辅助函数):基础组合干净,HTTPS 覆盖冲突。
+        with patch(f"{__name__}.render", side_effect=rendered) as mock_render:
+            hits = check_disjoint([SAMPLE], root)
+            called = [tuple(call.args[1]) for call in mock_render.call_args_list]
+        if called != list(ZENS_COMBINATIONS):
+            failures.append("D8 未检查主程序全部五种叠加")
+        if len(hits) != 2 or any(f.field != "ports" or ZENS_HTTPS not in f.message for f in hits):
+            failures.append("D8 未识别 HTTPS 覆盖单独/叠加冲突")
+    return failures
 
 
 def _placeholders_ok() -> bool:
@@ -478,7 +594,7 @@ def _disjoint_pair(ours: dict[str, object], theirs: dict[str, object]) -> list[F
     return [
         Finding("D8", "-", label, item)
         for label, x, y in (("networks", n, zn), ("volumes", v, zv), ("ports", p, zp))
-        for item in x & y
+        for item in sorted(x & y)
     ]
 
 

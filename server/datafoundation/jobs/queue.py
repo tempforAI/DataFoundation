@@ -4,14 +4,15 @@
 业务同提交、同回滚,08 §8.5 末);下游:`jobs.executor` 认领、续租、写回。
 
 要点:
-- 入队 `ON CONFLICT DO NOTHING`:同一幂等键(全表唯一)重复入队无效果;去重键在 `pending` 里唯一
-  (部分唯一索引),已有待执行的就合并(08 §8.4 上游多次变化只触发一次)。两种冲突都返回 `None`。
+- 入队 `ON CONFLICT DO NOTHING`:同一幂等键(全表唯一)重复入队无效果;去重键在尚未认领的
+  `pending` 里唯一(部分唯一索引),已有尚未认领的后继就合并;此前认领过的重试独立保留(08 §8.4、§8.7)。
+  两种冲突都返回 `None`。
 - 载荷只放编号与非机密参数(08 §8.5、主程序契约§15.1 第 6 条同口径):入队时按日志脱敏同一套规则
   (`logs.redact`:键名含 password/secret/token…、值像 JWT/私钥/连接串口令/云密钥)检查,
   命中即拒绝入队(`SecretInPayload`,编程错误,不该发生),守住 08:S-35。
 - 认领是平台级操作(跨租户,`df.claim_job` 特权函数);认领之后的心跳、写回一律在该租户的租户事务里
-  (RLS),条件都带 `locked_by` 与认领时的 `attempts`,迟到的一方更新到 0 行(08 §8.6、主程序契约§15.3.1)
-  。
+  (RLS),条件都带 `locked_by`、认领时的 `attempts` 与有效租约,迟到的一方更新到 0 行
+  (08 §8.6、主程序契约§15.3.1)。
 - 时间一律取库时钟(`clock_timestamp()`):`claim_job` 用库时钟判断到期与租约,退避与续租用同一个钟,
   多机时钟漂移不影响判定。
 """
@@ -34,7 +35,10 @@ MAX_ERROR_CHARS = 500  # 05 §2.3 last_error ≤ 500
 DEFAULT_MAX_ATTEMPTS = 4  # 首次 + 3 次重试
 EXHAUSTED_MESSAGE = "多次执行中断,已超过最大尝试次数"  # 08 §8.6 原文
 
-_STILL_MINE = "id = $1 AND locked_by = $2 AND attempts = $3 AND status = 'running'"
+_STILL_MINE = (
+    "id = $1 AND locked_by = $2 AND attempts = $3 AND status = 'running' "
+    "AND locked_until >= clock_timestamp()"
+)
 
 
 class SecretInPayload(ValueError):
@@ -132,6 +136,7 @@ async def claim(
     条件全在 `df.claim_job` 里:种类在本进程可执行范围内、租户 `active`、到期的 `pending`
     或租约已过期
     的 `running`、该租户正在运行数 < 上限(软上限,并发认领时允许瞬时超出 1,08:S-31)。
+    同去重键只允许一个有效租约。
     """
     async with db.platform() as tx:
         row = await tx.fetchrow(
@@ -215,7 +220,7 @@ async def retry_later(tx: Tx, job: Job, delay: timedelta, error: str) -> bool:
 
 
 async def release_host(db: Database, host: str) -> int:
-    """进程启动时把本机遗留的 `running` 任务放回 `pending`(08 §8.8;`attempts` 不回退)。"""
+    """进程启动时放回本机遗留的 `running` 任务;有效租约且进程心跳新鲜的不动(08 §8.8)。"""
     async with db.platform() as tx:
         return int(await tx.fetchval("SELECT df.release_host_jobs($1)", host))
 

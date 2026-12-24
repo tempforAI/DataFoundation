@@ -9,20 +9,21 @@ import asyncio
 from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from datafoundation.jobs import queue
 from datafoundation.jobs.errors import JobFailed
 from datafoundation.jobs.executor import Executor
-from datafoundation.jobs.queue import SecretInPayload
+from datafoundation.jobs.queue import Job, SecretInPayload
 from datafoundation.jobs.registry import JobContext, Registry
-from datafoundation.store import Database
+from datafoundation.store import Database, migrate
 from datafoundation.tenancy.provision import suspend_tenant
 from tests.live.jobs.support import db_clock, expire_lease, make_due, put, row
 from tests.support.clock import FrozenClock
 from tests.support.metadb import MetaDb, run
-from tests.support.metadb_fixtures import with_db
+from tests.support.metadb_fixtures import APP_VERSION, with_db
 from tests.support.tenants import new_tenant
 
 pytestmark = pytest.mark.live
@@ -304,3 +305,168 @@ def test_no_password_or_token_reaches_payload_or_last_error(migrated_db: MetaDb)
 
     texts = run(with_db(migrated_db, body))
     assert texts and all(password not in t for t in texts)
+
+
+@pytest.mark.req("08:S-34")
+@pytest.mark.req("08:S-33")
+def test_retry_keeps_the_newer_trigger_and_both_payloads(migrated_db: MetaDb) -> None:
+    async def body(db: Database) -> None:
+        tenant = await new_tenant(db)
+        kinds = ["model_run"]
+        dedupe = f"model:{tenant}"
+        first = await put(
+            db, tenant, "model_run", "retry:first", dedupe_key=dedupe, payload={"input": "first"}
+        )
+        claimed = await queue.claim(db, kinds, 2, "host-a:1:a")
+        assert claimed is not None and claimed.id == first
+        second = await put(
+            db, tenant, "model_run", "retry:second", dedupe_key=dedupe, payload={"input": "second"}
+        )
+        async with db.in_tenant(tenant) as tx:
+            assert await queue.retry_later(tx, claimed, timedelta(minutes=1), "暂时不可用")
+            # 新到的重复触发仍合并到唯一尚未认领的后继。
+            assert (
+                await queue.enqueue(
+                    tx,
+                    tenant_id=tenant,
+                    kind="model_run",
+                    idempotency_key="retry:duplicate",
+                    dedupe_key=dedupe,
+                )
+                is None
+            )
+        a, b = await row(db, tenant, first), await row(db, tenant, second)
+        assert (a["status"], a["attempts"], a["dedupe_key"]) == ("pending", 1, dedupe)
+        assert (b["status"], b["attempts"], b["dedupe_key"]) == ("pending", 0, dedupe)
+        assert a["payload"] == '{"input": "first"}'
+        assert b["payload"] == '{"input": "second"}'
+        assert 55 <= float(a["due_in"]) <= 60
+        # 两条各自保留,并不允许并发执行同一个去重键。
+        await make_due(db, tenant, first)
+        other = await Database.open(migrated_db.app_secret, max_size=2, application_name="df-race")
+        try:
+            got = await asyncio.gather(
+                queue.claim(db, kinds, 2, "host-a:1:a"),
+                queue.claim(other, kinds, 2, "host-b:1:b"),
+            )
+            claimed_once = [j for j in got if j is not None]
+            assert len(claimed_once) == 1
+            active = claimed_once[0]
+            assert active.id in (first, second)
+            assert await queue.claim(other, kinds, 2, "host-b:1:b") is None
+            async with db.in_tenant(tenant) as tx:
+                assert await queue.finish(tx, active, "done")
+            remaining = await queue.claim(other, kinds, 2, "host-b:1:b")
+            assert remaining is not None and {active.id, remaining.id} == {first, second}
+            async with db.in_tenant(tenant) as tx:
+                assert await queue.finish(tx, remaining, "done")
+            a, b = await row(db, tenant, first), await row(db, tenant, second)
+            assert (a["status"], a["attempts"], b["status"], b["attempts"]) == (
+                "done",
+                2,
+                "done",
+                1,
+            )
+        finally:
+            await other.close()
+
+    run(with_db(migrated_db, body))
+
+
+@pytest.mark.req("08:S-32")
+def test_recovery_keeps_pending_successor_and_healthy_same_host_worker(
+    migrated_db: MetaDb,
+) -> None:
+    async def body(db: Database) -> None:
+        tenant = await new_tenant(db)
+        dedupe = f"model:{tenant}"
+        first = await put(db, tenant, "model_run", "recover:first", dedupe_key=dedupe)
+        old = await queue.claim(db, ["model_run"], 5, "same-host:11:old")
+        assert old is not None and old.id == first
+        second = await put(db, tenant, "model_run", "recover:next", dedupe_key=dedupe)
+        healthy = await put(db, tenant, "audit_verify", "recover:healthy")
+        live_job = await queue.claim(db, ["audit_verify"], 5, "same-host:22:healthy")
+        assert live_job is not None and live_job.id == healthy
+        async with db.platform() as tx:
+            await tx.execute(
+                """INSERT INTO df.df_worker_heartbeats
+                     (worker_id, host, role, version, started_at, beat_at, running_jobs)
+                   VALUES ('same-host:22:healthy', 'same-host', 'worker', 'test',
+                           clock_timestamp(), clock_timestamp(), 1)"""
+            )
+        assert await queue.release_host(db, "same-host") == 1
+        a, b, h = [await row(db, tenant, i) for i in (first, second, healthy)]
+        assert (a["status"], a["attempts"]) == ("pending", 1)
+        assert (b["status"], b["attempts"]) == ("pending", 0)
+        assert (h["status"], h["locked_by"]) == ("running", "same-host:22:healthy")
+        assert await queue.heartbeat(db, live_job)
+
+    run(with_db(migrated_db, body))
+
+
+@pytest.mark.req("08:S-32")
+def test_expired_lease_cannot_renew_or_write_even_before_reclaim(migrated_db: MetaDb) -> None:
+    async def body(db: Database) -> None:
+        tenant = await new_tenant(db)
+        job_id = await put(db, tenant)
+        mine = await queue.claim(db, KINDS, 2, "host-a:1:a")
+        assert mine is not None
+        await expire_lease(db, tenant, job_id)
+        assert not await queue.heartbeat(db, mine)
+        async with db.in_tenant(tenant) as tx:
+            assert not await queue.finish(tx, mine, "done")
+            assert not await queue.retry_later(tx, mine, timedelta(minutes=1), "过期")
+        replacement = await queue.claim(db, KINDS, 2, "host-b:1:b")
+        assert replacement is not None and replacement.id == job_id
+        assert replacement.attempts == 2
+
+    run(with_db(migrated_db, body))
+
+
+@pytest.mark.req("05:05-07")
+def test_forward_migration_preserves_existing_running_job_and_pending_successor(
+    ns_empty_db: MetaDb,
+) -> None:
+    files = migrate.load_migrations()
+    old = files[:9]
+    assert old[-1].version == "0009_audit"
+    assert run(migrate.migrate(ns_empty_db.owner_secret, APP_VERSION, old)).current == tuple(
+        m.version for m in old
+    )
+
+    async def seed(db: Database) -> tuple[Job, UUID]:
+        tenant = await new_tenant(db)
+        key = f"model:{tenant}"
+        first = await put(
+            db, tenant, "model_run", "upgrade:first", dedupe_key=key, payload={"version": 1}
+        )
+        claimed = await queue.claim(db, ["model_run"], 2, "host-a:1:a")
+        assert claimed is not None and claimed.id == first
+        second = await put(
+            db, tenant, "model_run", "upgrade:second", dedupe_key=key, payload={"version": 2}
+        )
+        return claimed, second
+
+    claimed, followup_id = run(with_db(ns_empty_db, seed))
+    old_records = run(
+        ns_empty_db.super_execute("SELECT version, sha256 FROM df.df_schema_migrations")
+    )
+    statement = """SELECT id, tenant_id, kind, status, attempts, dedupe_key, idempotency_key,
+                          payload, locked_by, locked_until, run_at
+                     FROM df.df_jobs ORDER BY id"""
+    jobs_before = run(ns_empty_db.super_execute(statement))
+    report = run(migrate.migrate(ns_empty_db.owner_secret, APP_VERSION))
+    assert report.applied == tuple(m.version for m in files[9:])
+    assert "0010_jobs_recovery" in report.applied
+    records = run(ns_empty_db.super_execute("SELECT version, sha256 FROM df.df_schema_migrations"))
+    digests = {r["version"]: r["sha256"] for r in records}
+    assert all(digests[r["version"]] == r["sha256"] for r in old_records)
+    assert run(ns_empty_db.super_execute(statement)) == jobs_before
+
+    async def after(db: Database) -> None:
+        async with db.in_tenant(claimed.tenant_id) as tx:
+            assert await queue.retry_later(tx, claimed, timedelta(minutes=1), "续调")
+        assert (await row(db, claimed.tenant_id, claimed.id))["status"] == "pending"
+        assert (await row(db, claimed.tenant_id, followup_id))["status"] == "pending"
+
+    run(with_db(ns_empty_db, after))

@@ -19,9 +19,9 @@ SQL_DIR = Path(migrate.__file__).parent / "sql"
 
 @pytest.mark.req("05:05-01")
 def test_baseline_files_equal_doc_blocks() -> None:
-    expected = doc_sql.expected_baselines()
+    expected = doc_sql.expected_baselines() | doc_sql.expected_forward_migrations()
     actual = {p.stem: p.read_text(encoding="utf-8") for p in sorted(MIGRATIONS.glob("*.sql"))}
-    assert list(actual) == list(doc_sql.BASELINES), "本期只建 9 个基线(0010 属期四,05 §10A)"
+    assert list(actual) == [*doc_sql.BASELINES, *doc_sql.FORWARD_MIGRATIONS]
     for version, text in expected.items():
         assert actual[version] == text, f"{version}.sql 与《05》不一致"
 

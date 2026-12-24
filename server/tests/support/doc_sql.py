@@ -12,7 +12,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 DOC05 = REPO / "docs" / "05-数据模型.md"
 
-# 05 §1.7 表:文件名 ← 小节标题里的反引号文件名。0010 属期四(《22》),本期不建。
+# 05 §1.7 表:文件名 ← 小节标题里的反引号文件名。期四增量原拟 0010,因期一修复已顺延(《22》)。
 BASELINES = (
     "0001_tenancy",
     "0002_connect",
@@ -24,6 +24,7 @@ BASELINES = (
     "0008_openapi",
     "0009_audit",
 )
+FORWARD_MIGRATIONS = ("0010_jobs_recovery", "0011_audit_anchor_order")
 _SECTION = re.compile(r"^## [0-9A-Z]+\. (?:\d{4} .*?\(`(\d{4}_[a-z0-9_]+)\.sql`\)|.*)$")
 # §2.2 末的迁移版本表由执行器自己建(05 §1.7 第 1 步),不在基线文件里。
 _RUNNER_OWNED = "CREATE TABLE IF NOT EXISTS df.df_schema_migrations"
@@ -67,6 +68,12 @@ def expected_baselines(doc: Path = DOC05) -> dict[str, str]:
         blocks = [b for b in _sql_blocks(sections[version]) if _RUNNER_OWNED not in b]
         result[version] = "\n".join(blocks)
     return result
+
+
+def expected_forward_migrations(doc: Path = DOC05) -> dict[str, str]:
+    """已施工的前向迁移与《05》DDL 保持逐字一致,未施工增量不计入。"""
+    sections = _sections(doc.read_text(encoding="utf-8"))
+    return {version: "\n".join(_sql_blocks(sections[version])) for version in FORWARD_MIGRATIONS}
 
 
 def expected_selfcheck(doc: Path = DOC05) -> str:

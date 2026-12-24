@@ -10,8 +10,10 @@
 # 规则(17 §1.1、§8.1):任一步失败整体退出码非 0;每层打印通过、失败、跳过数;
 # 环境缺件(没有 venv、没有 docker、没有 contract-tests)一律判失败,不跳过;测试全部以 DF_TEST_GATE=1 跑,
 # 跳过的用例在 pytest 里已改判失败。日志在被忽略的 .gate-out/ 下,终端只打印失败步骤的日志尾部。
-# 可调:DF_GATE_LIVE=all(L2 跑全部 live 用例);DF_GATE_KEEP_DEPS=1(结束后不拆测试依赖容器);
+# 可调:DF_GATE_LIVE=all(L2 跑全部 live 用例);DF_GATE_KEEP_DEPS=1(结束后不拆本轮隔离测试依赖);
 #       DF_ZENS_DIR=<主程序只读检出>(期闸门的 R5、D8 必需)。
+# L2 每轮使用独占的随机 Compose 项目与口令目录;不接管显式 DF_TEST_DEPS_PROJECT 指定的项目。
+# 若需手工起停固定项目,仍可独立使用 scripts/test-deps.sh。
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -26,7 +28,10 @@ declare -A PASS=() FAIL=() SKIP=() NOTE=()
 LAYER_ORDER=()
 STEP_NO=0
 FAILED_STEPS=()
-DEPS_STARTED=0
+DEPS_OWNED=0
+DEPS_DIR=""
+DEPS_SCRIPT=""
+DEPS_PROJECT=""
 
 layer() {
   local id="$1"
@@ -178,19 +183,101 @@ live_targets() {
   printf '%s\n' "${targets[@]}" | sort -u | paste -sd' ' -
 }
 
+# 只接管一个本轮新分配、且容器/网络/卷均明确不存在的随机项目。
+# 某个查询失败也是无法证明所有权,不得据此启动或清理。
+empty_deps_project() {
+  local filter="label=com.docker.compose.project=$DEPS_PROJECT" ids
+  ids="$(docker ps -aq --filter "$filter")" || return 2
+  [[ -z "$ids" ]] || return 1
+  ids="$(docker network ls -q --filter "$filter")" || return 2
+  [[ -z "$ids" ]] || return 1
+  ids="$(docker volume ls -q --filter "$filter")" || return 2
+  [[ -z "$ids" ]]
+}
+
 deps_up() {
   if ! command -v docker >/dev/null 2>&1; then
     missing L2 "测试依赖容器" "本机没有 docker(17 §2.3:闸门模式下 live 用例不能跳过)"
     return 1
   fi
-  step L2 "起测试依赖容器 test-deps.sh up" scripts/test-deps.sh up
-  [[ ${FAIL[L2]} -eq 0 ]] && DEPS_STARTED=1
-  [[ $DEPS_STARTED -eq 1 ]]
+  # 显式固定名可能被其他检出或手工调用并发创建;当前脚本没有跨调用的所有权锁。
+  if [[ -n "${DF_TEST_DEPS_PROJECT:-}" ]]; then
+    missing L2 "测试依赖容器" "闸门不接管显式 DF_TEST_DEPS_PROJECT;请 unset 后用本轮独占项目"
+    return 1
+  fi
+  # 固定 .test-deps.env/.urls 路径随 test-deps.sh 的检出目录而定,因此复制脚本和编排到精确隔离目录。
+  # 不覆盖用户或另一轮闸门的根目录文件;mktemp 创建私有目录,即使 KEEP_DEPS 也不会泄露口令。
+  DEPS_DIR="$(mktemp -d "$OUT/test-deps.XXXXXXXXXXXX")" || {
+    missing L2 "测试依赖容器" "无法创建隔离目录"
+    return 1
+  }
+  DEPS_SCRIPT="$DEPS_DIR/scripts/test-deps.sh"
+  local digest
+  if ! digest="$(printf '%s' "$DEPS_DIR" | sha256sum | cut -c1-24)" \
+    || [[ ! "$digest" =~ ^[0-9a-f]{24}$ ]]; then
+    missing L2 "测试依赖容器" "无法生成独占 Compose 项目标识"
+    return 1
+  fi
+  DEPS_PROJECT="df-gate-$digest"
+  if ! mkdir -p "$DEPS_DIR/scripts" "$DEPS_DIR/deploy" \
+    || ! cp "$ROOT/scripts/test-deps.sh" "$DEPS_SCRIPT" \
+    || ! cp "$ROOT/deploy/docker-compose.test-deps.yml" "$DEPS_DIR/deploy/"; then
+    missing L2 "测试依赖容器" "无法准备隔离编排"
+    return 1
+  fi
+  if ! empty_deps_project; then
+    missing L2 "测试依赖容器" "同名随机项目已有资源或查询失败;不启动、不清理 Docker 资源"
+    return 1
+  fi
+  # 必须在 up 之前登记:部分容器启动后 up 非零退出也要拆除本轮资源。
+  DEPS_OWNED=1
+  step L2 "起测试依赖容器 test-deps.sh up" \
+    env DF_TEST_DEPS_PROJECT="$DEPS_PROJECT" bash "$DEPS_SCRIPT" up
+  [[ ${FAIL[L2]} -eq 0 ]]
+}
+
+# 防御异常的外来容器:Compose 在容器标签中带实际编排路径。
+# 即使随机项目名意外冲突,只要发现不是本轮隔离目录的容器就不执行 compose down。
+verify_deps_ownership() {
+  local filter="label=com.docker.compose.project=$DEPS_PROJECT" ids id owner
+  ids="$(docker ps -aq --filter "$filter")" || return 1
+  while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    owner="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project.config_files" }}' "$id")" \
+      || return 1
+    [[ "$owner" == "$DEPS_DIR/deploy/docker-compose.test-deps.yml" ]] || return 1
+  done <<<"$ids"
+  docker network ls -q --filter "$filter" >/dev/null || return 1
+  docker volume ls -q --filter "$filter" >/dev/null || return 1
+}
+
+deps_notice() {
+  printf '  测试依赖保留在 %s;人工核对后清理命令: DF_TEST_DEPS_PROJECT=%q bash %q down\n' \
+    "$DEPS_DIR" "$DEPS_PROJECT" "$DEPS_SCRIPT"
 }
 
 deps_down() {
-  if [[ $DEPS_STARTED -eq 1 && "${DF_GATE_KEEP_DEPS:-}" != "1" ]]; then
-    "$ROOT/scripts/test-deps.sh" down >"$LOGS/test-deps-down.log" 2>&1 || echo "  警告:测试依赖容器未能拆除,见 .gate-out/logs/test-deps-down.log"
+  [[ -n "$DEPS_DIR" ]] || return 0
+  if [[ $DEPS_OWNED -eq 0 ]]; then
+    # 未调用 up:只清除 mktemp 明确新建的隔离目录,完全不碰 Docker。
+    rm -rf -- "$DEPS_DIR"
+    return
+  fi
+  if [[ "${DF_GATE_KEEP_DEPS:-}" == "1" ]]; then
+    deps_notice
+    return
+  fi
+  if ! verify_deps_ownership >"$LOGS/test-deps-down.log" 2>&1; then
+    echo "  警告:不能证明测试依赖仍归本轮所有,不执行拆除"
+    printf '  测试依赖保留在 %s;先核实项目 %s 的归属,不要直接拆除\n' "$DEPS_DIR" "$DEPS_PROJECT"
+    return
+  fi
+  if env DF_TEST_DEPS_PROJECT="$DEPS_PROJECT" bash "$DEPS_SCRIPT" down \
+    >>"$LOGS/test-deps-down.log" 2>&1; then
+    rm -rf -- "$DEPS_DIR"
+  else
+    echo "  警告:测试依赖容器未能拆除,见 .gate-out/logs/test-deps-down.log"
+    deps_notice
   fi
 }
 
@@ -203,7 +290,8 @@ run_l2() {
   deps_up || return
   # shellcheck disable=SC2086 # targets 是以空格分隔的路径列表
   step L2 "pytest -m live $targets" bash -c \
-    "eval \"\$(scripts/test-deps.sh env)\" && cd server && .venv/bin/pytest -q -p no:cacheprovider -m live $targets"
+    'urls="$(bash "$1" env)" || exit; eval "$urls" || exit; shift
+     cd server && .venv/bin/pytest -q -p no:cacheprovider -m live "$@"' bash "$DEPS_SCRIPT" $targets
 }
 
 run_l3() {

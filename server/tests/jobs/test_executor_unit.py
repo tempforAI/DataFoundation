@@ -351,3 +351,51 @@ def test_registry_rejects_unknown_and_duplicate_kinds() -> None:
             concurrency=1,
             tenant_limit=1,
         )
+
+
+@pytest.mark.req("08:S-32")
+def test_shutdown_during_claim_starts_no_further_claim(
+    fq: FakeQueue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """停机信号到达正在等待数据库认领时,完成在途认领,但不能再开始下一次。"""
+    calls: list[str] = []
+    handled: list[uuid.UUID] = []
+
+    async def handler(ctx: JobContext) -> None:
+        handled.append(ctx.job.id)
+
+    original_claim = fq.claim
+
+    async def scenario() -> None:
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        stop = asyncio.Event()
+
+        async def delayed_claim(
+            db: Any, kinds: list[str], limit: int, locked_by: str
+        ) -> Job | None:
+            calls.append(locked_by)
+            if len(calls) == 1:
+                entered.set()
+                await release.wait()
+            return await original_claim(db, kinds, limit, locked_by)
+
+        monkeypatch.setattr("datafoundation.jobs.executor.queue.claim", delayed_claim)
+        first, second = job(), job()
+        fq.pending.extend([first, second])
+        ex = make(registry_with(handler), claim_interval=0.01)
+        runner = asyncio.create_task(ex.run(stop))
+        try:
+            await asyncio.wait_for(entered.wait(), 1)
+            stop.set()
+            release.set()
+            await asyncio.wait_for(runner, 1)
+        finally:
+            if not runner.done():
+                runner.cancel()
+                await asyncio.gather(runner, return_exceptions=True)
+        assert handled == [first.id]
+        assert fq.pending == [second]
+        assert len(calls) == 1
+
+    asyncio.run(scenario())

@@ -44,8 +44,20 @@ secret() { grep -E "^$1=" "$SECRETS" | head -n1 | cut -d= -f2-; }
 
 host_port() {
   local mapped
-  mapped="$(compose port "$1" "$2")"
-  printf '%s' "${mapped##*:}"
+  if ! mapped="$(compose port "$1" "$2")"; then
+    echo "test-deps: 无法查询 $1 的宿主端口" >&2
+    return 1
+  fi
+  if [[ ! "$mapped" =~ ^127\.0\.0\.1:([0-9]{1,5})$ ]]; then
+    echo "test-deps: $1 的宿主端口映射无效" >&2
+    return 1
+  fi
+  local port="${BASH_REMATCH[1]}"
+  if (( 10#$port < 1 || 10#$port > 65535 )); then
+    echo "test-deps: $1 的宿主端口范围无效" >&2
+    return 1
+  fi
+  printf '%s' "$port"
 }
 
 write_urls() {
@@ -53,19 +65,33 @@ write_urls() {
   pg="$(secret DF_TEST_PG_PASSWORD)"
   mysql="$(secret DF_TEST_MYSQL_PASSWORD)"
   mssql="$(secret DF_TEST_MSSQL_PASSWORD)"
+  # 单独捕获每个端口:不可把失败的命令替换嵌进 echo(它仍会返回成功)。
+  local meta_port pg16_port pg12_port mysql_port mssql_port tmp
+  meta_port="$(host_port meta-pg 5432)" || return 1
+  pg16_port="$(host_port src-pg16 5432)" || return 1
+  pg12_port="$(host_port src-pg12 5432)" || return 1
+  mysql_port="$(host_port src-mysql 3306)" || return 1
+  mssql_port="$(host_port src-mssql 1433)" || return 1
+  # 五条都有效才原子发布文件,避免读到部分连接串。
   umask 077
-  {
-    echo "export DF_TEST_META_PG_URL=postgresql://df_test:${pg}@127.0.0.1:$(host_port meta-pg 5432)/df_test"
-    echo "export DF_TEST_SRC_PG16_URL=postgresql://df_test:${pg}@127.0.0.1:$(host_port src-pg16 5432)/df_test"
-    echo "export DF_TEST_SRC_PG12_URL=postgresql://df_test:${pg}@127.0.0.1:$(host_port src-pg12 5432)/df_test"
-    echo "export DF_TEST_SRC_MYSQL_URL=mysql://df_test:${mysql}@127.0.0.1:$(host_port src-mysql 3306)/df_test"
-    echo "export DF_TEST_SRC_MSSQL_URL=mssql://sa:${mssql}@127.0.0.1:$(host_port src-mssql 1433)/master"
-  } >"$URLS"
+  tmp="$(mktemp "${URLS}.XXXXXX")" || return 1
+  if ! printf '%s\n' \
+    "export DF_TEST_META_PG_URL=postgresql://df_test:${pg}@127.0.0.1:${meta_port}/df_test" \
+    "export DF_TEST_SRC_PG16_URL=postgresql://df_test:${pg}@127.0.0.1:${pg16_port}/df_test" \
+    "export DF_TEST_SRC_PG12_URL=postgresql://df_test:${pg}@127.0.0.1:${pg12_port}/df_test" \
+    "export DF_TEST_SRC_MYSQL_URL=mysql://df_test:${mysql}@127.0.0.1:${mysql_port}/df_test" \
+    "export DF_TEST_SRC_MSSQL_URL=mssql://sa:${mssql}@127.0.0.1:${mssql_port}/master" >"$tmp" \
+    || ! mv -f "$tmp" "$URLS"; then
+    rm -f "$tmp"
+    return 1
+  fi
 }
 
 case "${1:-}" in
   up)
     command -v docker >/dev/null || { echo "test-deps: 需要 docker" >&2; exit 2; }
+    # 重启后宿主端口可能变化;失败时不得继续发布上一次的连接串。
+    rm -f "$URLS"
     ensure_secrets
     compose up -d --wait --quiet-pull
     write_urls

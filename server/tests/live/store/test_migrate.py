@@ -10,6 +10,7 @@ import pytest
 
 from datafoundation.store import migrate
 from datafoundation.store.migrate import MigrationError
+from tests.support.doc_sql import FORWARD_MIGRATIONS
 from tests.support.metadb import APP_ROLE, MetaCluster, MetaDb, run
 from tests.support.metadb_fixtures import APP_VERSION
 
@@ -26,6 +27,7 @@ BASELINES = [
     "0008_openapi",
     "0009_audit",
 ]
+MIGRATIONS = [*BASELINES, *FORWARD_MIGRATIONS]
 
 
 async def _df_tables(db: MetaDb) -> set[str]:
@@ -42,7 +44,7 @@ async def _df_tables(db: MetaDb) -> set[str]:
 def test_baselines_apply_on_empty_db_with_rls_everywhere(empty_db: MetaDb) -> None:
     """17 §2.3 必覆盖:空库迁移成功、全部租户表开 RLS、应用角色非超级用户无 BYPASSRLS。"""
     report = run(migrate.migrate(empty_db.owner_secret, APP_VERSION))
-    assert list(report.applied) == BASELINES
+    assert list(report.applied) == MIGRATIONS
     rows = run(
         empty_db.super_execute(
             """SELECT c.relname, c.relrowsecurity
@@ -143,7 +145,7 @@ def test_digest_mismatch_refuses_and_applies_nothing(migrated_db: MetaDb) -> Non
     tampered = [
         dataclasses.replace(m, sha256="0" * 64) if m.version == "0003_policy" else m for m in files
     ]
-    extra = migrate.Migration("0010_later", "a" * 64, "CREATE TABLE df.should_not_exist (x int);")
+    extra = migrate.Migration("0098_later", "a" * 64, "CREATE TABLE df.should_not_exist (x int);")
     with pytest.raises(MigrationError) as caught:
         run(migrate.migrate(migrated_db.owner_secret, APP_VERSION, [*tampered, extra]))
     assert caught.value.code == "digest_mismatch"
@@ -162,7 +164,7 @@ def test_database_newer_than_program_is_refused(migrated_db: MetaDb) -> None:
     with pytest.raises(MigrationError) as caught:
         run(migrate.migrate(migrated_db.owner_secret, APP_VERSION, older_program))
     assert caught.value.code == "downgrade"
-    assert caught.value.version == "0009_audit"
+    assert caught.value.version == MIGRATIONS[-1]
 
 
 @pytest.mark.req("14:14-28")
@@ -176,12 +178,12 @@ def test_concurrent_start_runs_migrations_once(ns_empty_db: MetaDb) -> None:
 
     reports = run(scenario())
     applied = [r.applied for r in reports if r.applied]
-    assert applied == [tuple(BASELINES)]
-    assert all(r.current == tuple(BASELINES) for r in reports)
+    assert applied == [tuple(MIGRATIONS)]
+    assert all(r.current == tuple(MIGRATIONS) for r in reports)
 
 
 def test_verify_reports_pending_then_nothing(ns_empty_db: MetaDb) -> None:
-    assert run(migrate.verify(ns_empty_db.owner_secret)) == BASELINES
+    assert run(migrate.verify(ns_empty_db.owner_secret)) == MIGRATIONS
     run(migrate.migrate(ns_empty_db.owner_secret, APP_VERSION))
     assert run(migrate.verify(ns_empty_db.owner_secret)) == []
     run(migrate.wait_until_current(ns_empty_db.owner_secret, timeout=1))
@@ -199,7 +201,7 @@ def test_without_pgvector_skips_embeddings_only(meta_cluster: MetaCluster) -> No
 
     with meta_cluster.database(NS_OWNER, vector=False) as db:
         report = run(migrate.migrate(db.owner_secret, APP_VERSION))
-        assert list(report.applied) == BASELINES
+        assert list(report.applied) == MIGRATIONS
         tables = run(_df_tables(db))
         assert "ai_embeddings" not in tables
         assert "ai_usage" in tables

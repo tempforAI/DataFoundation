@@ -9,8 +9,10 @@
 from __future__ import annotations
 
 import re
+import secrets
 
-from datafoundation.store.db import Tx
+from datafoundation.store.db import Database, Tx
+from datafoundation.store.errors import DatabaseUnavailable, StoreError
 
 # 16 §4.3 第 2 条 ②:主程序特征表。14-11 另举 `records`,但 `records` 太常见(客户自有库也可能有),
 # 按 16 的清单判定,`agent_turns` 已覆盖 14-11 的用例【假设,见 docs/progress/P1-03.md】。
@@ -117,3 +119,39 @@ async def check_connection(tx: Tx) -> None:
     """连接池每条新连接执行:第 2、3 条。"""
     await check_role(tx)
     await check_database_identity(tx)
+
+
+async def check_admin_connection(tx: Tx, runtime_db: Database | None = None) -> None:
+    """在同一管理员物理连接与事务上,于任何迁移 DDL 前验证目标库。
+
+    管理账号合法拥有迁移权限,故只执行数据库身份自检②,不套用运行期账号的③。
+    启动时另用已通过②③的运行池证明两个凭据连的是同一个实际数据库,而非仅比较 DSN。
+    """
+    try:
+        await check_database_identity(tx)
+        if runtime_db is not None:
+            async with runtime_db.platform() as runtime_tx:
+                await _confirm_same_database(runtime_tx, tx)
+    except DatabaseUnavailable:
+        raise
+    except StoreError:
+        raise SelfCheckFailed(2, "admin_target_unverifiable") from None
+
+
+async def _confirm_same_database(runtime_tx: Tx, admin_tx: Tx) -> None:
+    """事务级咨询锁按实际数据库隔离;随机双挑战无需超管权限、无持久写入。
+
+    runtime 必须取得两把随机锁,而 admin 在其自身尚未结束的事务内均无法取得:
+    同实例不同库,或不同实例上同名库,都不会共享这两个锁。任何不能证实的结果均拒绝。
+    两个事务结束自动释放锁,且不会碰迁移锁或业务记录。
+    """
+    for _ in range(2):
+        key = secrets.randbits(63)
+        held = await runtime_tx.fetchval("SELECT pg_try_advisory_xact_lock($1::bigint)", key)
+        if held is not True:
+            raise SelfCheckFailed(2, "admin_target_unverifiable")
+        available = await admin_tx.fetchval("SELECT pg_try_advisory_xact_lock($1::bigint)", key)
+        if available is True:
+            raise SelfCheckFailed(2, "admin_target_mismatch")
+        if available is not False:
+            raise SelfCheckFailed(2, "admin_target_unverifiable")
