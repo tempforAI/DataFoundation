@@ -23,6 +23,8 @@ from datafoundation.api.errors import install_error_handlers
 from datafoundation.api.export_openapi import PAGE_ROUTERS, SCHEMA_VERSION, TITLE
 from datafoundation.api.middleware import RequestContextMiddleware
 from datafoundation.api.routes import CookieNames, validate_registry
+from datafoundation.bridge.sso import SsoFlow
+from datafoundation.bridge.sso_routes import create_sso_router
 from datafoundation.clock import SYSTEM_CLOCK, Clock
 from datafoundation.config import Settings
 from datafoundation.store import Database
@@ -35,6 +37,7 @@ def create_app(
     *,
     clock: Clock = SYSTEM_CLOCK,
     routers: Sequence[APIRouter] = PAGE_ROUTERS,
+    sso: SsoFlow | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title=TITLE, version=SCHEMA_VERSION, docs_url=None, redoc_url=None, openapi_url=None
@@ -48,6 +51,8 @@ def create_app(
     app.include_router(health.router)
     for router in routers:
         app.include_router(router)
+    if sso is not None:
+        app.include_router(create_sso_router(sso))
     validate_registry(app)
     app.add_middleware(RequestContextMiddleware, trust_proxy=bool(settings.trust_proxy))
     return app

@@ -25,7 +25,8 @@ import datafoundation
 from datafoundation.clock import SYSTEM_CLOCK
 from datafoundation.config import Role
 from datafoundation.logs import setup_logging
-from datafoundation.startup import Booted, Readiness, StartupFailed, boot
+from datafoundation.startup import EXIT_CONFIG, Booted, Readiness, StartupFailed, boot
+from datafoundation.store import StoreError
 
 HTTP_PORT = 8700  # 14 §2.2:容器内端口固定,宿主端口由 DF_HTTP_PORT 映射
 HEARTBEAT_FILE = Path("/tmp/df-worker.alive")  # noqa: S108 — 14 §8.1 规定的容器内心跳文件
@@ -47,29 +48,44 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
     import uvicorn
 
     from datafoundation.api.app import create_app
+    from datafoundation.bridge.paired_sso import PairedSso, PairedSsoError, load_paired_sso
 
     booted = await boot(env, Role.SERVER)
     logging.getLogger().setLevel(booted.settings.log_level)
-    readiness = Readiness(booted.settings, booted.db, Role.SERVER, Path(booted.settings.data_dir))
-    app = create_app(booted.settings, booted.db, readiness)
-    config = uvicorn.Config(
-        app,
-        host="0.0.0.0",  # noqa: S104 — 容器内监听,宿主端口映射由编排决定(14 §2.2)
-        port=port,
-        log_config=None,
-        access_log=False,
-        server_header=False,
-        proxy_headers=False,
-    )
+    paired: PairedSso | None = None
     stop = asyncio.Event()
-    embedded = start_embedded(booted, stop)
+    embedded: asyncio.Task[None] | None = None
     try:
+        try:
+            paired = await load_paired_sso(booted.db, booted.settings)
+        except (PairedSsoError, StoreError):
+            raise StartupFailed(EXIT_CONFIG, ["paired_sso_invalid"]) from None
+        readiness = Readiness(
+            booted.settings, booted.db, Role.SERVER, Path(booted.settings.data_dir)
+        )
+        app = create_app(
+            booted.settings, booted.db, readiness, sso=paired.flow if paired is not None else None
+        )
+        config = uvicorn.Config(
+            app,
+            host="0.0.0.0",  # noqa: S104 — 容器内监听,宿主端口映射由编排决定(14 §2.2)
+            port=port,
+            log_config=None,
+            access_log=False,
+            server_header=False,
+            proxy_headers=False,
+        )
+        embedded = start_embedded(booted, stop)
         await uvicorn.Server(config).serve()
     finally:
         stop.set()
         if embedded is not None:
             await asyncio.gather(embedded, return_exceptions=True)
-        await booted.db.close()
+        try:
+            if paired is not None:
+                await paired.aclose()
+        finally:
+            await booted.db.close()
 
 
 def start_embedded(booted: Booted, stop: asyncio.Event) -> asyncio.Task[None] | None:
