@@ -25,6 +25,8 @@ from datafoundation.bridge.paths import Endpoint
 from datafoundation.bridge.protocol import create_protocol_router
 from datafoundation.bridge.service_tokens import ServiceTokenCache
 from datafoundation.bridge.sso_routes import create_sso_router
+from datafoundation.bridge.tokens import Unauthorized
+from datafoundation.bridge.visible import VisibleError, list_visible
 from datafoundation.clock import SYSTEM_CLOCK
 from datafoundation.config import Settings
 from datafoundation.store import Database, StoreError
@@ -102,8 +104,62 @@ class BridgeRuntime:
         self._global_backoff_until = 0.0
         self._manifest_done = False
         self._refresh_lock = asyncio.Lock()
+        # A bound, instance-local DI callback for policy; no credentials leave bridge.
+        self.app.state.policy_visibility = self.get_policy_visible
         if paired is not None and paired.lookup is not None:
             paired.lookup.configure(self.refresh)
+
+    async def get_policy_visible(
+        self,
+        tenant: UUID,
+        user: UUID,
+        authz_version: int,
+        object_key: str,
+        match: str,
+    ) -> tuple[bool, tuple[tuple[str, ...], ...], frozenset[str]]:
+        """Use only the existing installation-specific client and validated service account."""
+        if self.paired is None or "authz.check" not in self.paired.allowed:
+            raise BridgeError("zens_unavailable")
+        cached = self._tenants.get(tenant)
+        if cached is None or "authz.check" not in cached.installation.scopes:
+            raise BridgeError("zens_unavailable")
+        async with self.db.in_tenant(tenant) as tx:
+            active = await tx.fetchval(
+                """SELECT EXISTS(SELECT 1 FROM df.tenants t
+                    JOIN df.zens_installations i ON i.tenant_id=t.id
+                    JOIN df.org_members m ON m.tenant_id=t.id
+                    WHERE t.id=$1 AND t.status='active' AND t.org_authz_version=$2
+                    AND i.status='active' AND i.installation_id=$3 AND i.service_account_id=$4
+                    AND 'authz.check'=ANY(i.scopes) AND m.id=$5 AND m.status='active')""",
+                tenant,
+                authz_version,
+                cached.installation.installation_id,
+                cached.installation.service_account_id,
+                user,
+            )
+        if not active:
+            raise BridgeError("zens_unavailable")
+        try:
+            async with asyncio.timeout(5):
+                token = await cached.credentials.get()
+                claims = await self.paired.protocol.verifier.service_account(
+                    token,
+                    tenant_id=str(tenant),
+                    installation_id=str(cached.installation.installation_id),
+                    account_id=str(cached.installation.service_account_id),
+                )
+                scope = claims.get("scope")
+                if not isinstance(scope, str) or "authz.check" not in scope.split():
+                    raise BridgeError("zens_unavailable")
+                result = await list_visible(
+                    cached.client, token, object_key, service=True, user=user, match=match
+                )
+        except (BridgeError, VisibleError, Unauthorized, TimeoutError) as exc:
+            raise BridgeError("zens_unavailable") from exc
+        if result.authz_version != authz_version or self._tenants.get(tenant) is not cached:
+            raise BridgeError("zens_unavailable")
+        values = tuple((x,) if isinstance(x, str) else x for x in result.values)
+        return result.unrestricted, values, frozenset(result.hidden_properties)
 
     async def aclose(self) -> None:
         for value in self._tenants.values():

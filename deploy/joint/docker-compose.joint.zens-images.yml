@@ -1,0 +1,8 @@
+# Optional release-tag test overlay; no source builds in image mode.
+services:
+  backend:
+    build: !reset null
+    image: "zens-backend:${JOINT_ZENS_IMAGE_TAG:?required approved image tag}"
+  agent:
+    build: !reset null
+    image: "zens-agent:${JOINT_ZENS_IMAGE_TAG:?required approved image tag}"

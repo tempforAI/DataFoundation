@@ -1,0 +1,30 @@
+# Synthetic joint testing only. Never layer this file on a production project.
+services:
+  df-server:
+    ports: !override
+      - "${JOINT_HOST_BIND:-127.0.0.1}:${JOINT_DF_PORT:-18700}:8700"
+    environment:
+      DF_LLM_PROVIDER: fake
+      DF_EMBEDDING_PROVIDER: fake
+  df-worker:
+    environment:
+      DF_LLM_PROVIDER: fake
+      DF_EMBEDDING_PROVIDER: fake
+  faultproxy:
+    image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["python", "/test/faultproxy.py", "--target", "http://df-server:8700",
+              "--listen", "0.0.0.0:9100", "--control-port", "9101"]
+    volumes:
+      - "${JOINT_DF_ROOT:?synthetic test checkout required}/scripts/drill/faultproxy.py:/test/faultproxy.py:ro"
+    ports:
+      - "${JOINT_HOST_BIND:-127.0.0.1}:${JOINT_FAULT_PORT:-19100}:9100"
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
+    depends_on:
+      df-server:
+        condition: service_healthy

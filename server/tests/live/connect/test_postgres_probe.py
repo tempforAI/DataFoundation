@@ -6,6 +6,7 @@ import ipaddress
 import secrets
 import uuid
 from collections.abc import Callable, Iterator
+from typing import Any
 from urllib.parse import urlsplit
 
 import asyncpg
@@ -138,3 +139,147 @@ async def test_real_source_permissions_and_filters(
     assert (await probe_postgres(missing_db, password, policy)).category == "database_not_found"
     excluded = config.model_copy(update={"exclude_tables": ("public.orders",)})
     assert not (await discover_postgres(excluded, password, policy)).tables
+
+
+@pytest.mark.security
+@pytest.mark.req("06:C-05")
+def test_service_crud_audit_real_source(
+    target: tuple[PostgresConfig, Secret, EgressPolicy, str, str],
+    migrated_db: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+
+    from datafoundation.connect import service
+    from datafoundation.connect.repository import SourceConflict
+    from datafoundation.connect.service import SourceService, source_generation
+    from datafoundation.connect.source import DatabaseSource
+    from datafoundation.store import Database
+    from datafoundation.tenancy.principal import resolve_session
+    from tests.support.metadb_fixtures import with_db
+    from tests.support.tenants import new_member, new_tenant
+
+    config, password, policy, _, _ = target
+    monkeypatch.setattr(service, "pin_target", getattr(postgres, "pin_target"))  # noqa: B009
+
+    async def body(db: Database) -> None:
+        tenant = await new_tenant(db)
+        other_tenant = await new_tenant(db)
+        owner = await new_member(db, tenant, identity="owner")
+        other = await new_member(db, other_tenant, identity="owner")
+        member = await new_member(db, tenant)
+        admin = await new_member(db, tenant, identity="admin")
+        p_admin = await resolve_session(db, admin.token)
+        p, p_other, p_member = (
+            await resolve_session(db, owner.token),
+            await resolve_session(db, other.token),
+            await resolve_session(db, member.token),
+        )
+
+        for tenant_id in (tenant, other_tenant):
+            async with db.in_tenant(tenant_id) as tx:
+                await tx.execute(
+                    "UPDATE df.tenants SET org_authz_version=1,org_synced_at=clock_timestamp()"
+                )
+                await tx.execute("UPDATE df.org_snapshots SET synced_at=clock_timestamp()")
+        svc = SourceService(db, Secret(base64.b64encode(bytes(range(32))).decode()), policy)
+        spec = DatabaseSource("customer", "Customer", "postgresql", config)
+        with pytest.raises(SourceConflict, match="permission_denied"):
+            await svc.create(p_member, spec, password)
+        created = await svc.create(p, spec, password)
+        assert created.lifecycle == "draft" and created.credential_set
+        assert created == await svc.get(p, created.id)
+        with pytest.raises(SourceConflict, match="source_not_found"):
+            await svc.get(p_admin, created.id)
+        async with db.in_tenant(tenant) as tx:
+            await tx.execute(
+                """INSERT INTO df.grants(tenant_id,subject_type,subject_ref,resource_type,
+                    resource_ref,actions)
+                VALUES($1,'member',$2,'source',$3,ARRAY['discover'])""",
+                tenant,
+                str(admin.user_id),
+                str(created.id),
+            )
+            await tx.execute("UPDATE df.tenants SET policy_version=policy_version+1")
+        assert (await svc.get(p_admin, created.id)).id == created.id
+        with pytest.raises(SourceConflict, match="permission_denied"):
+            await svc.test(p_admin, created.id)
+
+        with pytest.raises(SourceConflict, match="source_not_found"):
+            await svc.get(p_other, created.id)
+        with pytest.raises(SourceConflict, match="source_not_verified"):
+            await svc.enable(p, created.id)
+        async with db.in_tenant(tenant) as tx:
+            initial_generation = await source_generation(tx)
+        assert (await svc.test(p, created.id)).ok
+        assert (await svc.enable(p, created.id)).lifecycle == "enabled"
+        async with db.in_tenant(tenant) as tx:
+            assert initial_generation != await source_generation(tx)
+            assert (
+                await tx.fetchval(
+                    "SELECT count(*) FROM df.df_jobs WHERE target_id=$1 "
+                    "AND kind='source_discovery'",
+                    created.id,
+                )
+                == 1
+            )
+            rows = await tx.fetch(
+                "SELECT action,detail::text FROM df.audit_log WHERE target_id=$1 ORDER BY seq",
+                str(created.id),
+            )
+            assert [row["action"] for row in rows] == [
+                "source.create",
+                "source.test",
+                "source.enable",
+            ]
+            assert all(password.reveal() not in row["detail"] for row in rows)
+        from dataclasses import replace
+
+        bad_config = config.model_copy(update={"database": "does_not_exist"})
+        with pytest.raises(SourceConflict, match="source_test_failed"):
+            await svc.update(p, created.id, 1, replace(spec, config=bad_config))
+        assert (await svc.get(p, created.id)).config_version == 1
+        changed = await svc.update(
+            p,
+            created.id,
+            1,
+            replace(spec, config=config.model_copy(update={"include_tables": ("orders",)})),
+        )
+        assert changed.config_version == 2 and not changed.needs_retest
+        with pytest.raises(SourceConflict, match="source_test_failed"):
+            await svc.replace_credential(p, created.id, 2, Secret("wrong-synthetic"))
+        assert (await svc.get(p, created.id)).config_version == 2
+        assert (await svc.replace_credential(p, created.id, 2, password)).config_version == 3
+        with pytest.raises(SourceConflict, match="source_in_use"):
+            await svc.disable(p, created.id, (await svc.impact(p, created.id)).digest)
+        # Complete the synthetic discovery job only; no product handler is claimed here.
+        async with db.in_tenant(tenant) as tx:
+            await tx.execute(
+                "UPDATE df.df_jobs SET status='done',finished_at=clock_timestamp() "
+                "WHERE target_id=$1",
+                created.id,
+            )
+            await tx.execute(
+                "UPDATE df.source_discoveries SET status='succeeded' WHERE source_id=$1", created.id
+            )
+        impact = await svc.impact(p, created.id)
+        assert impact.count == 0
+        with pytest.raises(SourceConflict, match="impact_changed"):
+            await svc.disable(p, created.id, "wrong")
+        assert (await svc.disable(p, created.id, impact.digest)).lifecycle == "disabled"
+        await svc.delete(p, created.id, impact.digest)
+        with pytest.raises(SourceConflict, match="source_not_found"):
+            await svc.get(p, created.id)
+        async with db.in_tenant(tenant) as tx:
+            assert (
+                await tx.fetchval(
+                    "SELECT count(*) FROM df.sealed_secrets WHERE owner_id=$1", created.id
+                )
+                == 0
+            )
+            assert (
+                await tx.fetchval("SELECT lifecycle FROM df.sources WHERE id=$1", created.id)
+                == "deleted"
+            )
+
+    run(with_db(migrated_db, body))

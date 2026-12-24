@@ -178,6 +178,10 @@ def _audit_verify(access_retention_days: int) -> Callable[[JobContext], Any]:
 
 async def _retention_cleanup(ctx: JobContext) -> Mapping[str, Any]:
     async with ctx.tenant() as tx:
+        if not await tx.fetchval(
+            "SELECT pg_try_advisory_xact_lock_shared(df.advisory_key($1))", "df_backup"
+        ):
+            return {"skipped": "backup_in_progress"}
         counts = await retention.apply(tx, retention.RULES, ctx.clock.now())
     return {"deleted": {k: v for k, v in counts.items() if v}}
 

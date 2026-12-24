@@ -131,3 +131,65 @@ async def test_credential_public_summary_and_missing_rows_never_decrypt() -> Non
         await credential_status(Tx(driver), TENANT, SOURCE)
     with pytest.raises(SourceConflict, match="credential_missing"):
         await load_password(Tx(driver), TENANT, SOURCE, 1, MASTER)
+
+
+@pytest.mark.asyncio
+@pytest.mark.security
+@pytest.mark.req("06:C-05")
+async def test_probe_record_cas_and_enable_locked_contract() -> None:
+    from datafoundation.connect.postgres import ProbeResult
+    from datafoundation.connect.repository import record_probe, require_verified_for_enable
+
+    class ProbeRecorder(Recorder):
+        applied = True
+
+        async def fetchval(self, sql: str, *args: Any) -> bool:
+            self.calls.append((" ".join(sql.split()), args))
+            return self.applied
+
+    driver = ProbeRecorder()
+    tx = Tx(driver)
+    result = ProbeResult(True, "ok", (), "16.2", 1, datetime(2026, 12, 24, tzinfo=UTC))
+    assert await record_probe(tx, TENANT, SOURCE, 2, result)
+    sql, args = driver.calls[-1]
+    assert "config_version=$3" in sql and "connectivity_checked_at < $6" in sql
+    assert args[:5] == (TENANT, SOURCE, 2, "ok", "ok")
+    driver.applied = False
+    assert not await record_probe(tx, TENANT, SOURCE, 2, result)
+    with pytest.raises(ValueError):
+        await record_probe(
+            tx, TENANT, SOURCE, 2, ProbeResult(True, "auth_failed", (), "", 1, result.checked_at)
+        )
+    for row, code in (
+        (None, "source_state_invalid"),
+        ({"lifecycle": "enabled"}, "source_state_invalid"),
+        (
+            {
+                "lifecycle": "draft",
+                "config_version": 2,
+                "connectivity_config_version": 1,
+                "connectivity_status": "ok",
+            },
+            "source_not_verified",
+        ),
+    ):
+        driver.result = row
+        with pytest.raises(SourceConflict, match=code):
+            await require_verified_for_enable(tx, TENANT, SOURCE)
+        assert "FOR UPDATE" in driver.calls[-1][0]
+    driver.result = {
+        "lifecycle": "disabled",
+        "config_version": 2,
+        "credential_version": 1,
+        "connectivity_config_version": 2,
+        "connectivity_status": "ok",
+    }
+    assert await require_verified_for_enable(tx, TENANT, SOURCE) == 2
+    driver.result["lifecycle"] = "enabled"
+    with pytest.raises(SourceConflict, match="source_version_conflict"):
+        await replace_password(tx, TENANT, SOURCE, 2, MASTER, Secret("synthetic"), verified=result)
+    driver.applied = True
+    assert (
+        await replace_password(tx, TENANT, SOURCE, 2, MASTER, Secret("synthetic"), verified=result)
+        == 3
+    )

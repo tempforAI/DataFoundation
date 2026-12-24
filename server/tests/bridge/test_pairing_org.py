@@ -176,3 +176,51 @@ def test_duplicate_installation_or_account_across_tenants_rejected() -> None:
         }
         with pytest.raises(PairingError):
             parse_installations([rows[0], second], tuple(SCOPES))
+
+
+def test_org_snapshot_accepts_full_builtin_role_metadata_only() -> None:
+    page = org_page()
+    page["roles"].append(
+        {
+            "key": "external",
+            "name": "External",
+            "builtin": "external",
+            "description": "",
+            "features": [],
+        }
+    )
+    result = parse_pages([page])
+    assert ("external", "External", True, "", []) in result.roles
+    assert all(role != "external" for _, role in result.member_roles)
+    page["members"]["items"][0]["roles"].append("external")
+    with pytest.raises(SnapshotError):
+        parse_pages([page])
+    page["members"]["items"][0]["roles"].remove("external")
+    page["members"]["items"][0]["identity"] = "external"
+    with pytest.raises(SnapshotError):
+        parse_pages([page])
+    page["members"]["items"][0]["identity"] = "member"
+    page["roles"][-1]["key"] = "pretend_external"
+    with pytest.raises(SnapshotError):
+        parse_pages([page])
+
+
+def test_org_department_nullable_wire_code_is_missing_not_literal_null() -> None:
+    page = org_page()
+    page["departments"] = [
+        {
+            "id": str(uuid4()),
+            "parent_id": None,
+            "name": "No code",
+            "code": None,
+            "leader_id": None,
+            "sort": 0,
+        }
+    ]
+    assert parse_pages([page]).departments[0][3] == ""
+    page["departments"][0]["code"] = 1
+    with pytest.raises(SnapshotError):
+        parse_pages([page])
+    del page["departments"][0]["code"]
+    with pytest.raises(SnapshotError):
+        parse_pages([page])

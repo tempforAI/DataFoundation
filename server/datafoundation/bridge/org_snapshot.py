@@ -110,24 +110,37 @@ def parse_pages(pages: list[dict[str, Any]]) -> Snapshot:
         if dept_id in dept_ids:
             raise SnapshotError()
         dept_ids.add(dept_id)
+        if "code" not in item:
+            raise SnapshotError()
+        code = item["code"]
         departments.append(
             (
                 dept_id,
                 _nullable_uuid(item.get("parent_id")),
                 _str(item.get("name")),
-                _str(item.get("code")),
+                "" if code is None else _str(code),
                 _nullable_uuid(item.get("leader_id")),
                 _int(item.get("sort")),
             )
         )
     role_keys: set[str] = set()
+    external_roles: set[str] = set()
     roles: list[tuple[Any, ...]] = []
     for raw in roles_raw:
         item = _obj(raw)
         key, builtin = _str(item.get("key")), item.get("builtin")
-        if not key or key in role_keys or builtin not in (None, "owner", "admin", "member"):
+        if (
+            not key
+            or key in role_keys
+            or builtin not in (None, "owner", "admin", "member", "external")
+            or (builtin is not None and key != builtin)
+        ):
             raise SnapshotError()
         role_keys.add(key)
+        # Main program exports every role, including the external builtin as
+        # metadata; only owner/admin/member subjects may enter our snapshot.
+        if builtin == "external":
+            external_roles.add(key)
         roles.append(
             (
                 key,
@@ -175,7 +188,11 @@ def parse_pages(pages: list[dict[str, Any]]) -> Snapshot:
                 (member, _str(item.get("name")), _str(item.get("email")), status, identity, dept)
             )
             member_roles = [_str(x) for x in _list(item.get("roles"))]
-            if len(set(member_roles)) != len(member_roles) or not set(member_roles) <= role_keys:
+            if (
+                len(set(member_roles)) != len(member_roles)
+                or not set(member_roles) <= role_keys
+                or not set(member_roles).isdisjoint(external_roles)
+            ):
                 raise SnapshotError()
             memberships.extend((member, role) for role in member_roles)
     if len(members) != total:

@@ -99,3 +99,72 @@ def test_credential_storage_and_tenant_rls(migrated_db: MetaDb) -> None:
                 await replace_password(tx, tenant, source, 3, master, Secret("not-written"))
 
     run(with_db(migrated_db, body))
+
+
+@pytest.mark.security
+@pytest.mark.req("06:C-05")
+def test_probe_cas_and_enable_preconditions(migrated_db: MetaDb) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from datafoundation.connect.postgres import ProbeResult
+    from datafoundation.connect.repository import record_probe, require_verified_for_enable
+
+    async def body(db: Database) -> None:
+        tenant = await new_tenant(db)
+        other = await new_tenant(db)
+        master = Secret(base64.b64encode(bytes(range(32))).decode())
+        spec = DatabaseSource(
+            "customer",
+            "Customer",
+            "postgresql",
+            PostgresConfig(
+                host="db.example.com", database="customer", username="reader", sslmode="require"
+            ),
+        )
+        now = datetime(2026, 12, 24, tzinfo=UTC)
+        ok = ProbeResult(True, "ok", (), "16.2", 4, now)
+        failed = ProbeResult(False, "auth_failed", (), "", 6, now + timedelta(seconds=2))
+        async with db.in_tenant(tenant) as tx:
+            source = await create_database_source(
+                tx, tenant, uuid.uuid4(), spec, master, Secret("synthetic")
+            )
+            with pytest.raises(SourceConflict, match="source_not_verified"):
+                await require_verified_for_enable(tx, tenant, source)
+            assert await record_probe(tx, tenant, source, 1, ok)
+            assert await require_verified_for_enable(tx, tenant, source) == 1
+            assert await record_probe(tx, tenant, source, 1, failed)
+            assert not await record_probe(tx, tenant, source, 1, ok)
+            with pytest.raises(SourceConflict, match="source_not_verified"):
+                await require_verified_for_enable(tx, tenant, source)
+            assert await replace_password(tx, tenant, source, 1, master, Secret("new")) == 2
+            row = await tx.fetchrow(
+                "SELECT connectivity_status,connectivity_config_version "
+                "FROM df.sources WHERE id=$1",
+                source,
+            )
+            assert (
+                row is not None
+                and row["connectivity_status"] == "failed"
+                and row["connectivity_config_version"] == 1
+            )
+            assert not await record_probe(tx, tenant, source, 1, failed)
+            assert await record_probe(tx, tenant, source, 2, ok)
+            assert await require_verified_for_enable(tx, tenant, source) == 2
+            await tx.execute("UPDATE df.sources SET lifecycle='enabled' WHERE id=$1", source)
+            assert await record_probe(tx, tenant, source, 2, failed)
+            assert (
+                await tx.fetchval("SELECT lifecycle FROM df.sources WHERE id=$1", source)
+                == "enabled"
+            )
+            with pytest.raises(SourceConflict, match="source_state_invalid"):
+                await require_verified_for_enable(tx, tenant, source)
+            with pytest.raises(ValueError):
+                await record_probe(
+                    tx, tenant, source, 2, ProbeResult(True, "auth_failed", (), "", 1, now)
+                )
+        async with db.in_tenant(other) as tx:
+            assert not await record_probe(tx, tenant, source, 2, failed)
+            with pytest.raises(SourceConflict, match="source_state_invalid"):
+                await require_verified_for_enable(tx, tenant, source)
+
+    run(with_db(migrated_db, body))

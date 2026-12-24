@@ -15,6 +15,7 @@ from datafoundation.store.db import Tx
 from datafoundation.store.sealing import Sealed
 
 from .credentials import seal_password, unseal_password
+from .postgres import ProbeResult
 from .source import DatabaseSource
 
 
@@ -90,6 +91,8 @@ async def replace_password(
     expected_config_version: int,
     master: Secret,
     password: Secret | None,
+    *,
+    verified: ProbeResult | None = None,
 ) -> int:
     row = await tx.fetchrow(
         """SELECT config_version,credential_version,lifecycle FROM df.sources
@@ -100,7 +103,13 @@ async def replace_password(
     if (
         row is None
         or row["config_version"] != expected_config_version
-        or row["lifecycle"] not in ("draft", "disabled")
+        or row["lifecycle"] not in ("draft", "disabled", "enabled")
+        or (
+            row["lifecycle"] == "enabled"
+            and (
+                password is None or verified is None or not verified.ok or verified.category != "ok"
+            )
+        )
     ):
         raise SourceConflict("source_version_or_lifecycle_conflict")
     version = int(row["credential_version"]) + 1
@@ -117,14 +126,17 @@ async def replace_password(
         )
     await tx.execute(
         """UPDATE df.sources SET credential_version=$3,config_version=config_version+1,
-        connectivity_status='unknown',connectivity_category='',connectivity_checked_at=NULL,
-        connectivity_config_version=NULL,discovery_status=CASE WHEN discovery_status='never'
-        THEN 'never' ELSE 'stale' END,updated_at=clock_timestamp()
+        discovery_status=CASE WHEN discovery_status='succeeded'
+        THEN 'stale' ELSE discovery_status END,updated_at=clock_timestamp()
         WHERE tenant_id=$1 AND id=$2""",
         tenant,
         source,
         version,
     )
+    if verified is not None and not await record_probe(
+        tx, tenant, source, expected_config_version + 1, verified
+    ):
+        raise SourceConflict("source_version_conflict")
     return expected_config_version + 1
 
 
@@ -168,3 +180,85 @@ async def load_password(
         row["kek_id"], row["wrapped_dek"], row["dek_nonce"], row["nonce"], row["ciphertext"]
     )
     return unseal_password(master, tenant, source, expected_credential_version, sealed)
+
+
+_PROBE_CATEGORIES = frozenset(
+    {
+        "ok",
+        "dns_failed",
+        "egress_blocked",
+        "connect_timeout",
+        "connect_refused",
+        "tls_failed",
+        "auth_failed",
+        "database_not_found",
+        "permission_denied",
+        "protocol_error",
+        "upstream_error",
+        "timeout",
+        "unknown",
+    }
+)
+
+
+async def record_probe(
+    tx: Tx,
+    tenant: UUID,
+    source: UUID,
+    expected_config_version: int,
+    result: ProbeResult,
+) -> bool:
+    """Only server-produced ProbeResult; stale completions never overwrite current state.
+
+    External I/O is completed before opening this transaction. The caller must
+    append source.test audit in the same transaction and enforce test throttling.
+    """
+    if (
+        result.category not in _PROBE_CATEGORIES
+        or result.ok != (result.category == "ok")
+        or result.checked_at.tzinfo is None
+        or result.latency_ms < 0
+    ):
+        raise ValueError("invalid probe result")
+    applied = await tx.fetchval(
+        """UPDATE df.sources SET connectivity_status=$4, connectivity_category=$5,
+        connectivity_checked_at=$6, connectivity_config_version=$3,
+        updated_at=clock_timestamp()
+        WHERE tenant_id=$1 AND id=$2 AND config_version=$3 AND lifecycle<>'deleted'
+        AND (connectivity_config_version IS DISTINCT FROM $3 OR connectivity_checked_at IS NULL
+             OR connectivity_checked_at < $6)
+        RETURNING true""",
+        tenant,
+        source,
+        expected_config_version,
+        "ok" if result.ok else "failed",
+        result.category,
+        result.checked_at,
+    )
+    return applied is True
+
+
+async def require_verified_for_enable(
+    tx: Tx,
+    tenant: UUID,
+    source: UUID,
+) -> int:
+    """Lock and check the enable preconditions; do not enable without orchestration.
+
+    The caller must hold the transaction while applying lifecycle, engine generation,
+    discovery scheduling and audit changes. No side effects are performed here.
+    """
+    row = await tx.fetchrow(
+        """SELECT lifecycle,config_version,connectivity_config_version,connectivity_status
+        FROM df.sources WHERE tenant_id=$1 AND id=$2 FOR UPDATE""",
+        tenant,
+        source,
+    )
+    if row is None or row["lifecycle"] not in ("draft", "disabled"):
+        raise SourceConflict("source_state_invalid")
+    if (
+        row["connectivity_status"] != "ok"
+        or row["config_version"] != row["connectivity_config_version"]
+    ):
+        raise SourceConflict("source_not_verified")
+    return int(row["config_version"])

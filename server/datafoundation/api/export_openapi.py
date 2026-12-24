@@ -21,6 +21,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.openapi.utils import get_openapi
 
 from datafoundation.api import me
+from datafoundation.policy import routes as policy_routes
 
 API_PREFIX = "/api/v1"
 TITLE = "DataFoundation 页面接口"
@@ -28,7 +29,7 @@ SCHEMA_VERSION = "0.1.0"
 
 # 页面接口路由清单:P1-03 起各模块在这里登记自己的 `/api/v1` 路由器。
 # 导出与应用装配都只认这一份清单,避免「服务上有、类型里没有」。
-PAGE_ROUTERS: tuple[APIRouter, ...] = (me.router,)
+PAGE_ROUTERS: tuple[APIRouter, ...] = (me.router, policy_routes.router)
 
 
 def build_app(routers: Sequence[APIRouter] = PAGE_ROUTERS) -> FastAPI:

@@ -199,6 +199,9 @@ def _writable(directory: Path) -> bool:
 
 def check_data_dirs(root: Path, role: Role, *, uid: int | None = None) -> str | None:
     """14 §3.6 第 10 条:返回失败类别或 None。属主应为本进程(镜像里 uid 10001,14 §2.2)。"""
+    marker = root / "incoming" / ".df-restore-in-progress"
+    if marker.exists() or marker.is_symlink():
+        return "data_dir_invalid"
     owner = os.geteuid() if uid is None else uid
     for name, should_write in _subdirs(role).items():
         directory = root / name

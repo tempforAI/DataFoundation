@@ -1,0 +1,8 @@
+# Applied to the read-only main-program checkout only for synthetic joint testing.
+services:
+  backend:
+    ports: !override
+      - "${JOINT_HOST_BIND:-127.0.0.1}:${JOINT_ZENS_PORT:-18080}:8080"
+  agent:
+    environment:
+      ZENS_LLM_PROVIDER: fake

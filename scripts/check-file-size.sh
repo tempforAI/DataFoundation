@@ -3,7 +3,7 @@
 #
 #   规则 1  已跟踪的手写源码(.py .ts .tsx .js .mjs)单文件 ≤ 800 行。
 #           不计行数:测试文件(test_*.py、*_test.py、conftest.py、*.test.*、*.spec.*、tests/、e2e/ 目录)、
-#           生成物(web/src/api/schema.d.ts 一类 .d.ts 不在上述扩展名内;另排除 generated/ 目录)。
+#           生成物(精确生成路径 web/src/api/schema.d.ts 与 generated/ 目录；仍受 1 MiB 文件大小上限)。
 #   规则 2  任何已跟踪文件 ≤ 1 MiB(1048576 字节)。
 #
 # 只看已跟踪文件:新文件先 `git add` 再自查。超标时逐个列出并以退出码 1 结束;用法或环境错误退出码 2。
@@ -25,7 +25,7 @@ counts_lines() {
     *) return 1 ;;
   esac
   case "$f" in
-    tests/* | */tests/* | e2e/* | */e2e/* | */generated/*) return 1 ;;
+    tests/* | */tests/* | e2e/* | */e2e/* | */generated/* | web/src/api/schema.d.ts) return 1 ;;
     test_*.py | */test_*.py | *_test.py | conftest.py | */conftest.py) return 1 ;;
     *.test.ts | *.test.tsx | *.test.js | *.test.mjs | *.spec.ts | *.spec.tsx) return 1 ;;
   esac
@@ -82,9 +82,11 @@ self_test() {
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/df-size-selftest.XXXXXX")"
   trap 'rm -rf "$tmp"' RETURN
   git -C "$tmp" init -q
-  mkdir -p "$tmp/server/datafoundation" "$tmp/server/tests" "$tmp/web/src"
+  mkdir -p "$tmp/server/datafoundation" "$tmp/server/tests" "$tmp/web/src/api"
   seq 1 801 | sed 's/^/x = /' >"$tmp/server/datafoundation/long.py"
   seq 1 900 | sed 's/^/x = /' >"$tmp/server/tests/test_long.py"     # 测试文件不计行数
+  seq 1 900 | sed 's/^/declare const generated: number;/' >"$tmp/web/src/api/schema.d.ts" # 精确生成物路径
+  seq 1 801 | sed 's/^/declare const manual: number;/' >"$tmp/web/src/manual.d.ts" # 手写声明仍计
   seq 1 800 | sed 's/^/let x = 1;/' >"$tmp/web/src/ok.ts"           # 恰好 800 行放行
   head -c 1048577 /dev/zero | tr '\0' 'a' >"$tmp/big.txt"
   git -C "$tmp" add -A
@@ -93,11 +95,12 @@ self_test() {
   [ "$rc" -eq 1 ] || { echo "自测失败:植入超标后退出码应为 1,实际 $rc" >&2; return 1; }
   grep -q "801 行  server/datafoundation/long.py" <<<"$out" || { echo "自测失败:没抓到 801 行的源码" >&2; return 1; }
   grep -q "1048577 字节  big.txt" <<<"$out" || { echo "自测失败:没抓到超 1 MiB 的文件" >&2; return 1; }
-  if grep -q "test_long.py\|ok.ts" <<<"$out"; then
+  grep -q "801 行  web/src/manual.d.ts" <<<"$out" || { echo "自测失败:漏检手写声明" >&2; return 1; }
+  if grep -q "test_long.py\|ok.ts\|api/schema.d.ts" <<<"$out"; then
     echo "自测失败:测试文件或恰好 800 行的文件被误报" >&2
     return 1
   fi
-  git -C "$tmp" rm -q --cached big.txt server/datafoundation/long.py
+  git -C "$tmp" rm -q --cached big.txt server/datafoundation/long.py web/src/manual.d.ts
   rc=0
   check_repo "$tmp" >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 0 ] || { echo "自测失败:干净样本应通过" >&2; return 1; }
