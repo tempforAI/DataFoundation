@@ -1,0 +1,12 @@
+{
+  "error": {
+    "code": "validation_failed",
+    "message": "{{str}}",
+    "details": [
+      {
+        "field": "match",
+        "message": "{{str}}"
+      }
+    ]
+  }
+}

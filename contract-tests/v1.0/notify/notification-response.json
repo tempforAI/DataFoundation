@@ -1,0 +1,4 @@
+{
+  "accepted": "{{int}}",
+  "duplicates": "{{int}}"
+}

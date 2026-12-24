@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": "zens-{{uuid}}",
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{{str}}"
+      }
+    ],
+    "isError": false
+  }
+}

@@ -1,0 +1,1646 @@
+{
+  "schema": "matcher-vectors/1",
+  "note": "两侧匹配器实现必须对每条向量给出 expect 结论;expect 为 false 时不匹配路径集合(或请求头名集合)也必须相同。形如 1.0、1e2 的数字按原样字面量读取。",
+  "vectors": [
+    {
+      "id": "ph.uuid.ok",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": "{{uuid}}"
+      },
+      "actual": {
+        "a": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c"
+      },
+      "expect": true
+    },
+    {
+      "id": "ph.uuid.upper",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": "{{uuid}}"
+      },
+      "actual": {
+        "a": "0B6F9A0E-3C1D-4E2A-9B7C-5D4E3F2A1B0C"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/a"
+      ],
+      "note": "只认小写"
+    },
+    {
+      "id": "ph.uuid.short",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": "{{uuid}}"
+      },
+      "actual": {
+        "a": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/a"
+      ]
+    },
+    {
+      "id": "ph.uuid.number",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": "{{uuid}}"
+      },
+      "actual": {
+        "a": 1
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/a"
+      ]
+    },
+    {
+      "id": "ph.ts.offset",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "t": "{{ts}}"
+      },
+      "actual": {
+        "t": "2027-01-05T10:00:00+08:00"
+      },
+      "expect": true
+    },
+    {
+      "id": "ph.ts.zulu-frac",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "t": "{{ts}}"
+      },
+      "actual": {
+        "t": "2027-01-05T02:00:00.123Z"
+      },
+      "expect": true
+    },
+    {
+      "id": "ph.ts.no-zone",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "t": "{{ts}}"
+      },
+      "actual": {
+        "t": "2027-01-05T10:00:00"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/t"
+      ]
+    },
+    {
+      "id": "ph.ts.bad-date",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "t": "{{ts}}"
+      },
+      "actual": {
+        "t": "2027-02-30T10:00:00+08:00"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/t"
+      ],
+      "note": "形状对但日期不存在"
+    },
+    {
+      "id": "ph.ts.bad-hour",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "t": "{{ts}}"
+      },
+      "actual": {
+        "t": "2027-01-05T24:00:00Z"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/t"
+      ]
+    },
+    {
+      "id": "ph.ts.space",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "t": "{{ts}}"
+      },
+      "actual": {
+        "t": "2027-01-05 10:00:00+08:00"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/t"
+      ]
+    },
+    {
+      "id": "ph.jwt.ok",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "j": "{{jwt}}"
+      },
+      "actual": {
+        "j": "aGVhZGVy.cGF5bG9hZA.c2lnbmF0dXJl"
+      },
+      "expect": true
+    },
+    {
+      "id": "ph.jwt.two-parts",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "j": "{{jwt}}"
+      },
+      "actual": {
+        "j": "aGVhZGVy.cGF5bG9hZA"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/j"
+      ]
+    },
+    {
+      "id": "ph.jwt.padding",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "j": "{{jwt}}"
+      },
+      "actual": {
+        "j": "aGVhZGVy.cGF5bG9hZA==.c2lnbmF0dXJl"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/j"
+      ]
+    },
+    {
+      "id": "ph.b64url.ok",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "s": "{{b64url:8}}"
+      },
+      "actual": {
+        "s": "Ab_-0z9Q"
+      },
+      "expect": true
+    },
+    {
+      "id": "ph.b64url.len",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "s": "{{b64url:8}}"
+      },
+      "actual": {
+        "s": "Ab_-0z9"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/s"
+      ]
+    },
+    {
+      "id": "ph.b64url.plus",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "s": "{{b64url:8}}"
+      },
+      "actual": {
+        "s": "Ab+/0z9Q"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/s"
+      ]
+    },
+    {
+      "id": "ph.kid.ok",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "k": "{{kid}}"
+      },
+      "actual": {
+        "k": "zk_20270105_0a1b2c3d"
+      },
+      "expect": true
+    },
+    {
+      "id": "ph.kid.bad-date",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "k": "{{kid}}"
+      },
+      "actual": {
+        "k": "zk_20271305_0a1b2c3d"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/k"
+      ]
+    },
+    {
+      "id": "ph.kid.upper-hex",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "k": "{{kid}}"
+      },
+      "actual": {
+        "k": "zk_20270105_0A1B2C3D"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/k"
+      ]
+    },
+    {
+      "id": "ph.ref.ok",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "r": "{{ref}}"
+      },
+      "actual": {
+        "r": "run_2027.01:05-a"
+      },
+      "expect": true
+    },
+    {
+      "id": "ph.ref.space",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "r": "{{ref}}"
+      },
+      "actual": {
+        "r": "run 1"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/r"
+      ]
+    },
+    {
+      "id": "ph.ref.empty",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "r": "{{ref}}"
+      },
+      "actual": {
+        "r": ""
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/r"
+      ]
+    },
+    {
+      "id": "ph.ref.too-long",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "r": "{{ref}}"
+      },
+      "actual": {
+        "r": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/r"
+      ]
+    },
+    {
+      "id": "ph.int.ok",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "n": "{{int}}"
+      },
+      "actual": {
+        "n": -42
+      },
+      "expect": true
+    },
+    {
+      "id": "ph.int.decimal",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "n": "{{int}}"
+      },
+      "actual": {
+        "n": 1.0
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/n"
+      ],
+      "note": "1.0 不是整数字面量"
+    },
+    {
+      "id": "ph.int.exp",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "n": "{{int}}"
+      },
+      "actual": {
+        "n": 1e3
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/n"
+      ]
+    },
+    {
+      "id": "ph.int.bool",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "n": "{{int}}"
+      },
+      "actual": {
+        "n": true
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/n"
+      ]
+    },
+    {
+      "id": "ph.int.string",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "n": "{{int}}"
+      },
+      "actual": {
+        "n": "1"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/n"
+      ]
+    },
+    {
+      "id": "ph.str.empty",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "s": "{{str}}"
+      },
+      "actual": {
+        "s": ""
+      },
+      "expect": true
+    },
+    {
+      "id": "ph.str.null",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "s": "{{str}}"
+      },
+      "actual": {
+        "s": null
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/s"
+      ]
+    },
+    {
+      "id": "ph.any.null",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": "{{any}}"
+      },
+      "actual": {
+        "a": null
+      },
+      "expect": true
+    },
+    {
+      "id": "ph.any.object",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": "{{any}}"
+      },
+      "actual": {
+        "a": {
+          "x": [
+            1,
+            2
+          ]
+        }
+      },
+      "expect": true
+    },
+    {
+      "id": "ph.any.missing",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": "{{any}}"
+      },
+      "actual": {},
+      "expect": false,
+      "mismatch_paths": [
+        "/a"
+      ],
+      "note": "{{any}} 不等于可缺"
+    },
+    {
+      "id": "tpl.prefix.ok",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "s": "zcs_{{b64url:4}}"
+      },
+      "actual": {
+        "s": "zcs_AbC-"
+      },
+      "expect": true
+    },
+    {
+      "id": "tpl.prefix.bad",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "s": "zcs_{{b64url:4}}"
+      },
+      "actual": {
+        "s": "zcx_AbC-"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/s"
+      ]
+    },
+    {
+      "id": "tpl.two.ok",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "s": "tool:{{uuid}}:{{uuid}}"
+      },
+      "actual": {
+        "s": "tool:0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c:1c7fab1f-4d2e-4f3b-8c8d-6e5f4a3b2c1d"
+      },
+      "expect": true
+    },
+    {
+      "id": "tpl.regex-chars-literal",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "s": "a.b{{int}}"
+      },
+      "actual": {
+        "s": "axb7"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/s"
+      ],
+      "note": "字面部分按字面比,点号不是通配"
+    },
+    {
+      "id": "tpl.url.ok",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "u": "https://ext.example.com/app/previews/{{ref}}"
+      },
+      "actual": {
+        "u": "https://ext.example.com/app/previews/run_1"
+      },
+      "expect": true
+    },
+    {
+      "id": "lit.string",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": "x"
+      },
+      "actual": {
+        "a": "x "
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/a"
+      ]
+    },
+    {
+      "id": "num.int-vs-decimal",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "n": 1
+      },
+      "actual": {
+        "n": 1.0
+      },
+      "expect": true,
+      "note": "数值相等即相等"
+    },
+    {
+      "id": "num.exp",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "n": 100
+      },
+      "actual": {
+        "n": 1e2
+      },
+      "expect": true
+    },
+    {
+      "id": "num.exact-big",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "n": 9007199254740993
+      },
+      "actual": {
+        "n": 9007199254740992
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/n"
+      ],
+      "note": "超出双精度也必须精确比较"
+    },
+    {
+      "id": "num.exact-decimal",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "n": 0.1
+      },
+      "actual": {
+        "n": 0.10000000000000001
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/n"
+      ]
+    },
+    {
+      "id": "num.bool-vs-1",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "b": true
+      },
+      "actual": {
+        "b": 1
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/b"
+      ]
+    },
+    {
+      "id": "num.0-vs-false",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "n": 0
+      },
+      "actual": {
+        "n": false
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/n"
+      ]
+    },
+    {
+      "id": "null.vs-missing",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": null
+      },
+      "actual": {},
+      "expect": false,
+      "mismatch_paths": [
+        "/a"
+      ]
+    },
+    {
+      "id": "null.vs-empty",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": null
+      },
+      "actual": {
+        "a": ""
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/a"
+      ]
+    },
+    {
+      "id": "type.object-vs-array",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": {}
+      },
+      "actual": {
+        "a": []
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/a"
+      ]
+    },
+    {
+      "id": "type.root",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": 1
+      },
+      "actual": [
+        1
+      ],
+      "expect": false,
+      "mismatch_paths": [
+        ""
+      ]
+    },
+    {
+      "id": "producer.extra",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": 1
+      },
+      "actual": {
+        "a": 1,
+        "b": 2
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/b"
+      ]
+    },
+    {
+      "id": "producer.missing",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": 1,
+        "b": 2
+      },
+      "actual": {
+        "a": 1
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/b"
+      ]
+    },
+    {
+      "id": "producer.nested-extra",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "o": {
+          "a": 1
+        }
+      },
+      "actual": {
+        "o": {
+          "a": 1,
+          "z": 0
+        }
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/o/z"
+      ]
+    },
+    {
+      "id": "consumer.extra",
+      "op": "match",
+      "mode": "consumer",
+      "sample": {
+        "a": 1
+      },
+      "actual": {
+        "a": 1,
+        "b": 2
+      },
+      "expect": true
+    },
+    {
+      "id": "consumer.nested-extra",
+      "op": "match",
+      "mode": "consumer",
+      "sample": {
+        "o": [
+          {
+            "a": 1
+          }
+        ]
+      },
+      "actual": {
+        "o": [
+          {
+            "a": 1,
+            "z": 0
+          }
+        ]
+      },
+      "expect": true
+    },
+    {
+      "id": "consumer.missing",
+      "op": "match",
+      "mode": "consumer",
+      "sample": {
+        "a": 1,
+        "b": 2
+      },
+      "actual": {
+        "a": 1
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/b"
+      ]
+    },
+    {
+      "id": "multi.paths",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": 1,
+        "b": {
+          "c": "{{uuid}}"
+        },
+        "d": [
+          1,
+          2
+        ]
+      },
+      "actual": {
+        "a": 2,
+        "b": {
+          "c": "x"
+        },
+        "d": [
+          1
+        ],
+        "e": 0
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/a",
+        "/b/c",
+        "/d",
+        "/e"
+      ],
+      "note": "不匹配路径是集合,按字典序列出"
+    },
+    {
+      "id": "ptr.escape",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a/b": {
+          "c~d": 1
+        }
+      },
+      "actual": {
+        "a/b": {
+          "c~d": 2
+        }
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/a~1b/c~0d"
+      ]
+    },
+    {
+      "id": "optional.absent",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": 1,
+        "u": "{{str}}"
+      },
+      "actual": {
+        "a": 1
+      },
+      "expect": true,
+      "optional": [
+        "/o/*/url",
+        "/u"
+      ]
+    },
+    {
+      "id": "optional.present-ok",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": 1,
+        "u": "{{str}}"
+      },
+      "actual": {
+        "a": 1,
+        "u": "x"
+      },
+      "expect": true,
+      "optional": [
+        "/o/*/url",
+        "/u"
+      ]
+    },
+    {
+      "id": "optional.present-bad",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": 1,
+        "u": "{{str}}"
+      },
+      "actual": {
+        "a": 1,
+        "u": 2
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/u"
+      ],
+      "note": "在场时照常比较",
+      "optional": [
+        "/o/*/url",
+        "/u"
+      ]
+    },
+    {
+      "id": "optional.wildcard",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "o": [
+          {
+            "k": 1,
+            "url": "{{str}}"
+          }
+        ]
+      },
+      "actual": {
+        "o": [
+          {
+            "k": 1
+          }
+        ]
+      },
+      "expect": true,
+      "optional": [
+        "/o/*/url",
+        "/u"
+      ]
+    },
+    {
+      "id": "optional.not-listed",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": 1,
+        "u": "{{str}}"
+      },
+      "actual": {
+        "u": "x"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/a"
+      ],
+      "optional": [
+        "/o/*/url",
+        "/u"
+      ]
+    },
+    {
+      "id": "optional.consumer-absent",
+      "op": "match",
+      "mode": "consumer",
+      "sample": {
+        "a": 1,
+        "u": "{{str}}"
+      },
+      "actual": {
+        "a": 1,
+        "z": 0
+      },
+      "expect": true,
+      "optional": [
+        "/o/*/url",
+        "/u"
+      ]
+    },
+    {
+      "id": "array.order",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": [
+          1,
+          2
+        ]
+      },
+      "actual": {
+        "a": [
+          2,
+          1
+        ]
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/a/0",
+        "/a/1"
+      ]
+    },
+    {
+      "id": "array.length",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": [
+          1,
+          2
+        ]
+      },
+      "actual": {
+        "a": [
+          1,
+          2,
+          3
+        ]
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/a"
+      ]
+    },
+    {
+      "id": "array.unordered.ok",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": [
+          1,
+          2,
+          2
+        ]
+      },
+      "actual": {
+        "a": [
+          2,
+          1,
+          2
+        ]
+      },
+      "expect": true,
+      "unordered": [
+        "/a"
+      ]
+    },
+    {
+      "id": "array.unordered.multiset",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": [
+          1,
+          2,
+          2
+        ]
+      },
+      "actual": {
+        "a": [
+          2,
+          1,
+          1
+        ]
+      },
+      "expect": false,
+      "unordered": [
+        "/a"
+      ],
+      "mismatch_paths": [
+        "/a"
+      ]
+    },
+    {
+      "id": "array.unordered.objects",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": [
+          {
+            "k": "x",
+            "v": "{{uuid}}"
+          },
+          {
+            "k": "y",
+            "v": 1
+          }
+        ]
+      },
+      "actual": {
+        "a": [
+          {
+            "k": "y",
+            "v": 1
+          },
+          {
+            "k": "x",
+            "v": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c"
+          }
+        ]
+      },
+      "expect": true,
+      "unordered": [
+        "/a"
+      ]
+    },
+    {
+      "id": "array.unordered.backtrack",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "a": [
+          "{{str}}",
+          "x"
+        ]
+      },
+      "actual": {
+        "a": [
+          "x",
+          "y"
+        ]
+      },
+      "expect": true,
+      "unordered": [
+        "/a"
+      ],
+      "note": "贪心会把 {{str}} 配给 x 后失败;必须找完全匹配"
+    },
+    {
+      "id": "array.unordered.wildcard",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "o": [
+          {
+            "s": [
+              1,
+              2
+            ]
+          },
+          {
+            "s": [
+              3
+            ]
+          }
+        ]
+      },
+      "actual": {
+        "o": [
+          {
+            "s": [
+              2,
+              1
+            ]
+          },
+          {
+            "s": [
+              3
+            ]
+          }
+        ]
+      },
+      "expect": true,
+      "unordered": [
+        "/o/*/s"
+      ]
+    },
+    {
+      "id": "array.unordered.wildcard-miss",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "o": [
+          {
+            "s": [
+              1,
+              2
+            ]
+          }
+        ]
+      },
+      "actual": {
+        "o": [
+          {
+            "s": [
+              2,
+              1
+            ]
+          }
+        ]
+      },
+      "expect": false,
+      "unordered": [
+        "/x/*/s"
+      ],
+      "mismatch_paths": [
+        "/o/0/s/0",
+        "/o/0/s/1"
+      ]
+    },
+    {
+      "id": "scope.unordered.ok",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "scope": "openid records.read"
+      },
+      "actual": {
+        "scope": "records.read openid"
+      },
+      "expect": true,
+      "unordered": [
+        "/scope"
+      ]
+    },
+    {
+      "id": "scope.unordered.missing",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "scope": "openid records.read"
+      },
+      "actual": {
+        "scope": "openid"
+      },
+      "expect": false,
+      "unordered": [
+        "/scope"
+      ],
+      "mismatch_paths": [
+        "/scope"
+      ]
+    },
+    {
+      "id": "scope.ordered",
+      "op": "match",
+      "mode": "producer",
+      "sample": {
+        "scope": "openid records.read"
+      },
+      "actual": {
+        "scope": "records.read openid"
+      },
+      "expect": false,
+      "mismatch_paths": [
+        "/scope"
+      ]
+    },
+    {
+      "id": "headers.ok",
+      "op": "headers",
+      "sample": {
+        "ZenS-Request-ID": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+        "User-Agent": "zenS"
+      },
+      "actual": {
+        "ZenS-Request-ID": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c",
+        "User-Agent": "zenS"
+      },
+      "expect": true
+    },
+    {
+      "id": "headers.case-insensitive",
+      "op": "headers",
+      "sample": {
+        "ZenS-Request-ID": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+        "User-Agent": "zenS"
+      },
+      "actual": {
+        "zens-request-id": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c",
+        "USER-AGENT": "zenS",
+        "X-Other": "1"
+      },
+      "expect": true
+    },
+    {
+      "id": "headers.missing",
+      "op": "headers",
+      "sample": {
+        "ZenS-Request-ID": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+        "User-Agent": "zenS"
+      },
+      "actual": {
+        "User-Agent": "zenS"
+      },
+      "expect": false,
+      "mismatch_headers": [
+        "zens-request-id"
+      ]
+    },
+    {
+      "id": "headers.full-match",
+      "op": "headers",
+      "sample": {
+        "ZenS-Request-ID": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+        "User-Agent": "zenS"
+      },
+      "actual": {
+        "ZenS-Request-ID": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c",
+        "User-Agent": "zenS/1.0"
+      },
+      "expect": false,
+      "mismatch_headers": [
+        "user-agent"
+      ]
+    },
+    {
+      "id": "headers.trailing-newline",
+      "op": "headers",
+      "sample": {
+        "ZenS-Request-ID": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+        "User-Agent": "zenS"
+      },
+      "actual": {
+        "ZenS-Request-ID": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c",
+        "User-Agent": "zenS\n"
+      },
+      "expect": false,
+      "mismatch_headers": [
+        "user-agent"
+      ]
+    },
+    {
+      "id": "inject.every-level",
+      "op": "inject",
+      "input": {
+        "a": {
+          "b": [
+            {
+              "c": 1
+            },
+            2
+          ]
+        }
+      },
+      "output": {
+        "a": {
+          "b": [
+            {
+              "c": 1,
+              "x_contract_unknown": "unknown"
+            },
+            2
+          ],
+          "x_contract_unknown": "unknown"
+        },
+        "x_contract_unknown": "unknown"
+      }
+    },
+    {
+      "id": "inject.no-inject",
+      "op": "inject",
+      "input": {
+        "items": [
+          {
+            "data": {
+              "k": 1
+            },
+            "id": 1
+          }
+        ]
+      },
+      "no_inject": [
+        "/items/*/data"
+      ],
+      "output": {
+        "items": [
+          {
+            "data": {
+              "k": 1
+            },
+            "id": 1,
+            "x_contract_unknown": "unknown"
+          }
+        ],
+        "x_contract_unknown": "unknown"
+      }
+    },
+    {
+      "id": "inject.root-array",
+      "op": "inject",
+      "input": [
+        {
+          "a": 1
+        }
+      ],
+      "output": [
+        {
+          "a": 1,
+          "x_contract_unknown": "unknown"
+        }
+      ]
+    },
+    {
+      "id": "verdict.plain.accept",
+      "op": "verdict",
+      "case": {
+        "strict_request": false,
+        "expect_reject": false
+      },
+      "variant": "plain",
+      "result": {
+        "accepted": true
+      },
+      "expect": true
+    },
+    {
+      "id": "verdict.plain.reject",
+      "op": "verdict",
+      "case": {
+        "strict_request": false,
+        "expect_reject": false
+      },
+      "variant": "plain",
+      "result": {
+        "accepted": false,
+        "code": "bad_request"
+      },
+      "expect": false
+    },
+    {
+      "id": "verdict.tolerant.injected-accept",
+      "op": "verdict",
+      "case": {
+        "strict_request": false,
+        "expect_reject": false
+      },
+      "variant": "injected",
+      "result": {
+        "accepted": true
+      },
+      "expect": true,
+      "note": "宽容读:未知字段必须忽略"
+    },
+    {
+      "id": "verdict.tolerant.injected-reject",
+      "op": "verdict",
+      "case": {
+        "strict_request": false,
+        "expect_reject": false
+      },
+      "variant": "injected",
+      "result": {
+        "accepted": false,
+        "code": "bad_request"
+      },
+      "expect": false
+    },
+    {
+      "id": "verdict.strict.plain",
+      "op": "verdict",
+      "case": {
+        "strict_request": true,
+        "strict_reject_code": "bad_request",
+        "expect_reject": false
+      },
+      "variant": "plain",
+      "result": {
+        "accepted": true
+      },
+      "expect": true
+    },
+    {
+      "id": "verdict.strict.injected-reject",
+      "op": "verdict",
+      "case": {
+        "strict_request": true,
+        "strict_reject_code": "bad_request",
+        "expect_reject": false
+      },
+      "variant": "injected",
+      "result": {
+        "accepted": false,
+        "code": "bad_request"
+      },
+      "expect": true
+    },
+    {
+      "id": "verdict.strict.injected-accept",
+      "op": "verdict",
+      "case": {
+        "strict_request": true,
+        "strict_reject_code": "bad_request",
+        "expect_reject": false
+      },
+      "variant": "injected",
+      "result": {
+        "accepted": true
+      },
+      "expect": false
+    },
+    {
+      "id": "verdict.strict.wrong-code",
+      "op": "verdict",
+      "case": {
+        "strict_request": true,
+        "strict_reject_code": "bad_request",
+        "expect_reject": false
+      },
+      "variant": "injected",
+      "result": {
+        "accepted": false,
+        "code": "validation_failed"
+      },
+      "expect": false
+    },
+    {
+      "id": "verdict.negative.ok",
+      "op": "verdict",
+      "case": {
+        "strict_request": false,
+        "expect_reject": true,
+        "reject_code": "manifest_invalid",
+        "reject_detail": {
+          "problem_code": "reserved_key"
+        }
+      },
+      "variant": "plain",
+      "result": {
+        "accepted": false,
+        "code": "manifest_invalid",
+        "detail": {
+          "problem_code": [
+            "schema",
+            "reserved_key"
+          ]
+        }
+      },
+      "expect": true,
+      "note": "detail 里是数组时只要包含期望值"
+    },
+    {
+      "id": "verdict.negative.scalar-detail",
+      "op": "verdict",
+      "case": {
+        "strict_request": false,
+        "expect_reject": true,
+        "reject_code": "manifest_invalid",
+        "reject_detail": {
+          "problem_code": "reserved_key"
+        }
+      },
+      "variant": "plain",
+      "result": {
+        "accepted": false,
+        "code": "manifest_invalid",
+        "detail": {
+          "problem_code": "reserved_key"
+        }
+      },
+      "expect": true
+    },
+    {
+      "id": "verdict.negative.accepted",
+      "op": "verdict",
+      "case": {
+        "strict_request": false,
+        "expect_reject": true,
+        "reject_code": "manifest_invalid",
+        "reject_detail": {
+          "problem_code": "reserved_key"
+        }
+      },
+      "variant": "plain",
+      "result": {
+        "accepted": true
+      },
+      "expect": false
+    },
+    {
+      "id": "verdict.negative.wrong-code",
+      "op": "verdict",
+      "case": {
+        "strict_request": false,
+        "expect_reject": true,
+        "reject_code": "manifest_invalid",
+        "reject_detail": {
+          "problem_code": "reserved_key"
+        }
+      },
+      "variant": "plain",
+      "result": {
+        "accepted": false,
+        "code": "bad_request",
+        "detail": {
+          "problem_code": "reserved_key"
+        }
+      },
+      "expect": false
+    },
+    {
+      "id": "verdict.negative.wrong-detail",
+      "op": "verdict",
+      "case": {
+        "strict_request": false,
+        "expect_reject": true,
+        "reject_code": "manifest_invalid",
+        "reject_detail": {
+          "problem_code": "reserved_key"
+        }
+      },
+      "variant": "plain",
+      "result": {
+        "accepted": false,
+        "code": "manifest_invalid",
+        "detail": {
+          "problem_code": "schema"
+        }
+      },
+      "expect": false
+    },
+    {
+      "id": "verdict.negative.no-detail",
+      "op": "verdict",
+      "case": {
+        "strict_request": false,
+        "expect_reject": true,
+        "reject_code": "manifest_invalid",
+        "reject_detail": {
+          "problem_code": "reserved_key"
+        }
+      },
+      "variant": "plain",
+      "result": {
+        "accepted": false,
+        "code": "manifest_invalid"
+      },
+      "expect": false
+    },
+    {
+      "id": "verdict.negative.injected",
+      "op": "verdict",
+      "case": {
+        "strict_request": false,
+        "expect_reject": true,
+        "reject_code": "manifest_invalid",
+        "reject_detail": {
+          "problem_code": "reserved_key"
+        }
+      },
+      "variant": "injected",
+      "result": {
+        "accepted": false,
+        "code": "manifest_invalid",
+        "detail": {
+          "problem_code": "reserved_key"
+        }
+      },
+      "expect": true,
+      "note": "反例注入后仍须以同一原因拒绝"
+    }
+  ]
+}

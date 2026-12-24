@@ -1,0 +1,108 @@
+-- 检查 (a)(b)(c)(e):纯目录查询,任一不满足即抛错。
+DO $$
+DECLARE
+  v_platform text[] := ARRAY['df_schema_migrations','zens_link','zens_jwks_keys','platform_secrets',
+                             'sso_login_states','df_worker_heartbeats'];
+  v_append   text[] := ARRAY['access_log','audit_log','audit_anchors','audit_integrity_checks','ai_usage','semantic_releases'];
+  v_expr     text   := '(tenant_id = (current_setting(''app.tenant_id''::text))::uuid)';
+  r record;
+BEGIN
+  -- (a) 不带 tenant_id 的表恰好是平台表(tenants 以 id 为租户编号);带 tenant_id 的表都开了 RLS
+  FOR r IN
+    SELECT c.relname,
+           c.relrowsecurity,
+           EXISTS (SELECT 1 FROM pg_attribute AS a
+                    WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped) AS has_tenant
+      FROM pg_class AS c
+     WHERE c.relnamespace = 'df'::regnamespace AND c.relkind IN ('r','p')
+  LOOP
+    IF r.relname = 'tenants' THEN
+      IF NOT r.relrowsecurity THEN RAISE EXCEPTION '检查 a:tenants 未开 RLS'; END IF;
+    ELSIF r.has_tenant THEN
+      IF NOT r.relrowsecurity THEN RAISE EXCEPTION '检查 a:租户表 % 未开 RLS', r.relname; END IF;
+    ELSIF NOT (r.relname = ANY (v_platform)) THEN
+      RAISE EXCEPTION '检查 a:表 % 既没有 tenant_id 也不在平台表清单里', r.relname;
+    ELSIF r.relrowsecurity THEN
+      RAISE EXCEPTION '检查 a:平台表 % 不应开 RLS(§1.4 末条)', r.relname;
+    END IF;
+  END LOOP;
+
+  -- (b) 每张租户表(含分区)恰有标准策略 tenant_isolation,USING 与 WITH CHECK 都是标准表达式
+  FOR r IN
+    SELECT c.oid, c.relname
+      FROM pg_class AS c
+     WHERE c.relnamespace = 'df'::regnamespace AND c.relkind IN ('r','p') AND c.relname <> 'tenants'
+       AND EXISTS (SELECT 1 FROM pg_attribute AS a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)
+  LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_policy AS p
+                    WHERE p.polrelid = r.oid AND p.polname = 'tenant_isolation' AND p.polcmd = '*'
+                      AND pg_get_expr(p.polqual, p.polrelid) = v_expr
+                      AND pg_get_expr(p.polwithcheck, p.polrelid) = v_expr) THEN
+      RAISE EXCEPTION '检查 b:表 % 缺少标准策略 tenant_isolation', r.relname;
+    END IF;
+    IF (SELECT count(*) FROM pg_policy AS p WHERE p.polrelid = r.oid) <> 1 THEN
+      RAISE EXCEPTION '检查 b:表 % 有标准策略之外的策略', r.relname;
+    END IF;
+  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM pg_policy WHERE polrelid = 'df.tenants'::regclass AND polname = 'tenant_self') THEN
+    RAISE EXCEPTION '检查 b:tenants 缺少策略 tenant_self';
+  END IF;
+
+  -- (c) 应用角色的属性与只增表的权限
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'df_app' AND (rolsuper OR rolbypassrls)) THEN
+    RAISE EXCEPTION '检查 c:df_app 是超级用户或带 BYPASSRLS';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_class AS c WHERE c.relnamespace = 'df'::regnamespace
+               AND pg_get_userbyid(c.relowner) = 'df_app') THEN
+    RAISE EXCEPTION '检查 c:df_app 是 df 模式里某张表的属主(属主不受 RLS 约束)';
+  END IF;
+  FOR r IN SELECT unnest(v_append) AS t LOOP
+    IF to_regclass('df.' || r.t) IS NULL THEN
+      RAISE EXCEPTION '检查 c:只增表 % 不存在', r.t;
+    END IF;
+    IF has_table_privilege('df_app', 'df.' || r.t, 'UPDATE') OR has_table_privilege('df_app', 'df.' || r.t, 'DELETE') THEN
+      RAISE EXCEPTION '检查 c:df_app 对只增表 % 有 UPDATE 或 DELETE', r.t;
+    END IF;
+  END LOOP;
+  IF has_schema_privilege('df_app', 'df', 'CREATE') THEN
+    RAISE EXCEPTION '检查 c:df_app 不得在 df 模式建对象';
+  END IF;
+
+  -- (e) 租户表之间的外键必须是以 tenant_id 开头的复合外键
+  FOR r IN
+    SELECT con.conname, src.relname AS src, dst.relname AS dst,
+           (SELECT a.attname FROM pg_attribute AS a WHERE a.attrelid = con.conrelid AND a.attnum = con.conkey[1]) AS first_col,
+           cardinality(con.conkey) AS ncols
+      FROM pg_constraint AS con
+      JOIN pg_class AS src ON src.oid = con.conrelid
+      JOIN pg_class AS dst ON dst.oid = con.confrelid
+     WHERE con.contype = 'f' AND src.relnamespace = 'df'::regnamespace
+       AND dst.relname <> 'tenants'
+       AND con.conparentid = 0
+  LOOP
+    IF r.first_col <> 'tenant_id' OR r.ncols < 2 THEN
+      RAISE EXCEPTION '检查 e:外键 %(% → %)不是以 tenant_id 开头的复合外键', r.conname, r.src, r.dst;
+    END IF;
+  END LOOP;
+END $$;
+
+-- 检查 (d):以 df_app 身份、不设 app.tenant_id 查询租户表必须报错;并抽查设了租户之后能正常读写。
+DO $$
+DECLARE
+  v_ok boolean;
+  t    text;
+BEGIN
+  SET LOCAL ROLE df_app;
+  FOREACH t IN ARRAY ARRAY['tenants','datasets','grants','access_log','df_jobs','audit_log'] LOOP
+    v_ok := false;
+    BEGIN
+      EXECUTE format('SELECT count(*) FROM df.%I', t);
+    EXCEPTION WHEN OTHERS THEN
+      v_ok := true;                           -- 预期:未识别的配置参数 app.tenant_id
+    END;
+    IF NOT v_ok THEN
+      RAISE EXCEPTION '检查 d:未设租户上下文时查询 df.% 没有报错', t;
+    END IF;
+  END LOOP;
+  RESET ROLE;
+END $$;

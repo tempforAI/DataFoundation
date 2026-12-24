@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "pairing_code_invalid",
+    "message": "{{str}}"
+  }
+}

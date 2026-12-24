@@ -1,0 +1,22 @@
+{
+  "jsonrpc": "2.0",
+  "id": "zens-{{uuid}}",
+  "method": "tools/call",
+  "params": {
+    "name": "lookup_items",
+    "arguments": {
+      "keyword": "样例"
+    },
+    "_meta": {
+      "zens/turn_id": "{{uuid}}",
+      "zens/tenant_id": "{{uuid}}",
+      "zens/agent_key": "{{str}}",
+      "zens/agent_version": "{{int}}",
+      "zens/channel": "web",
+      "zens/trial": false,
+      "zens/locale": "zh-CN",
+      "zens/timezone": "Asia/Shanghai",
+      "zens/request_id": "{{uuid}}"
+    }
+  }
+}

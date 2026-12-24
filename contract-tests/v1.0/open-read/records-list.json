@@ -1,0 +1,23 @@
+{
+  "items": [
+    {
+      "id": "{{uuid}}",
+      "object_type": "sample_item",
+      "title": "样例条目一",
+      "data": {
+        "code": "IT-0001",
+        "name": "样例条目一"
+      },
+      "state": "",
+      "state_label": "",
+      "version": "{{int}}",
+      "created_by": "{{uuid}}",
+      "created_by_name": "测试成员甲",
+      "created_at": "{{ts}}",
+      "updated_at": "{{ts}}",
+      "updated_by": null,
+      "updated_by_name": "系统"
+    }
+  ],
+  "total": 1
+}

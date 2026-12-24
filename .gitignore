@@ -7,6 +7,8 @@ __pycache__/
 # 实测产生的数据与临时文件(只提交脚本与结果说明)
 research/poc/**/work/
 research/poc/**/data/
+# 测试数据生成器的产出(17 §6.2;P1-04),只提交生成器、冻结词典与 expected/ 校验和
+server/tests/.data/
 *.duckdb
 *.duckdb.wal
 *.parquet
@@ -17,3 +19,11 @@ dist/
 # 本机与密钥
 .env
 .DS_Store
+.mypy_cache/
+.gate-out/
+.coverage
+.coverage.*
+deploy/.test-deps.env
+deploy/.test-deps.urls
+web/test-results/
+web/playwright-report/

@@ -1,0 +1,58 @@
+{
+  "authz_version": "{{int}}",
+  "timezone": "Asia/Shanghai",
+  "generated_at": "{{ts}}",
+  "departments": [
+    {
+      "id": "{{uuid}}",
+      "parent_id": null,
+      "name": "测试部门",
+      "code": "TEST-01",
+      "leader_id": "{{uuid}}",
+      "sort": 0
+    }
+  ],
+  "roles": [
+    {
+      "key": "member",
+      "name": "成员",
+      "builtin": "member",
+      "description": "{{str}}",
+      "features": "{{any}}"
+    },
+    {
+      "key": "sample_reader",
+      "name": "样例只读",
+      "builtin": null,
+      "description": "",
+      "features": []
+    }
+  ],
+  "members": {
+    "items": [
+      {
+        "id": "{{uuid}}",
+        "name": "测试成员甲",
+        "email": "member-a@example.com",
+        "status": "active",
+        "identity": "admin",
+        "department_id": "{{uuid}}",
+        "roles": [
+          "sample_reader"
+        ]
+      },
+      {
+        "id": "{{uuid}}",
+        "name": "测试成员乙",
+        "email": "member-b@example.com",
+        "status": "disabled",
+        "identity": "member",
+        "department_id": null,
+        "roles": []
+      }
+    ],
+    "total": 2,
+    "limit": 1000,
+    "offset": 0
+  }
+}

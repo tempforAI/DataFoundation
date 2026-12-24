@@ -1,0 +1,11 @@
+{
+  "mode": "check",
+  "user_id": "{{uuid}}",
+  "object": "sample_item",
+  "ids": [
+    "{{uuid}}",
+    "{{uuid}}",
+    "{{uuid}}"
+  ],
+  "action": "view"
+}

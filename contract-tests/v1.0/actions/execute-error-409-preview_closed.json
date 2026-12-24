@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "preview_closed",
+    "message": "{{str}}"
+  }
+}

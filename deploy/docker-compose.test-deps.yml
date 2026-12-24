@@ -1,0 +1,98 @@
+# 测试依赖容器(17 §2.3【假设 B1】):只给 L2 集成用例(pytest -m live)用,不是正式编排。
+# 用 scripts/test-deps.sh up|env|down 操作,不要直接 docker compose up:
+#   - 项目名每个检出唯一(DF_TEST_DEPS_PROJECT),几个工作树并行跑互不冲突;
+#   - 口令由脚本运行时生成,写进被忽略的 deploy/.test-deps.env(权限 600),不入库(15 §4.2);
+#   - 端口只绑本机回环、宿主端口由 Docker 临时分配,脚本再查出来拼 DF_TEST_*_URL。
+# 正式编排不得出现 DF_TEST_*(16:SEP-3.8,check_env.py 与 check_deploy_separation.py 核对)。
+# 镜像按「标签@摘要」固定(14 §2.1 版本锁的做法);许可证登记在 scripts/license-exceptions.json 的 test_images。
+name: ${DF_TEST_DEPS_PROJECT:?由 scripts/test-deps.sh 设置}
+
+x-limits: &small
+  mem_limit: 512m
+  cpus: 1.0
+
+services:
+  meta-pg:
+    # 与正式 df-postgres 同镜像(02 §3.1):元数据、行级安全、DuckLake 目录。
+    image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+    environment:
+      POSTGRES_USER: df_test
+      POSTGRES_PASSWORD: ${DF_TEST_PG_PASSWORD:?由 scripts/test-deps.sh 生成}
+      POSTGRES_DB: df_test
+    ports: ["127.0.0.1::5432"]
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U df_test -d df_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    <<: *small
+
+  src-pg16:
+    # 源库 PostgreSQL 16(21 V3 实测版本)。
+    image: postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585
+    environment:
+      POSTGRES_USER: df_test
+      POSTGRES_PASSWORD: ${DF_TEST_PG_PASSWORD:?由 scripts/test-deps.sh 生成}
+      POSTGRES_DB: df_test
+    ports: ["127.0.0.1::5432"]
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U df_test -d df_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    <<: *small
+
+  src-pg12:
+    # 源库 PostgreSQL 12(06 §2.4 最低支持版本)。
+    image: postgres:12-alpine@sha256:7c8f4870583184ebadf7f17a6513620aac5f365a7938dc6a6911c1d5df2f481a
+    environment:
+      POSTGRES_USER: df_test
+      POSTGRES_PASSWORD: ${DF_TEST_PG_PASSWORD:?由 scripts/test-deps.sh 生成}
+      POSTGRES_DB: df_test
+    ports: ["127.0.0.1::5432"]
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U df_test -d df_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    <<: *small
+
+  src-mysql:
+    # 源库 MySQL 8.4(06 §2.3、21 V3)。
+    image: mysql:8.4@sha256:2eefa37102820b382a2655dd5f0d3c237dc9e7101881cf8606f0552b134676ac
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DF_TEST_MYSQL_ROOT_PASSWORD:?由 scripts/test-deps.sh 生成}
+      MYSQL_DATABASE: df_test
+      MYSQL_USER: df_test
+      MYSQL_PASSWORD: ${DF_TEST_MYSQL_PASSWORD:?由 scripts/test-deps.sh 生成}
+    ports: ["127.0.0.1::3306"]
+    tmpfs: [/var/lib/mysql]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u df_test -p\"$$MYSQL_PASSWORD\" --silent"]
+      interval: 2s
+      timeout: 3s
+      retries: 90
+    # 数据目录在 tmpfs 上,也算进内存上限;空库常驻约 730 MiB,768m 装不下 eval 档(17 §6.2,P1-04 实测被 OOM 杀)
+    mem_limit: 1536m
+    cpus: 1.0
+
+  src-mssql:
+    # 源库 SQL Server 2022 开发者版(17 §2.3【假设 B7】):拉取路由。开发者版只用于测试,不随产品分发;
+    # 镜像要求以 ACCEPT_EULA 声明接受其许可(17 §9 B7 选定的测试依赖,登记见 license-exceptions.json)。
+    image: mcr.microsoft.com/mssql/server:2022-latest@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${DF_TEST_MSSQL_PASSWORD:?由 scripts/test-deps.sh 生成}
+      MSSQL_MEMORY_LIMIT_MB: "1536"
+    ports: ["127.0.0.1::1433"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 3s
+      timeout: 5s
+      retries: 80
+    mem_limit: 2g
+    cpus: 2.0

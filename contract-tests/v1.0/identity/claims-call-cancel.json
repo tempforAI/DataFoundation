@@ -1,0 +1,17 @@
+{
+  "iss": "zens",
+  "sub": "{{uuid}}",
+  "tid": "{{uuid}}",
+  "aud": [
+    "{{uuid}}"
+  ],
+  "cid": "{{uuid}}",
+  "ext": "sample",
+  "iid": "{{uuid}}",
+  "iat": "{{int}}",
+  "exp": "{{int}}",
+  "jti": "{{uuid}}",
+  "pur": "cancel",
+  "prv": "{{ref}}",
+  "act": "cancel"
+}

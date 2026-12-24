@@ -1,0 +1,3473 @@
+{
+  "schema": "contract-cases/1",
+  "protocol": "1.0",
+  "cases": [
+    {
+      "id": "registry.manifest.sample",
+      "group": "registry",
+      "doc": "03 §3.1、§3.3",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/manifest-sample.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/pair(manifest 键)",
+      "http_status": null,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "unordered": [
+        "/scopes"
+      ],
+      "context": {
+        "mode": "single_tenant"
+      },
+      "note": "清单对象本身;放进配对请求或 PUT /api/v1/open/manifest 的 manifest 键"
+    },
+    {
+      "id": "registry.manifest.invalid.r01",
+      "group": "registry",
+      "doc": "03 §3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/manifest-invalid-r01.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/pair(manifest 键)",
+      "http_status": 422,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": {
+        "type": "pad",
+        "key": "x_contract_padding",
+        "min_bytes": 65537
+      },
+      "expect_reject": true,
+      "reject_code": "manifest_invalid",
+      "reject_detail": {
+        "problem_code": "too_large"
+      },
+      "context": {
+        "mode": "single_tenant"
+      },
+      "note": "运行时在清单里加一个未知键把序列化体量撑过 65536 字节,只触发第 1 条"
+    },
+    {
+      "id": "registry.manifest.invalid.r02",
+      "group": "registry",
+      "doc": "03 §3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/manifest-invalid-r02.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/pair(manifest 键)",
+      "http_status": 422,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "manifest_invalid",
+      "reject_detail": {
+        "problem_code": "schema"
+      },
+      "context": {
+        "mode": "single_tenant"
+      }
+    },
+    {
+      "id": "registry.manifest.invalid.r03",
+      "group": "registry",
+      "doc": "03 §3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/manifest-invalid-r03.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/pair(manifest 键)",
+      "http_status": 422,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "manifest_invalid",
+      "reject_detail": {
+        "problem_code": "reserved_key"
+      },
+      "context": {
+        "mode": "single_tenant"
+      }
+    },
+    {
+      "id": "registry.manifest.invalid.r04",
+      "group": "registry",
+      "doc": "03 §3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/manifest-invalid-r04.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/pair(manifest 键)",
+      "http_status": 422,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "manifest_invalid",
+      "reject_detail": {
+        "problem_code": "bad_range"
+      },
+      "context": {
+        "mode": "single_tenant"
+      }
+    },
+    {
+      "id": "registry.manifest.invalid.r05",
+      "group": "registry",
+      "doc": "03 §3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/manifest-invalid-r05.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/pair(manifest 键)",
+      "http_status": 422,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "manifest_invalid",
+      "reject_detail": {
+        "problem_code": "bad_endpoint"
+      },
+      "context": {
+        "mode": "single_tenant"
+      }
+    },
+    {
+      "id": "registry.manifest.invalid.r06",
+      "group": "registry",
+      "doc": "03 §3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/manifest-invalid-r06.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/pair(manifest 键)",
+      "http_status": 422,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "manifest_invalid",
+      "reject_detail": {
+        "problem_code": "origin_mismatch"
+      },
+      "context": {
+        "mode": "single_tenant"
+      }
+    },
+    {
+      "id": "registry.manifest.invalid.r07",
+      "group": "registry",
+      "doc": "03 §3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/manifest-invalid-r07.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/pair(manifest 键)",
+      "http_status": 422,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "manifest_invalid",
+      "reject_detail": {
+        "problem_code": "https_required"
+      },
+      "context": {
+        "mode": "saas"
+      },
+      "note": "SaaS 模式下浏览器侧网址必须是 https"
+    },
+    {
+      "id": "registry.manifest.invalid.r08",
+      "group": "registry",
+      "doc": "03 §3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/manifest-invalid-r08.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/pair(manifest 键)",
+      "http_status": 422,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "manifest_invalid",
+      "reject_detail": {
+        "problem_code": "scope_dependency"
+      },
+      "context": {
+        "mode": "single_tenant"
+      }
+    },
+    {
+      "id": "registry.manifest.invalid.r09",
+      "group": "registry",
+      "doc": "03 §3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/manifest-invalid-r09.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/pair(manifest 键)",
+      "http_status": 422,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "manifest_invalid",
+      "reject_detail": {
+        "problem_code": "duplicate_key"
+      },
+      "context": {
+        "mode": "single_tenant"
+      }
+    },
+    {
+      "id": "registry.manifest.invalid.r10",
+      "group": "registry",
+      "doc": "03 §3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/manifest-invalid-r10.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/pair(manifest 键)",
+      "http_status": 422,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "manifest_invalid",
+      "reject_detail": {
+        "problem_code": "bad_url"
+      },
+      "context": {
+        "mode": "single_tenant"
+      }
+    },
+    {
+      "id": "registry.manifest.invalid.r11",
+      "group": "registry",
+      "doc": "03 §3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/manifest-invalid-r11.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/pair(manifest 键)",
+      "http_status": 422,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "manifest_invalid",
+      "reject_detail": {
+        "problem_code": "key_changed"
+      },
+      "context": {
+        "mode": "single_tenant",
+        "op": "update",
+        "previous": "v1.0/registry/manifest-sample.json"
+      },
+      "note": "更新清单时扩展键不能变"
+    },
+    {
+      "id": "registry.pair.request",
+      "group": "registry",
+      "doc": "03 §4.3",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/pair-request.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/pair",
+      "http_status": null,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": true,
+      "strict_reject_code": "bad_request",
+      "generated": null,
+      "expect_reject": false,
+      "unordered": [
+        "/manifest/scopes"
+      ],
+      "note": "配对码是明显的测试值;顶层拒绝未知键"
+    },
+    {
+      "id": "registry.pair.result",
+      "group": "registry",
+      "doc": "03 §4.3",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/pair-result-201.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/pair",
+      "http_status": 201,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "unordered": [
+        "/scopes/requested",
+        "/scopes/allowed",
+        "/installations/*/scopes"
+      ]
+    },
+    {
+      "id": "registry.pair.error.pairing_code_invalid",
+      "group": "registry",
+      "doc": "03 §4.3、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/pair-error-401-pairing_code_invalid.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/pair",
+      "http_status": 401,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "registry.pair.error.extension_key_taken",
+      "group": "registry",
+      "doc": "03 §4.3、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/pair-error-409-extension_key_taken.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/pair",
+      "http_status": 409,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "registry.pair.error.secret_key_not_configured",
+      "group": "registry",
+      "doc": "03 §4.3、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/pair-error-409-secret_key_not_configured.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/pair",
+      "http_status": 409,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "registry.pair.error.manifest_invalid",
+      "group": "registry",
+      "doc": "03 §4.3、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/pair-error-422-manifest_invalid.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/pair",
+      "http_status": 422,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "registry.pair.error.scope_not_allowed",
+      "group": "registry",
+      "doc": "03 §4.3、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/pair-error-422-scope_not_allowed.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/pair",
+      "http_status": 422,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "registry.pair.error.protocol_incompatible",
+      "group": "registry",
+      "doc": "03 §4.3、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/pair-error-422-protocol_incompatible.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/pair",
+      "http_status": 422,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "registry.pair.error.callback_unreachable",
+      "group": "registry",
+      "doc": "03 §4.3、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/pair-error-422-callback_unreachable.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/pair",
+      "http_status": 422,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "registry.manifest-update.request",
+      "group": "registry",
+      "doc": "03 §4.3",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/manifest-update-request.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "PUT /api/v1/open/manifest",
+      "http_status": null,
+      "headers": {
+        "Authorization": "Basic [A-Za-z0-9+/]+={0,2}"
+      },
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "unordered": [
+        "/manifest/scopes"
+      ],
+      "context": {
+        "header_examples": {
+          "Authorization": "Basic c2FtcGxlOnNhbXBsZQ=="
+        }
+      }
+    },
+    {
+      "id": "registry.manifest-update.response",
+      "group": "registry",
+      "doc": "03 §4.3",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/manifest-update-response.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "PUT /api/v1/open/manifest",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "unordered": [
+        "/scopes/requested",
+        "/scopes/allowed"
+      ]
+    },
+    {
+      "id": "registry.manifest-update.error.origin_changed",
+      "group": "registry",
+      "doc": "03 §3.2、§4.3",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/manifest-update-error-422-origin_changed.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "PUT /api/v1/open/manifest",
+      "http_status": 422,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "registry.client-secret.rotate",
+      "group": "registry",
+      "doc": "03 §4.3",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/client-secret-rotate-response.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/client-secret/rotate",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "registry.installations.page",
+      "group": "registry",
+      "doc": "03 §4.3",
+      "kind": "body",
+      "files": [
+        "v1.0/registry/installations-page.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "GET /api/v1/open/installations",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "unordered": [
+        "/items/*/scopes"
+      ]
+    },
+    {
+      "id": "identity.token.request.client_credentials",
+      "group": "identity",
+      "doc": "03 §6.3",
+      "kind": "body",
+      "files": [
+        "v1.0/identity/token-request-client-credentials.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/oauth/token",
+      "http_status": null,
+      "headers": {
+        "Authorization": "Basic [A-Za-z0-9+/]+={0,2}"
+      },
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "unordered": [
+        "/scope"
+      ],
+      "context": {
+        "header_examples": {
+          "Authorization": "Basic c2FtcGxlOnNhbXBsZQ=="
+        }
+      }
+    },
+    {
+      "id": "identity.token.request.authorization_code",
+      "group": "identity",
+      "doc": "03 §6.3",
+      "kind": "body",
+      "files": [
+        "v1.0/identity/token-request-authorization-code.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/oauth/token",
+      "http_status": null,
+      "headers": {
+        "Authorization": "Basic [A-Za-z0-9+/]+={0,2}"
+      },
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "values": {
+        "/code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+      },
+      "context": {
+        "header_examples": {
+          "Authorization": "Basic c2FtcGxlOnNhbXBsZQ=="
+        }
+      },
+      "note": "code_verifier 为 43–128 个 [A-Za-z0-9._~-];实例化值取 RFC 7636 附录 B 的公开样例"
+    },
+    {
+      "id": "identity.token.response.authorization_code",
+      "group": "identity",
+      "doc": "03 §6.3",
+      "kind": "body",
+      "files": [
+        "v1.0/identity/token-response-authorization-code.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/oauth/token",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "unordered": [
+        "/scope"
+      ]
+    },
+    {
+      "id": "identity.token.response.client_credentials",
+      "group": "identity",
+      "doc": "03 §6.3",
+      "kind": "body",
+      "files": [
+        "v1.0/identity/token-response-client-credentials.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/oauth/token",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "unordered": [
+        "/scope"
+      ]
+    },
+    {
+      "id": "identity.token.error.oauth_invalid_client",
+      "group": "identity",
+      "doc": "03 §2.5、§6.3、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/identity/token-error-401-oauth_invalid_client.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/oauth/token",
+      "http_status": 401,
+      "headers": {
+        "WWW-Authenticate": "Basic realm=\"zens\""
+      },
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "context": {
+        "header_examples": {
+          "WWW-Authenticate": "Basic realm=\"zens\""
+        }
+      }
+    },
+    {
+      "id": "identity.token.error.oauth_invalid_grant",
+      "group": "identity",
+      "doc": "03 §2.5、§6.3、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/identity/token-error-400-oauth_invalid_grant.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/oauth/token",
+      "http_status": 400,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "identity.token.error.oauth_unsupported_grant_type",
+      "group": "identity",
+      "doc": "03 §2.5、§6.3、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/identity/token-error-400-oauth_unsupported_grant_type.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/oauth/token",
+      "http_status": 400,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "identity.token.error.oauth_invalid_scope",
+      "group": "identity",
+      "doc": "03 §2.5、§6.3、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/identity/token-error-400-oauth_invalid_scope.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/oauth/token",
+      "http_status": 400,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "identity.jose.sa",
+      "group": "identity",
+      "doc": "03 §2.2",
+      "kind": "jose",
+      "files": [
+        "v1.0/identity/jose-header-sa.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": null,
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "JOSE 头;样例不含签名,需要签名的用例现生成 Ed25519 钥匙对现签现验"
+    },
+    {
+      "id": "identity.jose.user",
+      "group": "identity",
+      "doc": "03 §2.2",
+      "kind": "jose",
+      "files": [
+        "v1.0/identity/jose-header-user.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": null,
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "JOSE 头;样例不含签名,需要签名的用例现生成 Ed25519 钥匙对现签现验"
+    },
+    {
+      "id": "identity.jose.id",
+      "group": "identity",
+      "doc": "03 §2.2",
+      "kind": "jose",
+      "files": [
+        "v1.0/identity/jose-header-id.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": null,
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "JOSE 头;样例不含签名,需要签名的用例现生成 Ed25519 钥匙对现签现验"
+    },
+    {
+      "id": "identity.jose.call",
+      "group": "identity",
+      "doc": "03 §2.2",
+      "kind": "jose",
+      "files": [
+        "v1.0/identity/jose-header-call.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": null,
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "JOSE 头;样例不含签名,需要签名的用例现生成 Ed25519 钥匙对现签现验"
+    },
+    {
+      "id": "identity.claims.sa",
+      "group": "identity",
+      "doc": "03 §2.2",
+      "kind": "claims",
+      "files": [
+        "v1.0/identity/claims-sa.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": null,
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "unordered": [
+        "/scope"
+      ],
+      "values": {
+        "/cid": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c"
+      }
+    },
+    {
+      "id": "identity.claims.user-sso",
+      "group": "identity",
+      "doc": "03 §2.2",
+      "kind": "claims",
+      "files": [
+        "v1.0/identity/claims-user-sso.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": null,
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "unordered": [
+        "/scope"
+      ],
+      "optional": [
+        "/av"
+      ],
+      "values": {
+        "/cid": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c",
+        "/aud/1": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c"
+      },
+      "note": "av 是可选声明(03 §2.2 规则 7)"
+    },
+    {
+      "id": "identity.claims.user-tool",
+      "group": "identity",
+      "doc": "03 §2.2",
+      "kind": "claims",
+      "files": [
+        "v1.0/identity/claims-user-tool.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": null,
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "unordered": [
+        "/scope"
+      ],
+      "optional": [
+        "/av"
+      ],
+      "values": {
+        "/cid": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c",
+        "/aud/1": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c"
+      },
+      "note": "av 是可选声明;扩展须核对 tcl 等于本次 tools/call 的工具名"
+    },
+    {
+      "id": "identity.claims.user-action",
+      "group": "identity",
+      "doc": "03 §2.2",
+      "kind": "claims",
+      "files": [
+        "v1.0/identity/claims-user-action.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": null,
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "unordered": [
+        "/scope"
+      ],
+      "optional": [
+        "/av"
+      ],
+      "values": {
+        "/cid": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c",
+        "/aud/1": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c"
+      },
+      "note": "av 是可选声明;扩展须核对 prv 等于路径里的预览编号"
+    },
+    {
+      "id": "identity.claims.id",
+      "group": "identity",
+      "doc": "03 §2.2",
+      "kind": "claims",
+      "files": [
+        "v1.0/identity/claims-id.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": null,
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "identity.claims.call-catalog",
+      "group": "identity",
+      "doc": "03 §2.2",
+      "kind": "claims",
+      "files": [
+        "v1.0/identity/claims-call-catalog.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": null,
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "values": {
+        "/cid": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c",
+        "/aud/0": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c"
+      }
+    },
+    {
+      "id": "identity.claims.call-cancel",
+      "group": "identity",
+      "doc": "03 §2.2",
+      "kind": "claims",
+      "files": [
+        "v1.0/identity/claims-call-cancel.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": null,
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "values": {
+        "/cid": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c",
+        "/aud/0": "0b6f9a0e-3c1d-4e2a-9b7c-5d4e3f2a1b0c"
+      }
+    },
+    {
+      "id": "identity.jwks",
+      "group": "identity",
+      "doc": "03 §2.3",
+      "kind": "body",
+      "files": [
+        "v1.0/identity/jwks.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "GET /api/v1/oauth/jwks",
+      "http_status": 200,
+      "headers": {
+        "Cache-Control": "public, max-age=3600"
+      },
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "context": {
+        "header_examples": {
+          "Cache-Control": "public, max-age=3600"
+        }
+      },
+      "note": "active 与 retiring 两把公钥,按 kid 升序;只有公钥分量 x"
+    },
+    {
+      "id": "identity.userinfo",
+      "group": "identity",
+      "doc": "03 §6.3",
+      "kind": "body",
+      "files": [
+        "v1.0/identity/userinfo.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "GET /api/v1/oauth/userinfo",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "identity.sso.initiate",
+      "group": "identity",
+      "doc": "03 §10.2、§13.7",
+      "kind": "query",
+      "files": [
+        "v1.0/identity/sso-initiate-query.json"
+      ],
+      "direction": "browser",
+      "endpoint": "GET {sso.initiate_login_uri}",
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "查询参数以 JSON 对象表示,值为解码后的字符串"
+    },
+    {
+      "id": "identity.sso.authorize",
+      "group": "identity",
+      "doc": "03 §6.3、§13.7",
+      "kind": "query",
+      "files": [
+        "v1.0/identity/sso-authorize-query.json"
+      ],
+      "direction": "browser",
+      "endpoint": "GET /oauth/authorize",
+      "http_status": null,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "unordered": [
+        "/scope"
+      ]
+    },
+    {
+      "id": "identity.sso.callback",
+      "group": "identity",
+      "doc": "03 §6.3、§13.7",
+      "kind": "query",
+      "files": [
+        "v1.0/identity/sso-callback-query.json"
+      ],
+      "direction": "browser",
+      "endpoint": "GET {sso.redirect_uris[i]}",
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "identity.sso.callback-error",
+      "group": "identity",
+      "doc": "03 §6.3、§13.7",
+      "kind": "query",
+      "files": [
+        "v1.0/identity/sso-callback-error-query.json"
+      ],
+      "direction": "browser",
+      "endpoint": "GET {sso.redirect_uris[i]}",
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "open-read.org.snapshot",
+      "group": "open-read",
+      "doc": "03 §7.3",
+      "kind": "body",
+      "files": [
+        "v1.0/open-read/org-snapshot-page.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "GET /api/v1/open/org/snapshot",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "values": {
+        "/roles/0/features": []
+      },
+      "note": "预置角色的 features 是主程序功能点目录的内容(主程序契约§3.7),随主程序发版变化,不由本协议钉死"
+    },
+    {
+      "id": "open-read.org.version",
+      "group": "open-read",
+      "doc": "03 §7.3",
+      "kind": "body",
+      "files": [
+        "v1.0/open-read/org-version.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "GET /api/v1/open/org/version",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "open-read.ontology",
+      "group": "open-read",
+      "doc": "03 §7.3",
+      "kind": "body",
+      "files": [
+        "v1.0/open-read/ontology.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "GET /api/v1/open/ontology",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "服务账号未绑业务角色时按调用者裁剪后的结果:各数组为空;文档内部形状见主程序契约§4.9.1"
+    },
+    {
+      "id": "open-read.ontology.version",
+      "group": "open-read",
+      "doc": "03 §7.3",
+      "kind": "body",
+      "files": [
+        "v1.0/open-read/ontology-version.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "GET /api/v1/open/ontology/version",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "open-read.records.list",
+      "group": "open-read",
+      "doc": "03 §7.3",
+      "kind": "body",
+      "files": [
+        "v1.0/open-read/records-list.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "GET /api/v1/open/object-types/{key}/records",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "no_inject": [
+        "/items/*/data"
+      ],
+      "note": "Record 形状同主程序契约§5.2.1;data 是属性映射,注入时跳过"
+    },
+    {
+      "id": "open-read.records.changes",
+      "group": "open-read",
+      "doc": "03 §7.3",
+      "kind": "body",
+      "files": [
+        "v1.0/open-read/changes-page.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "GET /api/v1/open/records/changes",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "no_inject": [
+        "/items/0/record/data"
+      ]
+    },
+    {
+      "id": "open-read.authz-visible.check.request",
+      "group": "open-read",
+      "doc": "03 §7.3",
+      "kind": "body",
+      "files": [
+        "v1.0/open-read/authz-visible-check-request.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/authz/visible",
+      "http_status": null,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": true,
+      "strict_reject_code": "bad_request",
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "open-read.authz-visible.check.response",
+      "group": "open-read",
+      "doc": "03 §7.3",
+      "kind": "body",
+      "files": [
+        "v1.0/open-read/authz-visible-check-response.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/authz/visible",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "open-read.authz-visible.list.request",
+      "group": "open-read",
+      "doc": "03 §7.3",
+      "kind": "body",
+      "files": [
+        "v1.0/open-read/authz-visible-list-request.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/authz/visible",
+      "http_status": null,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": true,
+      "strict_reject_code": "bad_request",
+      "generated": null,
+      "expect_reject": false,
+      "note": "首页不带 cursor"
+    },
+    {
+      "id": "open-read.authz-visible.list.unrestricted",
+      "group": "open-read",
+      "doc": "03 §7.3",
+      "kind": "body",
+      "files": [
+        "v1.0/open-read/authz-visible-list-response-unrestricted.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/authz/visible",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "open-read.authz-visible.list.page",
+      "group": "open-read",
+      "doc": "03 §7.3",
+      "kind": "body",
+      "files": [
+        "v1.0/open-read/authz-visible-list-response-page.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/authz/visible",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "open-read.authz-visible.list.identity",
+      "group": "open-read",
+      "doc": "03 §7.3",
+      "kind": "body",
+      "files": [
+        "v1.0/open-read/authz-visible-list-response-identity.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/authz/visible",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "open-read.authz-visible.error.bad_request",
+      "group": "open-read",
+      "doc": "03 §7.3",
+      "kind": "body",
+      "files": [
+        "v1.0/open-read/authz-visible-error-400-bad_request.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/authz/visible",
+      "http_status": 400,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "如服务账号令牌不带 user_id"
+    },
+    {
+      "id": "open-read.authz-visible.error.validation_failed",
+      "group": "open-read",
+      "doc": "03 §7.3",
+      "kind": "body",
+      "files": [
+        "v1.0/open-read/authz-visible-error-422-validation_failed.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/authz/visible",
+      "http_status": 422,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "match = identity 而对象没设识别方式"
+    },
+    {
+      "id": "record-upsert.request",
+      "group": "record-upsert",
+      "doc": "03 §8.3",
+      "kind": "body",
+      "files": [
+        "v1.0/record-upsert/upsert-request.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/object-types/{key}/records/upsert",
+      "http_status": null,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": true,
+      "strict_reject_code": "bad_request",
+      "generated": null,
+      "expect_reject": false,
+      "no_inject": [
+        "/items/*/data"
+      ]
+    },
+    {
+      "id": "record-upsert.request.dry-run",
+      "group": "record-upsert",
+      "doc": "03 §8.3",
+      "kind": "body",
+      "files": [
+        "v1.0/record-upsert/upsert-request-dry-run.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/object-types/{key}/records/upsert",
+      "http_status": null,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": true,
+      "strict_reject_code": "bad_request",
+      "generated": null,
+      "expect_reject": false,
+      "no_inject": [
+        "/items/*/data"
+      ]
+    },
+    {
+      "id": "record-upsert.response.mixed",
+      "group": "record-upsert",
+      "doc": "03 §8.3",
+      "kind": "body",
+      "files": [
+        "v1.0/record-upsert/upsert-response-mixed.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/object-types/{key}/records/upsert",
+      "http_status": 200,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "对应 upsert-request 的五条:新建、更新、无变化、只读字段、缺识别键"
+    },
+    {
+      "id": "record-upsert.error.permission_denied",
+      "group": "record-upsert",
+      "doc": "03 §2.4、§8.3",
+      "kind": "body",
+      "files": [
+        "v1.0/record-upsert/upsert-error-403-permission_denied.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/object-types/{key}/records/upsert",
+      "http_status": 403,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "mcp.initialize.request",
+      "group": "mcp",
+      "doc": "03 §9.3.1、§13.3",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/initialize-request.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "mcp.initialize.response",
+      "group": "mcp",
+      "doc": "03 §13.3",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/initialize-response.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "mcp.tools-list.request",
+      "group": "mcp",
+      "doc": "03 §9.3.1、§13.3",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-list-request.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "mcp.tools-list.response",
+      "group": "mcp",
+      "doc": "03 §9.3.2、§13.3",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-list-response.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "no_inject": [
+        "/result/tools/*/inputSchema"
+      ],
+      "context": {
+        "granted_scopes": [
+          "agent.tools",
+          "agent.actions"
+        ]
+      },
+      "note": "一个 none 级、一个 proposal 级"
+    },
+    {
+      "id": "mcp.tools-list.invalid.bad_name",
+      "group": "mcp",
+      "doc": "03 §9.3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-list-invalid-bad_name.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "bad_name",
+      "no_inject": [
+        "/result/tools/*/inputSchema"
+      ],
+      "context": {
+        "granted_scopes": [
+          "agent.tools",
+          "agent.actions"
+        ]
+      },
+      "note": "工具定义反例:主程序把该工具放进被拒清单,原因码即 reject_code"
+    },
+    {
+      "id": "mcp.tools-list.invalid.duplicate",
+      "group": "mcp",
+      "doc": "03 §9.3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-list-invalid-duplicate.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "duplicate",
+      "no_inject": [
+        "/result/tools/*/inputSchema"
+      ],
+      "context": {
+        "granted_scopes": [
+          "agent.tools",
+          "agent.actions"
+        ]
+      },
+      "note": "工具定义反例:主程序把该工具放进被拒清单,原因码即 reject_code"
+    },
+    {
+      "id": "mcp.tools-list.invalid.bad_description",
+      "group": "mcp",
+      "doc": "03 §9.3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-list-invalid-bad_description.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "bad_description",
+      "no_inject": [
+        "/result/tools/*/inputSchema"
+      ],
+      "context": {
+        "granted_scopes": [
+          "agent.tools",
+          "agent.actions"
+        ]
+      },
+      "note": "工具定义反例:主程序把该工具放进被拒清单,原因码即 reject_code"
+    },
+    {
+      "id": "mcp.tools-list.invalid.bad_title",
+      "group": "mcp",
+      "doc": "03 §9.3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-list-invalid-bad_title.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "bad_title",
+      "no_inject": [
+        "/result/tools/*/inputSchema"
+      ],
+      "context": {
+        "granted_scopes": [
+          "agent.tools",
+          "agent.actions"
+        ]
+      },
+      "note": "工具定义反例:主程序把该工具放进被拒清单,原因码即 reject_code"
+    },
+    {
+      "id": "mcp.tools-list.invalid.bad_schema",
+      "group": "mcp",
+      "doc": "03 §9.3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-list-invalid-bad_schema.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "bad_schema",
+      "no_inject": [
+        "/result/tools/*/inputSchema"
+      ],
+      "context": {
+        "granted_scopes": [
+          "agent.tools",
+          "agent.actions"
+        ]
+      },
+      "note": "工具定义反例:主程序把该工具放进被拒清单,原因码即 reject_code"
+    },
+    {
+      "id": "mcp.tools-list.invalid.reserved_param",
+      "group": "mcp",
+      "doc": "03 §9.3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-list-invalid-reserved_param.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "reserved_param",
+      "no_inject": [
+        "/result/tools/*/inputSchema"
+      ],
+      "context": {
+        "granted_scopes": [
+          "agent.tools",
+          "agent.actions"
+        ]
+      },
+      "note": "工具定义反例:主程序把该工具放进被拒清单,原因码即 reject_code"
+    },
+    {
+      "id": "mcp.tools-list.invalid.missing_side_effect",
+      "group": "mcp",
+      "doc": "03 §9.3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-list-invalid-missing_side_effect.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "missing_side_effect",
+      "no_inject": [
+        "/result/tools/*/inputSchema"
+      ],
+      "context": {
+        "granted_scopes": [
+          "agent.tools",
+          "agent.actions"
+        ]
+      },
+      "note": "工具定义反例:主程序把该工具放进被拒清单,原因码即 reject_code"
+    },
+    {
+      "id": "mcp.tools-list.invalid.annotation_mismatch",
+      "group": "mcp",
+      "doc": "03 §9.3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-list-invalid-annotation_mismatch.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "annotation_mismatch",
+      "no_inject": [
+        "/result/tools/*/inputSchema"
+      ],
+      "context": {
+        "granted_scopes": [
+          "agent.tools",
+          "agent.actions"
+        ]
+      },
+      "note": "工具定义反例:主程序把该工具放进被拒清单,原因码即 reject_code"
+    },
+    {
+      "id": "mcp.tools-list.invalid.scope_missing",
+      "group": "mcp",
+      "doc": "03 §9.3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-list-invalid-scope_missing.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "scope_missing",
+      "no_inject": [
+        "/result/tools/*/inputSchema"
+      ],
+      "context": {
+        "granted_scopes": [
+          "agent.tools"
+        ]
+      },
+      "note": "工具定义反例:主程序把该工具放进被拒清单,原因码即 reject_code"
+    },
+    {
+      "id": "mcp.tools-list.invalid.too_many",
+      "group": "mcp",
+      "doc": "03 §9.3.2",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-list-invalid-too_many.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": {
+        "type": "repeat",
+        "pointer": "/result/tools",
+        "count": 51,
+        "rename": "name",
+        "prefix": "tool_"
+      },
+      "expect_reject": true,
+      "reject_code": "too_many",
+      "no_inject": [
+        "/result/tools/*/inputSchema"
+      ],
+      "context": {
+        "granted_scopes": [
+          "agent.tools",
+          "agent.actions"
+        ]
+      },
+      "note": "工具定义反例:主程序把该工具放进被拒清单,原因码即 reject_code"
+    },
+    {
+      "id": "mcp.tools-call.request",
+      "group": "mcp",
+      "doc": "03 §9.3.5",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-call-request.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": null,
+      "headers": {
+        "Idempotency-Key": "tool:[0-9a-f-]{36}:[0-9a-f-]{36}"
+      },
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "no_inject": [
+        "/params/arguments"
+      ],
+      "context": {
+        "header_examples": {
+          "Idempotency-Key": "tool:6b0c2f8e-1d3a-4c5b-8e7f-9a0b1c2d3e4f:7c1d3a9f-2e4b-4d6c-9f8a-0b1c2d3e4f5a"
+        }
+      },
+      "note": "含全部 _meta 键;身份与权限一律以令牌为准"
+    },
+    {
+      "id": "mcp.tools-call.request.trial",
+      "group": "mcp",
+      "doc": "03 §9.3.5",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-call-request-trial.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": null,
+      "headers": {
+        "Idempotency-Key": "tool:[0-9a-f-]{36}:[0-9a-f-]{36}"
+      },
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "no_inject": [
+        "/params/arguments"
+      ],
+      "context": {
+        "header_examples": {
+          "Idempotency-Key": "tool:6b0c2f8e-1d3a-4c5b-8e7f-9a0b1c2d3e4f:7c1d3a9f-2e4b-4d6c-9f8a-0b1c2d3e4f5a"
+        }
+      },
+      "note": "草稿试聊:agent_version 为 null、trial 为真"
+    },
+    {
+      "id": "mcp.tools-call.result.table",
+      "group": "mcp",
+      "doc": "03 §9.3.6、§13.3",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-call-result-table.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "mcp.tools-call.result.text",
+      "group": "mcp",
+      "doc": "03 §13.3",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-call-result-text.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "mcp.tools-call.result.is-error",
+      "group": "mcp",
+      "doc": "03 §9.3.7、§13.2",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-call-result-is-error.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "工具业务失败:主程序交回模型 422 external_tool_error"
+    },
+    {
+      "id": "mcp.tools-call.error.32602",
+      "group": "mcp",
+      "doc": "03 §9.3.7、§13.2",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-call-error-32602.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "JSON-RPC 层面的错误也用 HTTP 200 回"
+    },
+    {
+      "id": "mcp.tools-call.error.32601",
+      "group": "mcp",
+      "doc": "03 §9.3.7、§13.2",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-call-error-32601.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "JSON-RPC 层面的错误也用 HTTP 200 回"
+    },
+    {
+      "id": "mcp.tools-call.error.32603",
+      "group": "mcp",
+      "doc": "03 §9.3.7、§13.2",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-call-error-32603.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "JSON-RPC 层面的错误也用 HTTP 200 回"
+    },
+    {
+      "id": "mcp.batch.request",
+      "group": "mcp",
+      "doc": "03 §13.2",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/jsonrpc-batch-request.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": null,
+      "headers": {},
+      "producer": "none",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "-32600",
+      "note": "扩展不支持批量:必须回 -32600"
+    },
+    {
+      "id": "mcp.batch.response",
+      "group": "mcp",
+      "doc": "03 §13.2",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/jsonrpc-batch-response-32600.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "mcp.tools-changed.request",
+      "group": "mcp",
+      "doc": "03 §9.7",
+      "kind": "body",
+      "files": [
+        "v1.0/mcp/tools-changed-request.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/tools/changed",
+      "http_status": null,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "请求体为空对象;成功 204 无响应体"
+    },
+    {
+      "id": "actions.preview.valid",
+      "group": "actions",
+      "doc": "03 §9.5.1、§13.3",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/preview-valid.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "optional": [
+        "/result/_meta/zens~1preview/detail_url"
+      ],
+      "values": {
+        "/result/_meta/zens~1preview/expires_at": "2027-01-05T10:30:00+08:00"
+      },
+      "context": {
+        "now": "2027-01-05T10:00:00+08:00",
+        "web_origin": "https://ext.example.com"
+      },
+      "note": "proposal 级工具的 tools/call 结果;预览在 result._meta[\"zens/preview\"]"
+    },
+    {
+      "id": "actions.preview.invalid.ref",
+      "group": "actions",
+      "doc": "03 §9.5.1",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/preview-invalid-ref.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "extension_bad_response",
+      "reject_detail": {
+        "field": "ref"
+      },
+      "context": {
+        "now": "2027-01-05T10:00:00+08:00",
+        "web_origin": "https://ext.example.com"
+      }
+    },
+    {
+      "id": "actions.preview.invalid.summary",
+      "group": "actions",
+      "doc": "03 §9.5.1",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/preview-invalid-summary.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "extension_bad_response",
+      "reject_detail": {
+        "field": "summary"
+      },
+      "context": {
+        "now": "2027-01-05T10:00:00+08:00",
+        "web_origin": "https://ext.example.com"
+      }
+    },
+    {
+      "id": "actions.preview.invalid.affected_rows",
+      "group": "actions",
+      "doc": "03 §9.5.1",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/preview-invalid-affected_rows.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "extension_bad_response",
+      "reject_detail": {
+        "field": "affected_rows"
+      },
+      "context": {
+        "now": "2027-01-05T10:00:00+08:00",
+        "web_origin": "https://ext.example.com"
+      }
+    },
+    {
+      "id": "actions.preview.invalid.columns",
+      "group": "actions",
+      "doc": "03 §9.5.1",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/preview-invalid-columns.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "extension_bad_response",
+      "reject_detail": {
+        "field": "columns"
+      },
+      "context": {
+        "now": "2027-01-05T10:00:00+08:00",
+        "web_origin": "https://ext.example.com"
+      }
+    },
+    {
+      "id": "actions.preview.invalid.rows",
+      "group": "actions",
+      "doc": "03 §9.5.1",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/preview-invalid-rows.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "extension_bad_response",
+      "reject_detail": {
+        "field": "rows"
+      },
+      "context": {
+        "now": "2027-01-05T10:00:00+08:00",
+        "web_origin": "https://ext.example.com"
+      }
+    },
+    {
+      "id": "actions.preview.invalid.irreversible",
+      "group": "actions",
+      "doc": "03 §9.5.1",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/preview-invalid-irreversible.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "extension_bad_response",
+      "reject_detail": {
+        "field": "irreversible"
+      },
+      "context": {
+        "now": "2027-01-05T10:00:00+08:00",
+        "web_origin": "https://ext.example.com"
+      }
+    },
+    {
+      "id": "actions.preview.invalid.expires_at",
+      "group": "actions",
+      "doc": "03 §9.5.1",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/preview-invalid-expires_at.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "extension_bad_response",
+      "reject_detail": {
+        "field": "expires_at"
+      },
+      "context": {
+        "now": "2027-01-05T10:00:00+08:00",
+        "web_origin": "https://ext.example.com"
+      }
+    },
+    {
+      "id": "actions.preview.invalid.detail_url",
+      "group": "actions",
+      "doc": "03 §9.5.1",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/preview-invalid-detail_url.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": 200,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "extension_bad_response",
+      "reject_detail": {
+        "field": "detail_url"
+      },
+      "context": {
+        "now": "2027-01-05T10:00:00+08:00",
+        "web_origin": "https://ext.example.com"
+      }
+    },
+    {
+      "id": "actions.execute.request",
+      "group": "actions",
+      "doc": "03 §9.5.3、§13.4",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/execute-request.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST {base_url}/zens/v1/proposals/{ref}/execute",
+      "http_status": null,
+      "headers": {
+        "Idempotency-Key": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+      },
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "context": {
+        "header_examples": {
+          "Idempotency-Key": "6b0c2f8e-1d3a-4c5b-8e7f-9a0b1c2d3e4f"
+        }
+      },
+      "note": "Idempotency-Key = 主程序变更单 id"
+    },
+    {
+      "id": "actions.execute.response.succeeded",
+      "group": "actions",
+      "doc": "03 §13.4",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/execute-response-succeeded.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/proposals/{ref}/execute",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "actions.execute.response.failed",
+      "group": "actions",
+      "doc": "03 §13.4",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/execute-response-failed.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/proposals/{ref}/execute",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "failed 时 summary 写人话原因"
+    },
+    {
+      "id": "actions.execute.response.running",
+      "group": "actions",
+      "doc": "03 §9.5.3、§13.4",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/execute-response-running.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/proposals/{ref}/execute",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "actions.execute.error.preview_closed",
+      "group": "actions",
+      "doc": "03 §13.4、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/execute-error-409-preview_closed.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/proposals/{ref}/execute",
+      "http_status": 409,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "actions.execute.error.preview_not_found",
+      "group": "actions",
+      "doc": "03 §13.4、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/execute-error-404-preview_not_found.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/proposals/{ref}/execute",
+      "http_status": 404,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "actions.cancel.request.cancelled",
+      "group": "actions",
+      "doc": "03 §9.5.5、§13.5",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/cancel-request-cancelled.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST {base_url}/zens/v1/proposals/{ref}/cancel",
+      "http_status": null,
+      "headers": {
+        "Idempotency-Key": "[^\\x00-\\x1f\\x7f]+"
+      },
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "context": {
+        "header_examples": {
+          "Idempotency-Key": "6b0c2f8e-1d3a-4c5b-8e7f-9a0b1c2d3e4f"
+        }
+      },
+      "note": "03 没有规定取消回调的幂等键取值,只要求必带;扩展按 ref 幂等"
+    },
+    {
+      "id": "actions.cancel.request.expired",
+      "group": "actions",
+      "doc": "03 §9.5.5、§13.5",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/cancel-request-expired.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST {base_url}/zens/v1/proposals/{ref}/cancel",
+      "http_status": null,
+      "headers": {
+        "Idempotency-Key": "[^\\x00-\\x1f\\x7f]+"
+      },
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "context": {
+        "header_examples": {
+          "Idempotency-Key": "6b0c2f8e-1d3a-4c5b-8e7f-9a0b1c2d3e4f"
+        }
+      },
+      "note": "03 没有规定取消回调的幂等键取值,只要求必带;扩展按 ref 幂等"
+    },
+    {
+      "id": "actions.cancel.response.cancelled",
+      "group": "actions",
+      "doc": "03 §13.5",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/cancel-response-cancelled.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/proposals/{ref}/cancel",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "actions.cancel.response.already_executed",
+      "group": "actions",
+      "doc": "03 §13.5",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/cancel-response-already_executed.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/proposals/{ref}/cancel",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "actions.cancel.response.already_closed",
+      "group": "actions",
+      "doc": "03 §13.5",
+      "kind": "body",
+      "files": [
+        "v1.0/actions/cancel-response-already_closed.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST {base_url}/zens/v1/proposals/{ref}/cancel",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "health.ok",
+      "group": "health",
+      "doc": "03 §13.6",
+      "kind": "body",
+      "files": [
+        "v1.0/health/health-ok.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "GET {base_url}/zens/v1/health",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "无令牌;3 秒内答完"
+    },
+    {
+      "id": "health.degraded",
+      "group": "health",
+      "doc": "03 §13.6",
+      "kind": "body",
+      "files": [
+        "v1.0/health/health-degraded.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "GET {base_url}/zens/v1/health",
+      "http_status": 200,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "errors.zens.unauthorized",
+      "group": "errors",
+      "doc": "03 §1.4、§2.4、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/errors/error-zens-401-unauthorized.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "/api/v1/open/*、/api/v1/oauth/userinfo",
+      "http_status": 401,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "errors.zens.bad_request",
+      "group": "errors",
+      "doc": "03 §1.4、§2.4、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/errors/error-zens-400-bad_request.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "/api/v1/open/*、/api/v1/oauth/userinfo",
+      "http_status": 400,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "errors.zens.extension_disabled",
+      "group": "errors",
+      "doc": "03 §1.4、§2.4、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/errors/error-zens-403-extension_disabled.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "/api/v1/open/*、/api/v1/oauth/userinfo",
+      "http_status": 403,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "errors.zens.extension_forbidden",
+      "group": "errors",
+      "doc": "03 §1.4、§2.4、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/errors/error-zens-403-extension_forbidden.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "/api/v1/open/*、/api/v1/oauth/userinfo",
+      "http_status": 403,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "errors.zens.permission_denied",
+      "group": "errors",
+      "doc": "03 §1.4、§2.4、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/errors/error-zens-403-permission_denied.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "/api/v1/open/*、/api/v1/oauth/userinfo",
+      "http_status": 403,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "errors.zens.tenant_suspended",
+      "group": "errors",
+      "doc": "03 §1.4、§2.4、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/errors/error-zens-403-tenant_suspended.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "/api/v1/open/*、/api/v1/oauth/userinfo",
+      "http_status": 403,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "errors.zens.not_found",
+      "group": "errors",
+      "doc": "03 §1.4、§2.4、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/errors/error-zens-404-not_found.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "/api/v1/open/*、/api/v1/oauth/userinfo",
+      "http_status": 404,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "errors.zens.too_many_requests",
+      "group": "errors",
+      "doc": "03 §1.4、§2.4、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/errors/error-zens-429-too_many_requests.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "/api/v1/open/*、/api/v1/oauth/userinfo",
+      "http_status": 429,
+      "headers": {
+        "Retry-After": "[1-9][0-9]*"
+      },
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "context": {
+        "header_examples": {
+          "Retry-After": "30"
+        }
+      }
+    },
+    {
+      "id": "errors.ext.unauthorized",
+      "group": "errors",
+      "doc": "03 §13.1",
+      "kind": "body",
+      "files": [
+        "v1.0/errors/error-ext-401-unauthorized.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "{base_url}/zens/v1/*",
+      "http_status": 401,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "errors.ext.protocol_unsupported",
+      "group": "errors",
+      "doc": "03 §2.10、§13.1、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/errors/error-ext-400-protocol_unsupported.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "{base_url}/zens/v1/*",
+      "http_status": 400,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false
+    },
+    {
+      "id": "headers.zens-to-ext",
+      "group": "headers",
+      "doc": "03 §2.6、§13.1",
+      "kind": "headers",
+      "files": [
+        "v1.0/headers/zens-to-ext.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "{base_url}/zens/v1/*(健康检查除外)",
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "context": {
+        "header_examples": {
+          "Authorization": "Bearer aGVhZGVy.cGF5bG9hZA.c2lnbmF0dXJl",
+          "ZenS-Protocol-Version": "1.0",
+          "ZenS-Request-ID": "6b0c2f8e-1d3a-4c5b-8e7f-9a0b1c2d3e4f",
+          "Idempotency-Key": "catalog:6b0c2f8e-1d3a-4c5b-8e7f-9a0b1c2d3e4f",
+          "User-Agent": "zenS"
+        }
+      },
+      "note": "值为正则,整串匹配;名字不区分大小写;多出的头不管"
+    },
+    {
+      "id": "headers.zens-to-ext.mcp",
+      "group": "headers",
+      "doc": "03 §2.6、§13.1",
+      "kind": "headers",
+      "files": [
+        "v1.0/headers/zens-to-ext-mcp.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST {base_url}/zens/v1/mcp",
+      "http_status": null,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "context": {
+        "header_examples": {
+          "Authorization": "Bearer aGVhZGVy.cGF5bG9hZA.c2lnbmF0dXJl",
+          "ZenS-Protocol-Version": "1.0",
+          "ZenS-Request-ID": "6b0c2f8e-1d3a-4c5b-8e7f-9a0b1c2d3e4f",
+          "Idempotency-Key": "catalog:6b0c2f8e-1d3a-4c5b-8e7f-9a0b1c2d3e4f",
+          "User-Agent": "zenS",
+          "MCP-Protocol-Version": "2025-06-18",
+          "Accept": "application/json, text/event-stream"
+        }
+      }
+    },
+    {
+      "id": "headers.ext-response",
+      "group": "headers",
+      "doc": "03 §13.1",
+      "kind": "headers",
+      "files": [
+        "v1.0/headers/ext-response.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "{base_url}/zens/v1/*(每个响应)",
+      "http_status": null,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "context": {
+        "header_examples": {
+          "X-Request-ID": "req-0001",
+          "Content-Type": "application/json; charset=utf-8"
+        }
+      }
+    },
+    {
+      "id": "headers.ext-response.page",
+      "group": "headers",
+      "doc": "03 §10.2、§13.1",
+      "kind": "headers",
+      "files": [
+        "v1.0/headers/ext-response-page.json"
+      ],
+      "direction": "browser",
+      "endpoint": "扩展的全部浏览器页面(含登录发起地址与回调地址)",
+      "http_status": null,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 0,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "context": {
+        "header_examples": {
+          "X-Request-ID": "req-0002",
+          "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
+          "X-Frame-Options": "DENY"
+        }
+      },
+      "note": "消费方是浏览器;主程序侧只在端到端里核对"
+    },
+    {
+      "id": "notify.request",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-request.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": null,
+      "headers": {},
+      "producer": "extension",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": true,
+      "generated": null,
+      "expect_reject": false,
+      "strict_reject_code": "bad_request",
+      "optional": [
+        "/recipients/roles",
+        "/recipients/departments",
+        "/entry",
+        "/path"
+      ],
+      "context": {
+        "granted_scopes": [
+          "notify.send"
+        ]
+      },
+      "note": "服务账号令牌调用;entry 取 registry/manifest-sample.json 的菜单入口 main;去掉可选键后(只剩 user_ids、无入口)仍是合格请求"
+    },
+    {
+      "id": "notify.response",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-response.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": 202,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "accepted = 写入的人数,duplicates = 因去重没写的人数"
+    },
+    {
+      "id": "notify.error.validation_failed",
+      "group": "notify",
+      "doc": "03 §11.3、§18",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-error-422-validation_failed.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": 422,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "如 entry 不是清单里的入口键"
+    },
+    {
+      "id": "notify.error.permission_denied",
+      "group": "notify",
+      "doc": "03 §2.5、§11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-error-403-permission_denied.json"
+      ],
+      "direction": "zens->extension",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": 403,
+      "headers": {},
+      "producer": "zens",
+      "consumer": "extension",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": false,
+      "note": "令牌范围里没有 notify.send"
+    },
+    {
+      "id": "notify.request.invalid.recipients",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-request-invalid-recipients.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": null,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "validation_failed",
+      "reject_detail": {
+        "field": "recipients"
+      },
+      "no_inject": [
+        ""
+      ],
+      "context": {
+        "granted_scopes": [
+          "notify.send"
+        ]
+      },
+      "note": "user_ids、roles、departments 至少一项非空;只违反这一条。不做未知键注入:请求拒绝未知键,注入后主程序先回 400 bad_request,那条由 notify.request 的严格例外检验"
+    },
+    {
+      "id": "notify.request.invalid.title",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-request-invalid-title.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": null,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "validation_failed",
+      "reject_detail": {
+        "field": "title"
+      },
+      "no_inject": [
+        ""
+      ],
+      "context": {
+        "granted_scopes": [
+          "notify.send"
+        ]
+      },
+      "note": "去首尾空白后 1–100 字;只违反这一条。不做未知键注入:请求拒绝未知键,注入后主程序先回 400 bad_request,那条由 notify.request 的严格例外检验"
+    },
+    {
+      "id": "notify.request.invalid.body",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-request-invalid-body.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": null,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "validation_failed",
+      "reject_detail": {
+        "field": "body"
+      },
+      "no_inject": [
+        ""
+      ],
+      "context": {
+        "granted_scopes": [
+          "notify.send"
+        ]
+      },
+      "note": "0–1000 字;只违反这一条。不做未知键注入:请求拒绝未知键,注入后主程序先回 400 bad_request,那条由 notify.request 的严格例外检验"
+    },
+    {
+      "id": "notify.request.invalid.entry",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-request-invalid-entry.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": null,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "validation_failed",
+      "reject_detail": {
+        "field": "entry"
+      },
+      "no_inject": [
+        ""
+      ],
+      "context": {
+        "granted_scopes": [
+          "notify.send"
+        ]
+      },
+      "note": "清单里没有这个入口键;只违反这一条。不做未知键注入:请求拒绝未知键,注入后主程序先回 400 bad_request,那条由 notify.request 的严格例外检验"
+    },
+    {
+      "id": "notify.request.invalid.path",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-request-invalid-path.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": null,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "validation_failed",
+      "reject_detail": {
+        "field": "path"
+      },
+      "no_inject": [
+        ""
+      ],
+      "context": {
+        "granted_scopes": [
+          "notify.send"
+        ]
+      },
+      "note": "以 / 开头、≤ 500 字;只违反这一条。不做未知键注入:请求拒绝未知键,注入后主程序先回 400 bad_request,那条由 notify.request 的严格例外检验"
+    },
+    {
+      "id": "notify.request.invalid.path_without_entry",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-request-invalid-path_without_entry.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": null,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "validation_failed",
+      "reject_detail": {
+        "field": "path"
+      },
+      "no_inject": [
+        ""
+      ],
+      "context": {
+        "granted_scopes": [
+          "notify.send"
+        ]
+      },
+      "note": "有 path 须同时有 entry;只违反这一条。不做未知键注入:请求拒绝未知键,注入后主程序先回 400 bad_request,那条由 notify.request 的严格例外检验"
+    },
+    {
+      "id": "notify.request.invalid.dedupe_key",
+      "group": "notify",
+      "doc": "03 §11.3",
+      "kind": "body",
+      "files": [
+        "v1.0/notify/notification-request-invalid-dedupe_key.json"
+      ],
+      "direction": "extension->zens",
+      "endpoint": "POST /api/v1/open/notifications",
+      "http_status": null,
+      "headers": {},
+      "producer": "none",
+      "consumer": "zens",
+      "since": "1.0",
+      "phase": 3,
+      "strict_request": false,
+      "generated": null,
+      "expect_reject": true,
+      "reject_code": "validation_failed",
+      "reject_detail": {
+        "field": "dedupe_key"
+      },
+      "no_inject": [
+        ""
+      ],
+      "context": {
+        "granted_scopes": [
+          "notify.send"
+        ]
+      },
+      "note": "1–128 字符,只许 A-Z a-z 0-9 . _ : -;只违反这一条。不做未知键注入:请求拒绝未知键,注入后主程序先回 400 bad_request,那条由 notify.request 的严格例外检验"
+    }
+  ]
+}

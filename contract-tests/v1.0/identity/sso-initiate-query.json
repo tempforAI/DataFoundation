@@ -1,0 +1,5 @@
+{
+  "iss": "zens",
+  "client_id": "{{uuid}}",
+  "target_link_uri": "https://ext.example.com/app/"
+}

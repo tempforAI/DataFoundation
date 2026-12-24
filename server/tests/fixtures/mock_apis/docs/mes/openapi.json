@@ -1,0 +1,46 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "MES 生产执行接口", "version": "2.0.0", "description": "v2 接口使用 Bearer 令牌;/mes/legacy 下的老接口仍使用 HTTP Basic。"},
+  "servers": [{"url": "http://mes.example.internal"}],
+  "components": {
+    "securitySchemes": {
+      "bearer": {"type": "http", "scheme": "bearer"},
+      "legacyBasic": {"type": "http", "scheme": "basic"}
+    },
+    "schemas": {
+      "WorkOrder": {"type": "object", "properties": {
+        "id": {"type": "string"}, "device": {"type": "string", "description": "设备编码"},
+        "product": {"type": "string"}, "planned_qty": {"type": "integer"},
+        "state": {"type": "string", "enum": ["RELEASED", "RUNNING", "DONE"]},
+        "start": {"type": "string", "format": "date-time"}}},
+      "OutputReport": {"type": "object", "properties": {
+        "date": {"type": "string", "format": "date"}, "line": {"type": "string"}, "output": {"type": "integer"}}}
+    }
+  },
+  "paths": {
+    "/mes/api/v2/work-orders": {
+      "get": {
+        "summary": "生产工单",
+        "security": [{"bearer": []}],
+        "parameters": [
+          {"name": "from", "in": "query", "schema": {"type": "integer", "default": 0}},
+          {"name": "limit", "in": "query", "schema": {"type": "integer", "default": 50, "maximum": 100}}
+        ],
+        "responses": {"200": {"description": "links.next 为下一页完整地址,最后一页为 null", "content": {"application/json": {"schema": {"type": "object", "properties": {
+          "data": {"type": "array", "items": {"$ref": "#/components/schemas/WorkOrder"}},
+          "links": {"type": "object", "properties": {"next": {"type": "string", "nullable": true}}}}}}}}}
+      }
+    },
+    "/mes/legacy/output-reports": {
+      "get": {
+        "summary": "产线日产量(老接口)",
+        "security": [{"legacyBasic": []}],
+        "parameters": [
+          {"name": "page", "in": "query", "schema": {"type": "integer", "default": 1}},
+          {"name": "per_page", "in": "query", "schema": {"type": "integer", "default": 30, "maximum": 100}}
+        ],
+        "responses": {"200": {"description": "响应体为数组;下一页地址在响应头 Link 的 rel=\"next\"", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/OutputReport"}}}}}}
+      }
+    }
+  }
+}

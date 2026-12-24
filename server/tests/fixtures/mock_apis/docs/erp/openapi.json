@@ -1,0 +1,61 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "进销存开放平台 v2", "version": "2.3.0"},
+  "servers": [{"url": "http://erp.example.internal"}],
+  "security": [{"accessToken": []}],
+  "components": {
+    "securitySchemes": {"accessToken": {"type": "apiKey", "in": "header", "name": "X-Access-Token", "description": "先用 appKey/appSecret 调 /open/auth/token 换取,有效期见 data.expire(秒)"}},
+    "schemas": {
+      "Part": {"type": "object", "properties": {
+        "part_no": {"type": "string"}, "part_name": {"type": "string"}, "category": {"type": "string"},
+        "unit_price": {"type": "number"}, "supplier_code": {"type": "string"}}},
+      "StockMove": {"type": "object", "properties": {
+        "move_id": {"type": "string"}, "part_no": {"type": "string"}, "qty": {"type": "integer"},
+        "direction": {"type": "string", "enum": ["IN", "OUT"]}, "moved_at": {"type": "string", "format": "date-time"}}},
+      "Supplier": {"type": "object", "properties": {
+        "supplier_code": {"type": "string"}, "supplier_name": {"type": "string"}, "city": {"type": "string"}}}
+    }
+  },
+  "paths": {
+    "/open/auth/token": {
+      "get": {
+        "summary": "换取访问令牌",
+        "security": [],
+        "parameters": [
+          {"name": "appKey", "in": "query", "required": true, "schema": {"type": "string"}},
+          {"name": "appSecret", "in": "query", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {"200": {"description": "成功时 {code: 0, data: {accessToken, expire}};失败时 code 非 0", "content": {"application/json": {}}}}
+      }
+    },
+    "/open/v2/parts": {
+      "get": {
+        "summary": "备件主数据",
+        "parameters": [
+          {"name": "offset", "in": "query", "schema": {"type": "integer", "default": 0}},
+          {"name": "limit", "in": "query", "schema": {"type": "integer", "default": 50, "maximum": 200}}
+        ],
+        "responses": {"200": {"description": "{rows: Part[], totalCount}", "content": {"application/json": {"schema": {"type": "object", "properties": {
+          "rows": {"type": "array", "items": {"$ref": "#/components/schemas/Part"}}, "totalCount": {"type": "integer"}}}}}}}
+      }
+    },
+    "/open/v2/stock-moves": {
+      "get": {
+        "summary": "出入库流水(游标分页,可按时间增量)",
+        "parameters": [
+          {"name": "cursor", "in": "query", "schema": {"type": "string"}},
+          {"name": "size", "in": "query", "schema": {"type": "integer", "default": 100, "maximum": 200}},
+          {"name": "since", "in": "query", "description": "只返回 moved_at 不早于该时间的流水,ISO 8601 带时区", "schema": {"type": "string"}}
+        ],
+        "responses": {"200": {"description": "nextCursor 为空串表示没有下一页", "content": {"application/json": {"schema": {"type": "object", "properties": {
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/StockMove"}}, "nextCursor": {"type": "string"}}}}}}}
+      }
+    },
+    "/open/v2/suppliers": {
+      "get": {
+        "summary": "供应商(全量,不分页)",
+        "responses": {"200": {"description": "Supplier[]", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Supplier"}}}}}}
+      }
+    }
+  }
+}

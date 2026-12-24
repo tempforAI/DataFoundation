@@ -1,0 +1,131 @@
+# 数据基座服务端工程描述(df-server、df-worker、df-admin 同一份代码,02 §5.1–§5.2)。
+#
+# 依赖口径:
+# - 只声明直接依赖;完整依赖树与哈希在 requirements.lock(产品)与 requirements-dev.lock(产品 + 开发),
+#   由 scripts/lock.sh 用 `uv pip compile --generate-hashes` 生成,镜像构建用 `--require-hashes`(14 §2.1、15 T-17)。
+# - 引擎三件套钉死:DuckDB 2.0.x(精确 2.0.1)+ DuckLake 1.1 + sqlglot 30.40.0(02 §9「版本锁定」、19 ADR-15);
+#   升级是单独的一件事,走 14 §7.4 / 17 GR-07 的回归闸门,不在功能包里顺带改(00 §5.4)。
+# - 新增依赖先过 02 §9 许可证政策(scripts/check_licenses.py)并写进提交说明与进度日志(00 §5.3)。
+# - pymssql 为 LGPL-2.1 且官方 wheel 静态捆绑 FreeTDS:按 18 K-09 推荐口径先用于开发,
+#   在 scripts/license-exceptions.json 里登记为「待批」,发版前必须有法务结论(17 §9)。
+
+[project]
+name = "datafoundation"
+version = "0.1.0"
+description = "数据基座服务端(df-server / df-worker / df-admin)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi>=0.168,<0.169",
+  "uvicorn>=0.58,<0.59",
+  "pydantic>=2.14,<3",
+  "duckdb==2.0.1",
+  "sqlglot==30.40.0",
+  "asyncpg>=0.32,<0.33",
+  "pymysql>=1.2,<1.3",
+  "pymssql>=2.4,<2.5",
+  "httpx>=0.29,<0.30",
+  # 信封加密(15 §4.3:HKDF-SHA256 + AES-256-GCM;Apache-2.0 / BSD-3-Clause,不自己写加密原语);P1-03 引入
+  "cryptography>=46,<47",
+  # cron 表达式(08 §8.1 指定 croniter,MIT);P1-05 引入
+  "croniter>=6,<9",
+  # IANA 时区库的数据(Apache-2.0):镜像里不一定装了系统时区库,按业务时区算 cron 不能依赖它(08 §8.1)
+  "tzdata>=2025.2",
+]
+
+[project.scripts]
+# 14-01:一个镜像三个入口;df-admin 归 P1-19。
+df-server = "datafoundation.entrypoints:server_main"
+df-worker = "datafoundation.entrypoints:worker_main"
+
+[project.optional-dependencies]
+# 开发与测试专用,不进产品镜像(18 K-10 推荐口径:单列登记,不按产品组件判定)。
+dev = [
+  "pytest>=9.2,<9.3",
+  "pytest-asyncio>=1.5,<1.6",
+  "coverage[toml]>=7.18,<7.19",
+  "ruff==0.17.7",
+  "mypy==2.5.0",
+]
+
+# ---------------------------------------------------------------- ruff(17 §2.1:E F I B UP + S,行宽 100)
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["."]
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+# 测试里用 assert 是本意;subprocess 只调本仓库脚本(固定参数,不拼用户输入)。
+"tests/**" = ["S101", "S603", "S607"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["datafoundation"]
+
+# ---------------------------------------------------------------- mypy(17 §2.1 类型检查结论、【假设 B3】)
+[tool.mypy]
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+files = ["datafoundation", "tests"]
+mypy_path = "."
+explicit_package_bases = true
+namespace_packages = true
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+# 期一起全部模块至少不允许无类型的函数定义;期二起整个包 strict(17 §2.1 第 3 条)。
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+no_implicit_optional = true
+
+# 期一安全关键模块严格模式:bridge(令牌校验)、policy、gateway、actions、connect(外呼与凭证)、engine。
+[[tool.mypy.overrides]]
+module = [
+  "datafoundation.bridge.*",
+  "datafoundation.policy.*",
+  "datafoundation.gateway.*",
+  "datafoundation.actions.*",
+  "datafoundation.connect.*",
+  "datafoundation.engine.*",
+]
+strict = true
+
+# 缺类型的第三方模块:只对清单里的模块忽略(17 §2.1 第 4 条),清单随依赖锁文件一起评审;
+# 由 tests/arch/test_mypy_config.py 守住「不得全局忽略、只能是清单里的模块」。
+[[tool.mypy.overrides]]
+# asyncpg、PyMySQL 不带 py.typed;在 store/connect 导入它们之前,mypy 会提示这一节「未使用」,属预期。
+# croniter 不带类型(P1-05,08 §8.1 指定的 cron 库)。
+module = ["asyncpg", "asyncpg.*", "pymysql", "pymysql.*", "croniter", "croniter.*"]
+ignore_missing_imports = true
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+# ---------------------------------------------------------------- pytest(17 §1.1、§2.2–§2.3)
+[tool.pytest.ini_options]
+minversion = "9.2"
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["-ra", "--strict-markers", "--strict-config", "-p", "pytester"]
+xfail_strict = true
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
+# 标记(live、security、req)在 tests/conftest.py 的 pytest_configure 里登记,单一来源。
+filterwarnings = ["error"]
+
+# ---------------------------------------------------------------- coverage(17 §2.2【假设 B3】)
+[tool.coverage.run]
+branch = true
+source = ["datafoundation"]
+data_file = ".coverage"
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = false
+# 门槛按模块由 scripts/check_coverage.py 判定(gateway、policy、bridge、actions、connect 行覆盖 ≥ 90%);
+# 这里不设全局 fail_under,避免用全局平均掩盖安全关键模块的缺口。

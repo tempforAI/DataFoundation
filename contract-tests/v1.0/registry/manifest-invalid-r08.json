@@ -1,0 +1,37 @@
+{
+  "schema": "zens-extension-manifest/1",
+  "key": "sample",
+  "name": "样例扩展",
+  "description": "演示清单各字段的样例",
+  "version": "0.3.0",
+  "protocol": {
+    "min": "1.0",
+    "max": "1.0"
+  },
+  "base_url": "http://10.0.0.8:8700",
+  "web_origin": "https://ext.example.com",
+  "sso": {
+    "redirect_uris": [
+      "https://ext.example.com/sso/callback"
+    ],
+    "initiate_login_uri": "https://ext.example.com/sso/initiate"
+  },
+  "menu_entries": [
+    {
+      "key": "main",
+      "label": "样例扩展",
+      "icon": "appstore",
+      "url": "https://ext.example.com/app/"
+    }
+  ],
+  "scopes": [
+    "openid",
+    "org.read",
+    "ontology.read",
+    "records.read",
+    "records.write",
+    "authz.check",
+    "agent.actions",
+    "app.menu"
+  ]
+}

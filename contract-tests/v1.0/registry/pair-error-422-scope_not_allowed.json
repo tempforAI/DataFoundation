@@ -1,0 +1,11 @@
+{
+  "error": {
+    "code": "scope_not_allowed",
+    "message": "{{str}}",
+    "details": {
+      "scopes": [
+        "records.write"
+      ]
+    }
+  }
+}
