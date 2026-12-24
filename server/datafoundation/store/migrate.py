@@ -29,7 +29,9 @@ from typing import Any
 import asyncpg
 
 from datafoundation.config import Secret
+from datafoundation.store.db import Database, Tx
 from datafoundation.store.errors import DatabaseUnavailable, translate
+from datafoundation.store.selfcheck import SelfCheckFailed, check_admin_connection
 
 log = logging.getLogger(__name__)
 
@@ -127,12 +129,14 @@ async def migrate(
     files: list[Migration] | None = None,
     *,
     application_name: str = "df-migrate",
+    runtime_db: Database | None = None,
 ) -> MigrationReport:
     """执行待执行的迁移(05 §1.7 第 1–6 步)。失败抛 MigrationError,库里不留任何改动。"""
     files = load_migrations() if files is None else files
     conn = await _connect(admin_dsn, application_name)
     try:
         async with conn.transaction():
+            await check_admin_connection(Tx(conn), runtime_db)
             await conn.execute(_LOCK)
             await conn.execute("CREATE SCHEMA IF NOT EXISTS df")
             await conn.execute(_sql("schema_migrations.sql"))
@@ -142,7 +146,7 @@ async def migrate(
             if pending:
                 await _run_selfcheck(conn)
             current = tuple(sorted((await _applied(conn)).keys()))
-    except MigrationError:
+    except (MigrationError, SelfCheckFailed):
         raise
     except asyncpg.PostgresError as exc:
         # 迁移里的 RAISE EXCEPTION(角色断言、§11 检查)文本是我们自己写的,不含连接信息,可以记。
@@ -185,6 +189,7 @@ async def run_selfcheck(admin_dsn: Secret) -> None:
         transaction = conn.transaction()
         await transaction.start()
         try:
+            await check_admin_connection(Tx(conn))
             await _run_selfcheck(conn)
         finally:
             await transaction.rollback()
@@ -192,7 +197,12 @@ async def run_selfcheck(admin_dsn: Secret) -> None:
         await conn.close()
 
 
-async def verify(dsn: Secret, files: list[Migration] | None = None) -> list[str]:
+async def verify(
+    dsn: Secret,
+    files: list[Migration] | None = None,
+    *,
+    runtime_db: Database | None = None,
+) -> list[str]:
     """只核对不执行(df-worker、/readyz、`df-admin migrate --check`):返回待执行版本。
 
     以运行期账号连接时读不到 `df_schema_migrations`(df_app 无权限,05 §2.2),所以这里要用
@@ -201,7 +211,9 @@ async def verify(dsn: Secret, files: list[Migration] | None = None) -> list[str]
     conn = await _connect(dsn, "df-migrate-check")
     try:
         try:
-            pending = _compare(await _applied(conn), files)
+            async with conn.transaction():
+                await check_admin_connection(Tx(conn), runtime_db)
+                pending = _compare(await _applied(conn), files)
         except asyncpg.PostgresError as exc:
             raise translate(exc) from exc
     finally:
@@ -215,12 +227,13 @@ async def wait_until_current(
     *,
     timeout: float = WORKER_WAIT_SECONDS,
     interval: float = 5.0,
+    runtime_db: Database | None = None,
 ) -> None:
     """df-worker:等 df-server 把迁移执行完;超时抛 MigrationError('pending')(14 §7.2)。"""
     deadline = time.monotonic() + timeout
     while True:
         try:
-            pending = await verify(admin_dsn, files)
+            pending = await verify(admin_dsn, files, runtime_db=runtime_db)
         except DatabaseUnavailable:
             pending = ["(unreachable)"]
         if not pending:

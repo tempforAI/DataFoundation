@@ -98,6 +98,9 @@ def test_anchor_and_verify_jobs_run_and_chain_the_next_occurrence(migrated_db: M
         tenant = await new_tenant(db)
         await _audit_rows(db, tenant)
         clock = await db_clock(db)
+        # Tenant provisioning inserted an earlier, recent operation log.
+        # The ordered anchor now waits for the complete prefix to mature.
+        clock.advance(seconds=61)
         await maintenance.ensure_periodic(db, clock)
         for kind in ("audit_anchor", "audit_verify"):
             (job,) = await jobs_of(db, tenant, kind)

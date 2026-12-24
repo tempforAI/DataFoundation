@@ -116,8 +116,8 @@ class Executor:
         """认领循环,直到 `stop` 置位;退出前按 08 §8.8 收尾。"""
         try:
             while not stop.is_set():
-                await self.fill()
                 self._wake.clear()
+                await self.fill(stop)
                 waiters = [
                     asyncio.ensure_future(stop.wait()),
                     asyncio.ensure_future(self._wake.wait()),
@@ -132,10 +132,15 @@ class Executor:
         finally:
             await self.drain()
 
-    async def fill(self) -> int:
-        """认领直到没有空位或没有到期任务;返回本轮认领条数。"""
+    async def fill(self, stop: asyncio.Event | None = None) -> int:
+        """认领直到没有空位、没有到期任务或收到停机信号;返回本轮认领条数。"""
         started = 0
-        while not self._stopping and len(self._inflight) < self.concurrency and self.kinds:
+        while (
+            not self._stopping
+            and (stop is None or not stop.is_set())
+            and len(self._inflight) < self.concurrency
+            and self.kinds
+        ):
             try:
                 job = await queue.claim(self.db, self.kinds, self.tenant_limit, self.worker_id)
             except StoreError:

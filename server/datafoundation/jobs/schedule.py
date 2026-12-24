@@ -23,7 +23,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from croniter import croniter
+from croniter import CroniterBadDateError, croniter
 
 MACROS = frozenset({"@hourly", "@daily", "@weekly", "@monthly"})
 PREVIEW_COUNT = 5  # 08 §8.1 页面预览未来 5 次
@@ -68,7 +68,13 @@ def _wall_times(expr: str, start: datetime) -> Iterator[datetime]:
     """从不带时区的本地墙上时间 `start` 起,逐个给出触发的墙上时刻(不带时区)。"""
     it = croniter(expr, start)
     while True:
-        yield it.get_next(datetime)
+        try:
+            wall = it.get_next(datetime)
+        except CroniterBadDateError as exc:
+            # 例如 2 月 31 日:字段语法合法,但找不到任何可执行日期。
+            # 校验、预览与调度统一使用约定的业务错误码,不暴露库异常。
+            raise ScheduleError("schedule_cron_invalid", "cron 找不到可执行日期") from exc
+        yield wall
 
 
 def _exists(wall: datetime, zone: ZoneInfo) -> bool:

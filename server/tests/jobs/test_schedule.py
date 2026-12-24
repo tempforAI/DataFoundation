@@ -32,6 +32,8 @@ NOW = datetime(2026, 12, 16, 0, 0, tzinfo=UTC)
         "@yearly",  # 只允许四个别名
         "@reboot",
         "0 25 * * *",
+        "0 0 31 2 *",  # 语法合法,但不存在触发日期
+        "0 0 30 2 *",
     ],
 )
 def test_invalid_cron_is_rejected_with_422_code(expr: str) -> None:
@@ -115,3 +117,15 @@ def test_business_zone_falls_back_to_utc() -> None:
 def test_after_must_be_aware() -> None:
     with pytest.raises(ValueError):
         next_fire("@daily", SHANGHAI, datetime(2026, 1, 1))  # noqa: DTZ001
+
+
+@pytest.mark.req("08:S-30")
+def test_unsatisfiable_cron_preview_and_next_fire_report_the_domain_error() -> None:
+    expr = "0 0 31 2 *"
+    with pytest.raises(ScheduleError) as next_error:
+        next_fire(expr, SHANGHAI, NOW)
+    with pytest.raises(ScheduleError) as preview_error:
+        upcoming(expr, SHANGHAI, NOW)
+    assert next_error.value.code == preview_error.value.code == "schedule_cron_invalid"
+    # 闰日合法,不能因为日期稀疏而拒绝。
+    assert next_fire("0 0 29 2 *", SHANGHAI, NOW).astimezone(SHANGHAI).day == 29

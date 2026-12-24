@@ -217,10 +217,15 @@ def snapshot_from_git(root: str, ref: str, dest: str) -> str | None:
     top = subprocess.run(["git", "-C", root, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
                          check=True).stdout.strip()
     rel = os.path.relpath(os.path.realpath(root), os.path.realpath(top)).replace(os.sep, "/")
-    probe = subprocess.run(["git", "-C", top, "cat-file", "-e", f"{ref}:{rel}/VERSION"], capture_output=True)
-    if probe.returncode != 0:
+    # 先解析为明确存在的提交,再查树。引用无效或 git 读树失败都不是「首版」。
+    commit = subprocess.run(["git", "-C", top, "rev-parse", "--verify", "--end-of-options",
+                             f"{ref}^{{commit}}"], capture_output=True, text=True,
+                            check=True).stdout.strip()
+    probe = subprocess.run(["git", "-C", top, "ls-tree", "--full-tree", commit, "--", f"{rel}/VERSION"],
+                           capture_output=True, check=True)
+    if not probe.stdout:
         return None
-    data = subprocess.run(["git", "-C", top, "archive", "--format=tar", ref, rel], capture_output=True,
+    data = subprocess.run(["git", "-C", top, "archive", "--format=tar", commit, rel], capture_output=True,
                           check=True).stdout
     tar_path = os.path.join(dest, "snapshot.tar")
     with open(tar_path, "wb") as fh:
@@ -383,8 +388,19 @@ def _selftest_git(root: str) -> tuple:
         shutil.copytree(root, dest, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
                    GIT_COMMITTER_EMAIL="t@example.com", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-        for cmd in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "s", "--no-gpg-sign"]):
+        for cmd in (["init", "-q"],
+                    ["commit", "-q", "--allow-empty", "-m", "before samples", "--no-gpg-sign"],
+                    ["add", "-A"], ["commit", "-q", "-m", "s", "--no-gpg-sign"]):
             subprocess.run(["git", "-C", repo, *cmd], check=True, env=env, capture_output=True)
+        label, first = check_git(dest, "HEAD^")
+        if first or "无可比较(首版)" not in label:
+            problems.append(f"有效提交无样例集却未被认作首版: {label}, {first[:3]}")
+        try:
+            check_git(dest, "definitely-not-a-ref")
+        except SystemExit:
+            pass
+        else:
+            problems.append("不存在的 git 引用没有报错(不能认作首版)")
         _, clean = check_git(dest, "HEAD")
         if clean:
             problems.append(f"未改动却报错: {clean[:3]}")

@@ -1,8 +1,9 @@
 """审计链式锚定与每日校验(15 T-21、DV-21;05 §10 末「锚定窗口」「规范化序列」;14 §8.2 锚定摘要行)。
 
 - **锚定**(每租户每 5 分钟,任务 `audit_anchor`):
-  取 `seq > 上一批 to_seq` 且 `occurred_at < 现在 − 60 秒`
-  的行(给在途事务留提交时间),按 `seq` 排序规范化后求 `digest = SHA-256(prev_digest ‖ 规范化序列)`,
+  取 `seq > 上一批 to_seq` 的可见前缀,在首条 `occurred_at >= 现在 − 60 秒` 前停止
+  (0011:写入在同租户同种类的事务锁后分配序号,不能越过未成熟的低序号行),
+  按 `seq` 排序规范化后求 `digest = SHA-256(prev_digest ‖ 规范化序列)`,
   写 `audit_anchors`;没有新行不写。
 - **规范化序列**:每行取除 `seq` 外全部列,JSON 规范化(键排序、无空白、时间为 UTC 的 RFC 3339)后以
   `\\n` 连接。时间格式由事务内 `SET LOCAL timezone = 'UTC'` 固定,保证同一行两次序列化逐字节相同。
@@ -87,10 +88,19 @@ async def anchor_tenant(
         )
         after = int(last["to_seq"]) if last else 0
         prev = bytes(last["digest"]) if last else None
+        # Do not skip a committed but recent low-seq row even if a later
+        # event has an older occurred_at (access logs record request start).
+        # The migration's writer lock prevents a lower seq appearing later.
         rows = await tx.fetch(
-            f"""SELECT t.seq, (to_jsonb(t) - 'seq')::text AS doc FROM {table} AS t
-                 WHERE t.tenant_id = $1 AND t.seq > $2 AND t.occurred_at < $3
-                 ORDER BY t.seq""",  # noqa: S608 -- 表名来自本模块常量
+            f"""WITH boundary AS (
+                   SELECT min(seq) AS first_recent FROM {table}
+                    WHERE tenant_id = $1 AND seq > $2 AND occurred_at >= $3
+                 )
+                 SELECT t.seq, (to_jsonb(t) - 'seq')::text AS doc
+                   FROM {table} AS t CROSS JOIN boundary
+                  WHERE t.tenant_id = $1 AND t.seq > $2
+                    AND (boundary.first_recent IS NULL OR t.seq < boundary.first_recent)
+                  ORDER BY t.seq""",  # noqa: S608 -- 表名来自本模块常量
             tenant_id,
             after,
             cutoff,
@@ -145,14 +155,32 @@ async def _verify_chain(
         latest = anchor
         chain_ok = anchor.prev_digest == prev
         prev = anchor.digest
+        # Digest links of retained historical anchor entries still matter;
+        # only the underlying log rows may be legitimately outside retention.
+        if not chain_ok:
+            return checked, anchor.id, "mismatch", latest
         if a["anchored_at"] < since:  # 已过保留期的锚定只用来接链,不再重算(05 §10)
             continue
         checked += 1
         rows = await _batch(tx, TABLES[log_kind], tenant_id, anchor.from_seq, anchor.to_seq)
         docs = [str(r["doc"]) for r in rows]
         recomputed = chain_digest(anchor.prev_digest, docs)
-        if not chain_ok or len(rows) != anchor.row_count or recomputed != anchor.digest:
+        if len(rows) != anchor.row_count or recomputed != anchor.digest:
             return checked, anchor.id, "mismatch", latest
+    # Pre-0011 writers could commit smaller seq values late. Those rows may
+    # lie completely outside all published ranges; recomputing those ranges
+    # alone cannot detect them. Do not flag rolled-back or other-tenant gaps.
+    gap = await tx.fetchrow(
+        "SELECT anchor_id, missing_seq FROM df.audit_anchor_gap($1, $2)",
+        tenant_id,
+        log_kind,
+    )
+    if gap is not None:
+        log.error(
+            "audit.integrity.uncovered_seq",
+            extra={"tenant_id": str(tenant_id), "log_kind": log_kind, "seq": gap["missing_seq"]},
+        )
+        return checked, gap["anchor_id"], "mismatch", latest
     return checked, None, "ok", latest
 
 

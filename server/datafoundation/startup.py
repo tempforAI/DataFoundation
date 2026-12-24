@@ -140,12 +140,21 @@ async def open_database(settings: Settings, role: Role, hook: ConnectionSelfChec
 # ------------------------------------------------------------------ 第 4 步:迁移
 
 
-async def migrate_or_wait(settings: Settings, role: Role) -> None:
+async def migrate_or_wait(settings: Settings, role: Role, db: Database) -> None:
     try:
         if role is Role.SERVER:
-            await migrate(settings.db_admin_url, datafoundation.__version__)
+            await migrate(settings.db_admin_url, datafoundation.__version__, runtime_db=db)
         else:
-            await wait_until_current(settings.db_admin_url)
+            await wait_until_current(settings.db_admin_url, runtime_db=db)
+    except SelfCheckFailed as exc:
+        code = {
+            "admin_target_mismatch": "db_target_mismatch",
+            "admin_target_unverifiable": "db_identity_unverifiable",
+        }.get(exc.reason, "looks_like_zens_database")
+        raise StartupFailed(
+            EXIT_SELFCHECK,
+            [f"startup_selfcheck_failed check={exc.check}", f"DF_DB_ADMIN_URL: {code}"],
+        ) from None
     except MigrationError as exc:
         # 摘要不符、降级的提示文字是 05 §1.7 规定给运维看的,不含连接信息。
         raise StartupFailed(
@@ -305,7 +314,7 @@ async def boot(
     hook = ConnectionSelfCheck(on_fatal=on_fatal)
     db = await open_database(settings, role, hook)
     try:
-        await migrate_or_wait(settings, role)
+        await migrate_or_wait(settings, role, db)
         await check_master_key(db, settings)
         check_disk(
             settings, role, Path(settings.data_dir) if data_root is None else data_root, ext_dir
@@ -347,7 +356,11 @@ class Readiness:
         if self._migrations is not None and now - self._migrations[0] < self.migrations_ttl:
             return self._migrations[1]
         try:
-            state = "pending" if await verify(self.settings.db_admin_url) else "ok"
+            state = (
+                "pending" if await verify(self.settings.db_admin_url, runtime_db=self.db) else "ok"
+            )
+        except SelfCheckFailed:
+            state = "db_identity_mismatch"
         except MigrationError as exc:
             state = f"migration_{exc.code}"
         except DatabaseUnavailable:

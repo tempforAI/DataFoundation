@@ -96,6 +96,8 @@ class Runtime:
             # 启动时刻取库时钟,避免各主机时钟漂移(P1-03 决策 14)。
             self._started_at = await tx.fetchval("SELECT clock_timestamp()")
         await self.executor.recover()
+        # 首次认领前发布进程心跳,同机新执行器才能识别本进程仍存活的任务。
+        await self._beat()
         log.info("jobs.runtime_started", extra={"worker_id": self.worker_id, "role": self.role})
         chores = asyncio.create_task(self._housekeeping(stop))
         try:
