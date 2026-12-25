@@ -510,7 +510,13 @@ async def _upsert(dry_run: bool) -> dict[str, Any]:
                 },
             )
         recorded.append(request)
-        return httpx.Response(200, json={"summary": {}, "results": []})
+        return httpx.Response(
+            200,
+            json={
+                "summary": {"created": 1, "updated": 0, "unchanged": 0, "failed": 0},
+                "results": [{"index": 0, "status": "created", "id": str(uuid4()), "version": 1}],
+            },
+        )
 
     client = ZensClient("https://zens.test", transport=httpx.MockTransport(peer))
     cache = ServiceTokenCache(

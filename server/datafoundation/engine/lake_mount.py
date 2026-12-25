@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import duckdb
@@ -40,6 +40,10 @@ from datafoundation.store.lake_transport import LakeTransportUnavailable, reserv
 from .factory import EngineCleanupFailed, EngineUnavailable, SnapshotSpec, _literal
 from .lake_path import LakePathWitness, open_verified_lake_paths, recheck_lake_paths
 
+if TYPE_CHECKING:
+    from .lake_writer_close import _OwnedWriterSpill
+    from .lake_writer_lifecycle import ReservedInitialWriterLifecycle
+
 # Reserved independent probe only. Do not multiply native memory across callers
 # or replace an unconfirmed native close with a fresh reservation.
 _PID = os.getpid()
@@ -47,6 +51,7 @@ _RESERVATION = threading.BoundedSemaphore(1)
 _QUARANTINE: list[
     tuple[PreparedLakeCatalog, duckdb.DuckDBPyConnection | None, _PrivateCA | None]
 ] = []
+_WRITER_QUARANTINE: list[tuple[object, object | None]] = []
 _APP_NAME = re.compile(r"df-lake-c-[0-9a-f]{32}")
 _POOL_LIMIT = 2
 
@@ -395,8 +400,24 @@ async def _mount(
     *,
     intent: str,
     readonly_worker: bool = False,
+    writer_owner: ReservedInitialWriterLifecycle | None = None,
 ) -> AsyncIterator[duckdb.DuckDBPyConnection]:
     from .factory import open_locked_snapshot
+
+    if writer_owner is not None:
+        # Private dependent component; legacy reserved C behavior does not
+        # select this path or import the actual writer lifecycle.
+        from .lake_writer_lifecycle import ReservedInitialWriterLifecycle as WriterLifecycle
+
+        if (
+            type(writer_owner) is not WriterLifecycle
+            or type(spec) is not SnapshotSpec
+            or intent != "open"
+            or readonly_worker
+            or spec.role != "worker"
+            or writer_owner._started.plan.spec != spec
+        ):
+            raise _unavailable()
 
     if (
         type(spec) is not SnapshotSpec
@@ -415,7 +436,14 @@ async def _mount(
     conn: duckdb.DuckDBPyConnection | None = None
     ca: _PrivateCA | None = None
     cancelled = False
+    writer_spill: _OwnedWriterSpill | None = None
+    writer_application: str | None = None
+    writer_peer_closed = False
     try:
+        if writer_owner is not None:
+            from .lake_writer_close import _OwnedWriterSpill
+
+            writer_spill = _OwnedWriterSpill.create(spec)
         identity = LakeCatalogIdentity(spec.tenant_id)
         # Reject writable OS server volume before even taking/unsealing material.
         with open_verified_lake_paths(spec.data_dir, identity, spec.role) as witness:
@@ -425,6 +453,8 @@ async def _mount(
             try:
                 material = await prepared.take()
                 if material.intent != intent:
+                    raise _unavailable()
+                if writer_owner is not None and material.sslmode != "verify-full":
                     raise _unavailable()
                 if material.sslmode == "verify-full":
                     if material.ca_pem is None:
@@ -449,6 +479,11 @@ async def _mount(
                     _, before_cancel = await _async_call(_attest(material, None, witness))
                     if before_cancel:
                         raise asyncio.CancelledError()
+                if writer_owner is not None:
+                    # Record the C-generated nonce only immediately before
+                    # the actual factory attempt. No caller chooses it.
+                    writer_owner._observe_mount_application(binding.application)
+                    writer_application = binding.application
                 native_closed = False
                 attempted_native = True
                 try:
@@ -506,6 +541,8 @@ async def _mount(
                         _attest(material, binding.application, witness, closed=True)
                     )
                     cancelled = cancelled or close_cancel
+                    if writer_owner is not None:
+                        writer_peer_closed = True
                 # Actual directory descriptors remain held until native close.
     except EngineCleanupFailed:
         safe_to_release = False
@@ -518,6 +555,24 @@ async def _mount(
                     cancelled = cancelled or during_guard
                     if ca is not None:
                         ca.close()
+                    if writer_spill is not None:
+                        # C has closed native, verified nonce zero when
+                        # attempted, exited directory witnesses and closed
+                        # actual prepared guard and CA. Only now delete the
+                        # exact owned spill. Legacy default is unaffected.
+                        writer_spill._remove_after_mount_cleanup()
+                    if writer_owner is not None and writer_application is not None:
+                        if not writer_peer_closed or writer_spill is None:
+                            raise EngineCleanupFailed("writer mount close unconfirmed")
+                        from .lake_writer_lifecycle import _MountCloseObservation
+
+                        writer_owner._observe_mount_close(
+                            _MountCloseObservation(
+                                writer_owner._owner_token,
+                                writer_owner._started.started.id,
+                                writer_application,
+                            )
+                        )
                 except BaseException:
                     safe_to_release = False
                     raise EngineCleanupFailed("lake guard close unconfirmed") from None
@@ -528,6 +583,8 @@ async def _mount(
                 # Retain the one-use guard/handle in memory; do not spawn a
                 # replacement or silently release its initialization lock.
                 _QUARANTINE.append((prepared, conn, ca))
+                if writer_owner is not None:
+                    _WRITER_QUARANTINE.append((writer_owner, writer_spill))
         if cancelled:
             raise asyncio.CancelledError()
 
@@ -547,6 +604,21 @@ async def open_reserved_local_lake(
 ) -> AsyncIterator[duckdb.DuckDBPyConnection]:
     """Trusted synthetic component only, never a request/user SQL entrypoint."""
     async with _mount(spec, prepared, intent="open") as conn:
+        yield conn
+
+
+@asynccontextmanager
+async def _open_reserved_initial_writer_lake(
+    spec: SnapshotSpec,
+    prepared: PreparedLakeCatalog,
+    owner: ReservedInitialWriterLifecycle,
+) -> AsyncIterator[duckdb.DuckDBPyConnection]:
+    """Future initial writer only; actual close receipt is emitted by C.
+
+    The actual coordinator must own and join every native/interrupt task
+    before exiting this context. No publication or automatic retry here.
+    """
+    async with _mount(spec, prepared, intent="open", writer_owner=owner) as conn:
         yield conn
 
 

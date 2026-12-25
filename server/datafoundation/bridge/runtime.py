@@ -19,7 +19,7 @@ from fastapi import FastAPI
 from datafoundation.api.routes import validate_registry
 from datafoundation.bridge.client import BridgeError, ZensClient
 from datafoundation.bridge.current_pair import current_pair_scope
-from datafoundation.bridge.master_sync_sender import MasterRecordClient
+from datafoundation.bridge.master_sync_sender import MasterRecordClient, master_write_epoch
 from datafoundation.bridge.org_snapshot import SnapshotError, fetch_snapshot, publish_snapshot
 from datafoundation.bridge.paired_sso import PairedSso, PairedSsoError, load_paired_sso
 from datafoundation.bridge.pairing import (
@@ -267,6 +267,8 @@ class BridgeRuntime:
         ):
             raise BridgeError("permission_denied", 403)
 
+        epoch = await master_write_epoch(self.db, self.settings)
+
         async def guard() -> None:
             if self._tenants.get(tenant) is not cached or not await self._paired_scope_current(
                 paired, needed
@@ -284,7 +286,11 @@ class BridgeRuntime:
                     cached.installation.installation_id,
                     cached.installation.service_account_id,
                 )
-            if not valid:
+            if (
+                valid is not True
+                or self._tenants.get(tenant) is not cached
+                or await master_write_epoch(self.db, self.settings) != epoch
+            ):
                 raise BridgeError("permission_denied", 403)
 
         await guard()

@@ -132,6 +132,31 @@ def test_actual_draft_api_pg_llm_fake_and_read_trial(
             assert (await client.get(path, headers=headers(owner.token))).status_code == 200
             assert (await client.get(path, headers=headers(peer.token))).status_code == 404
             assert (await client.get(path, headers=headers(outsider.token))).status_code == 404
+            # The route currently serves API-spec drafts only. Even an owner
+            # of another draft kind may not bypass that feature's own current
+            # authorization/binding reader via this previously generic path.
+            async with db.in_tenant(tenant) as tx:
+                foreign_kinds = await tx.fetch(
+                    """INSERT INTO df.ai_drafts(tenant_id,owner_id,kind,input,content,status,
+                               expires_at)
+                       SELECT $1,$2,kind,'{}','{"fixture":"private-cross-kind"}','pending',
+                              statement_timestamp()+interval '7 days'
+                         FROM unnest(ARRAY['quality_rules','model','master_mapping',
+                                           'metric_proposals','dashboard']) AS kind
+                       RETURNING id""",
+                    tenant,
+                    owner.user_id,
+                )
+            assert len(foreign_kinds) == 5
+            for foreign_kind in foreign_kinds:
+                denied = await client.get(
+                    f"/api/v1/ai/drafts/{foreign_kind['id']}", headers=headers(owner.token)
+                )
+                assert (
+                    denied.status_code == 404
+                    and denied.json()["error"]["code"] == "ai_job_not_found"
+                )
+                assert "private-cross-kind" not in denied.text
             endpoint = spec["read_endpoints"][0]["key"]
             trial = await client.post(
                 source_path + "/try",

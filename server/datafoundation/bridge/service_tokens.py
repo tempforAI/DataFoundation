@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 from datafoundation.bridge.client import BridgeError, ZensClient
 from datafoundation.bridge.paths import Endpoint
@@ -38,8 +38,15 @@ class ServiceTokenCache:
         self._expires = float("-inf")
         self._lock = asyncio.Lock()
 
-    async def get(self, *, recovery_probe: bool = False) -> str:
+    async def get(
+        self,
+        *,
+        recovery_probe: bool = False,
+        authorize: Callable[[], Awaitable[None]] | None = None,
+    ) -> str:
         async with self._lock:
+            if authorize is not None:
+                await authorize()
             if not recovery_probe:
                 self._client.ensure_available()
                 if self._token is not None and self._now() < self._expires - 60:

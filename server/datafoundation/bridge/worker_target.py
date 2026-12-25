@@ -11,7 +11,7 @@ from uuid import UUID
 import httpx
 
 from datafoundation.bridge.client import BridgeError
-from datafoundation.bridge.master_sync_sender import MasterRecordClient
+from datafoundation.bridge.master_sync_sender import MasterRecordClient, master_write_epoch
 from datafoundation.bridge.paired_auth import PairedSsoError, load_paired_auth
 from datafoundation.bridge.service_tokens import ServiceTokenCache
 from datafoundation.config import Role, Settings
@@ -41,6 +41,7 @@ async def worker_target(
         raise BridgeError("permission_denied", 403)
     try:
         async with asyncio.timeout(_GUARD_SECONDS):
+            epoch = await master_write_epoch(db, settings)
             auth = await load_paired_auth(db, settings, required=_NEEDED, transport=transport)
     except PairedSsoError as exc:
         # Origin mismatch, invalid seal, and malformed pairing configuration
@@ -91,7 +92,11 @@ async def worker_target(
                             account,
                             sorted(_NEEDED),
                         )
-                    if valid is not True or not live:
+                    if (
+                        valid is not True
+                        or not live
+                        or await master_write_epoch(db, settings) != epoch
+                    ):
                         raise BridgeError("permission_denied", 403)
             except (StoreError, TimeoutError) as exc:
                 raise BridgeError("zens_unavailable") from exc

@@ -407,3 +407,47 @@ async def test_mark_executor_blocks_before_any_outbound_effect() -> None:
 
     with pytest.raises(MappingError, match="delete_mark_requires_existing_only_upsert"):
         await execute_plan(mapping, plan, send, commit)
+
+
+@pytest.mark.asyncio
+async def test_strict_same_binding_retry_then_terminal_unknown_if_guard_lost() -> None:
+    plan = build_plan(VM, [{"code": "a", "name": "A"}], CTX, {})
+    attempts: list[tuple[PreparedRow, ...]] = []
+    sleeps: list[float] = []
+    calls = 0
+    committed: list[ItemOutcome] = []
+
+    async def send(_key: str, _match: str, batch: tuple[PreparedRow, ...]) -> Mapping[str, object]:
+        nonlocal calls
+        calls += 1
+        attempts.append(batch)
+        if calls == 1:
+            raise UpstreamError(None, "transport_failure")
+        raise UpstreamError(403, "permission_denied")
+
+    async def commit(
+        _batch: tuple[PreparedRow, ...], outcomes: tuple[ItemOutcome, ...], _checkpoint: bytes
+    ) -> None:
+        committed.extend(outcomes)
+
+    async def sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    with pytest.raises(UpstreamError, match="master_write_outcome_unknown"):
+        await execute_plan(VM, plan, send, commit, sleep=sleep, strict_binding=True)
+    assert calls == 2 and attempts[0] == attempts[1] and sleeps == [1] and not committed
+
+    async def good(_key: str, _match: str, batch: tuple[PreparedRow, ...]) -> Mapping[str, object]:
+        attempts.append(batch)
+        if len(attempts) == 1:
+            raise UpstreamError(500, "server_error")
+        return {
+            "summary": {"created": 0, "updated": 0, "unchanged": 1, "failed": 0},
+            "results": [{"index": 0, "status": "unchanged", "id": str(U), "version": 1}],
+        }
+
+    attempts.clear()
+    sleeps.clear()
+    await execute_plan(VM, plan, good, commit, sleep=sleep, strict_binding=True)
+    assert attempts[0] == attempts[1] and sleeps == [1]
+    assert len(committed) == 1 and committed[0].status == "unchanged"

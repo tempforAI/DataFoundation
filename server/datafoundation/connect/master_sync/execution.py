@@ -97,7 +97,10 @@ async def _send_batch(
     batch: tuple[PreparedRow, ...],
     send: Sender,
     sleep: Sleeper,
+    *,
+    strict_binding: bool = False,
 ) -> tuple[ItemOutcome, ...]:
+    uncertain = False
     for attempt in range(len(_RETRY) + 1):
         try:
             async with asyncio.timeout(30):
@@ -108,15 +111,41 @@ async def _send_batch(
             exc = UpstreamError(None, "timeout")
         except UpstreamError as error:
             exc = error
-        if not _retryable(exc) or attempt == len(_RETRY):
+        except MappingError:
+            # Prior ambiguous dispatch cannot become a claim of no effect
+            # merely because the current owner/binding is no longer allowed.
+            if strict_binding and uncertain:
+                raise UpstreamError(None, "master_write_outcome_unknown") from None
+            raise
+        retryable = _retryable(exc)
+        if strict_binding and (
+            (retryable and exc.status != 429) or exc.code == "invalid_upstream_response"
+        ):
+            uncertain = True
+        if not retryable or attempt == len(_RETRY):
+            # A retry within this live target is bound to the same epoch,
+            # installation and source identity. Once that proof is lost (or
+            # exhausted), the next fresh job must not silently retry.
+            if strict_binding and uncertain:
+                raise UpstreamError(None, "master_write_outcome_unknown") from None
             raise exc
         if exc.retry_after is not None and (
             not math.isfinite(exc.retry_after) or not 0 <= exc.retry_after <= 86400
         ):
-            raise UpstreamError(None, "zens_unavailable")
+            raise UpstreamError(
+                None,
+                "master_write_outcome_unknown"
+                if strict_binding and uncertain
+                else "zens_unavailable",
+            )
         delay = max(_RETRY[attempt], exc.retry_after or 0.0)
         if not 0 <= delay <= 86400:
-            raise UpstreamError(None, "zens_unavailable")
+            raise UpstreamError(
+                None,
+                "master_write_outcome_unknown"
+                if strict_binding and uncertain
+                else "zens_unavailable",
+            )
         await sleep(delay)
     raise AssertionError("retry loop exhausted")
 
@@ -130,6 +159,7 @@ async def execute_plan(
     checkpoint: bytes | None = None,
     stored_fingerprint: bytes | None = None,
     sleep: Sleeper = asyncio.sleep,
+    strict_binding: bool = False,
 ) -> None:
     """Caller persists fingerprint before first send and commits each batch atomically.
 
@@ -148,7 +178,7 @@ async def execute_plan(
     if mapping.spec.delete_policy.mode != "none":
         raise MappingError("delete_mark_requires_existing_only_upsert")
     for batch in batches(plan, mapping.match, mapping.spec.batch_size, checkpoint=checkpoint):
-        outcomes = await _send_batch(mapping, batch, send, sleep)
+        outcomes = await _send_batch(mapping, batch, send, sleep, strict_binding=strict_binding)
         await commit(batch, outcomes, batch[-1].identity_digest)
         if any(
             x.error_code in {"permission_denied", "field_forbidden", "out_of_scope"}

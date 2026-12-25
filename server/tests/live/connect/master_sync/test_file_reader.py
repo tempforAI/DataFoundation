@@ -11,7 +11,7 @@ from fastapi import FastAPI
 
 from datafoundation.api.app import create_app
 from datafoundation.api.export_openapi import PAGE_ROUTERS
-from datafoundation.bridge.client import ZensClient
+from datafoundation.bridge.client import BridgeError, ZensClient
 from datafoundation.bridge.paths import Endpoint
 from datafoundation.bridge.runtime import BridgeRuntime, _TenantClient
 from datafoundation.bridge.service_tokens import ServiceTokenCache
@@ -30,6 +30,7 @@ from datafoundation.jobs.queue import claim, finish
 from datafoundation.jobs.registry import JobContext, Registry
 from datafoundation.policy.decision import PolicyPrincipal
 from datafoundation.store import Database
+from datafoundation.store.sealing import CANARY_NAME
 from datafoundation.tenancy.provision import Installation
 from tests.bridge.test_pairing_runtime import paired_fixture
 from tests.bridge.test_sso_flow import Setup
@@ -39,6 +40,7 @@ from tests.support.apptest import StaticReadiness
 from tests.support.env import base_env
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
+from tests.support.source_epoch import initialize_source_epoch
 from tests.support.tenants import new_member, new_tenant
 
 pytestmark = [pytest.mark.live, pytest.mark.security]
@@ -152,8 +154,11 @@ def test_actual_file_reader_complete_or_zero_external_write(
         await seed_current_pair(db, s)
         writes: list[tuple[str, ...]] = []
         mutate_after_write = False
+        remote_count = 0
 
         def respond(request: httpx.Request) -> httpx.Response:
+            nonlocal remote_count
+            remote_count += 1
             if request.url.path == Endpoint.OAUTH_EXCHANGE.value:
                 token = s.sign(
                     "zens-sa+jwt",
@@ -297,6 +302,29 @@ def test_actual_file_reader_complete_or_zero_external_write(
             assert not (root / "tmp" / "worker" / str(tenant) / str(created.job_id)).exists()
 
         try:
+            # StaticReadiness bypasses startup. The actual target must fail
+            # closed before seeing any OAuth request or remote mutation until
+            # the genuine startup helper initializes this synthetic canary.
+            async with db.platform() as tx:
+                assert (
+                    await tx.fetchval(
+                        "SELECT count(*) FROM df.platform_secrets WHERE name=$1", CANARY_NAME
+                    )
+                    == 0
+                )
+            with pytest.raises(BridgeError, match="permission_denied") as denied:
+                await bridge.master_target(tenant)
+            assert denied.value.status == 403 and remote_count == 0 and not writes
+            await initialize_source_epoch(db, settings.master_key)
+            async with db.platform() as tx:
+                assert (
+                    await tx.fetchval(
+                        "SELECT count(*) FROM df.platform_secrets WHERE name=$1", CANARY_NAME
+                    )
+                    == 1
+                )
+            assert remote_count == 0 and not writes
+
             await exercise("complete", FileSourceReader(db, worker_settings), "succeeded", 1)
             assert set(writes[0]) == {"one", "two"}
             await exercise(

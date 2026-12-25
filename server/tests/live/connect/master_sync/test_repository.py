@@ -18,8 +18,12 @@ from datafoundation.connect.master_sync.repository import (
 )
 from datafoundation.store import Database, migrate
 from tests.connect.master_sync.test_master_sync import CTX, VM, M, T
+from tests.live.connect.test_source_epoch_live import _prepared
+from tests.live.store.test_key_epoch_db_live import _transition
+from tests.support.env import random_key
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import APP_VERSION, with_db
+from tests.support.source_epoch import initialize_source_epoch
 
 pytestmark = [pytest.mark.live, pytest.mark.security]
 
@@ -180,6 +184,7 @@ def test_sealed_identity_cross_tenant_wrong_aad_and_no_mark_execution(migrated_d
         plan = build_plan(mapping, [{"code": "private-seed-value", "name": "N"}], CTX, {})
         await prepare_run(db, mapping, rid, jid, plan)
         master = Secret(base64.b64encode(bytes(range(32))).decode())
+        await initialize_source_epoch(db, master)
         digest = plan.rows[0].identity_digest
         await commit_batch(
             db,
@@ -212,6 +217,106 @@ def test_sealed_identity_cross_tenant_wrong_aad_and_no_mark_execution(migrated_d
                 (digest,),
                 master,
             )
+        with pytest.raises(MappingError, match="delete_mark_requires_existing_only_upsert"):
+            await finish_none(db, mapping, rid, jid, plan)
+
+    run(with_db(migrated_db, body))
+
+
+def test_material_epoch_actual_previous_read_and_stale_write_refusal(migrated_db: MetaDb) -> None:
+    async def body(db: Database) -> None:
+        mapping = replace(
+            VM, spec=replace(VM.spec, delete_policy=DeletePolicy("mark", "name", "x"))
+        )
+        await seed(db, mapping)
+        old, next_key = Secret(random_key()), Secret(random_key())
+        await initialize_source_epoch(db, old)
+        rid, jid = await new_run(db, mapping)
+        plan = build_plan(
+            mapping, [{"code": "first", "name": "A"}, {"code": "second", "name": "B"}], CTX, {}
+        )
+        await prepare_run(db, mapping, rid, jid, plan)
+        first, second = plan.rows
+        first_result = (ItemOutcome(0, "created", uuid4(), 1),)
+        second_result = (ItemOutcome(0, "created", uuid4(), 1),)
+        await commit_batch(
+            db,
+            mapping,
+            rid,
+            jid,
+            plan,
+            (first,),
+            first_result,
+            first.identity_digest,
+            master_key=old,
+            retain_identity=True,
+        )
+        await _prepared(migrated_db, old, next_key)
+        with pytest.raises(MappingError, match="identity_material_unavailable"):
+            await read_missing_identity_material(
+                db,
+                mapping,
+                (first.identity_digest,),
+                next_key,
+                master_key_previous=old,
+            )
+        await _transition(migrated_db, "rewrapping", 2, 1, 4)
+        with pytest.raises(MappingError, match="identity_material_unavailable"):
+            await read_missing_identity_material(db, mapping, (first.identity_digest,), old)
+        with pytest.raises(MappingError, match="identity_material_unavailable"):
+            await commit_batch(
+                db,
+                mapping,
+                rid,
+                jid,
+                plan,
+                (second,),
+                second_result,
+                second.identity_digest,
+                master_key=old,
+                retain_identity=True,
+            )
+        async with db.in_tenant(T) as tx:
+            assert await tx.fetchval("SELECT count(*) FROM df.master_sync_state") == 1
+            assert (
+                await tx.fetchval("SELECT checkpoint FROM df.master_sync_runs WHERE id=$1", rid)
+                == first.identity_digest
+            )
+        assert await read_missing_identity_material(
+            db,
+            mapping,
+            (first.identity_digest,),
+            next_key,
+            master_key_previous=old,
+        ) == ({"code": first.data["code"]},)
+        # Explicit component-only commit of the same synthetic outcome, not a
+        # repeated remote mutation. The actual mark execution gate stays off.
+        await commit_batch(
+            db,
+            mapping,
+            rid,
+            jid,
+            plan,
+            (second,),
+            second_result,
+            second.identity_digest,
+            master_key=next_key,
+            master_key_previous=old,
+            retain_identity=True,
+        )
+        async with db.in_tenant(T) as tx:
+            rows = await tx.fetch(
+                "SELECT identity_digest,identity_material_kek_id FROM df.master_sync_state "
+                "ORDER BY identity_digest"
+            )
+            assert [r["identity_material_kek_id"] for r in rows] == [1, 2]
+        assert await read_missing_identity_material(
+            db,
+            mapping,
+            tuple(r.identity_digest for r in plan.rows),
+            next_key,
+            master_key_previous=old,
+        ) == tuple({"code": r.data["code"]} for r in plan.rows)
         with pytest.raises(MappingError, match="delete_mark_requires_existing_only_upsert"):
             await finish_none(db, mapping, rid, jid, plan)
 

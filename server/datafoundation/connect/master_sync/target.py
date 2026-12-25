@@ -36,6 +36,12 @@ class BoundTarget:
         except BridgeError as exc:
             raise _upstream(exc) from None
 
+    async def after_commit(self) -> None:
+        try:
+            await self._target.after_commit()
+        except BridgeError as exc:
+            raise _upstream(exc) from None
+
 
 def target_factory(
     factory: Callable[[UUID], Awaitable[MasterRecordClient]],

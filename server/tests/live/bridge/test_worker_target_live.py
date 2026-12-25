@@ -23,7 +23,9 @@ from datafoundation.store.sealing import CANARY_NAME, CANARY_PLAINTEXT, Sealed, 
 from datafoundation.tenancy.provision import provision_tenant
 from tests.bridge.test_pairing_org import pair_result
 from tests.bridge.test_sso_flow import Setup, b64
-from tests.support.env import base_env
+from tests.live.connect.test_source_epoch_live import _prepared
+from tests.live.store.test_key_epoch_db_live import _transition
+from tests.support.env import base_env, random_key
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
 
@@ -78,8 +80,9 @@ async def _seed_historical_0011_pair(
 @pytest.mark.live
 @pytest.mark.security
 @pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("epoch_change", [False, True])
 def test_independent_worker_current_sealed_pair_and_installation(
-    ns_empty_db: MetaDb, legacy: bool, monkeypatch: pytest.MonkeyPatch
+    ns_empty_db: MetaDb, legacy: bool, epoch_change: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     migrated_db = ns_empty_db
     files = migrate.load_migrations()
@@ -158,14 +161,25 @@ def test_independent_worker_current_sealed_pair_and_installation(
             if path == Endpoint.ONTOLOGY.value:
                 return httpx.Response(200, json={"seq": 1})
             assert path.endswith("/records/upsert")
-            async with server_db.platform() as tx:
-                # Revocation during the outbound call comes from the independent
-                # server pool, not from the worker's cached authorization.
-                await tx.execute(
-                    "UPDATE df.zens_link SET scopes_allowed="
-                    "array_remove(scopes_allowed,'records.write') WHERE id=1"
-                )
-            return httpx.Response(200, json={"summary": {}, "results": []})
+            if epoch_change:
+                await _transition(migrated_db, "rewrapping", 2, 1, 4)
+            else:
+                async with server_db.platform() as tx:
+                    # Revocation during the outbound call comes from the independent
+                    # server pool, not from the worker's cached authorization.
+                    await tx.execute(
+                        "UPDATE df.zens_link SET scopes_allowed="
+                        "array_remove(scopes_allowed,'records.write') WHERE id=1"
+                    )
+            return httpx.Response(
+                200,
+                json={
+                    "summary": {"created": 1, "updated": 0, "unchanged": 0, "failed": 0},
+                    "results": [
+                        {"index": 0, "status": "created", "id": str(uuid4()), "version": 1}
+                    ],
+                },
+            )
 
         env = base_env(
             DF_PUBLIC_URL="https://df.test",
@@ -213,6 +227,24 @@ def test_independent_worker_current_sealed_pair_and_installation(
                         )
                         == sealed_before
                     )
+            next_settings = worker_settings
+            if epoch_change:
+                new_key = Secret(random_key())
+                await _prepared(migrated_db, worker_settings.master_key, new_key)
+                next_settings = load_settings(
+                    env
+                    | {
+                        "DF_MASTER_KEY": new_key.reveal(),
+                        "DF_MASTER_KEY_PREVIOUS": worker_settings.master_key.reveal(),
+                    },
+                    Role.WORKER,
+                )
+                with pytest.raises(BridgeError, match="permission_denied"):
+                    async with worker_target(
+                        worker_db, next_settings, tenant, transport=httpx.MockTransport(peer)
+                    ):
+                        pytest.fail("standby unexpectedly permitted a master write target")
+                assert len(calls) == before
             # A separate worker pool cannot silently use the browser origin
             # instead of the explicitly paired callback, or an unrelated tenant.
             for cfg, other in (
@@ -250,16 +282,19 @@ def test_independent_worker_current_sealed_pair_and_installation(
                         "WHERE tenant_id=$1",
                         tenant,
                     )
-                with pytest.raises(BridgeError, match="permission_denied"):
-                    await target.upsert("items", "$identity", ({"name": "a"},))
+                confirmed = await target.upsert("items", "$identity", ({"name": "a"},))
+                assert confirmed["summary"]["created"] == 1
+                with pytest.raises(BridgeError, match="master_write_authority_lost"):
+                    await target.after_commit()
                 assert len(calls) == before + 4
                 with pytest.raises(BridgeError, match="permission_denied"):
                     await target.ontology()
             async with server_db.platform() as tx:
-                await tx.execute(
-                    "UPDATE df.zens_link SET scopes_allowed="
-                    "array_append(scopes_allowed,'records.write') WHERE id=1"
-                )
+                if not epoch_change:
+                    await tx.execute(
+                        "UPDATE df.zens_link SET scopes_allowed="
+                        "array_append(scopes_allowed,'records.write') WHERE id=1"
+                    )
                 assert await tx.fetch("SELECT * FROM df.zens_jwks_keys ORDER BY kid") == keys_before
                 assert (
                     await tx.fetchrow(
@@ -272,8 +307,15 @@ def test_independent_worker_current_sealed_pair_and_installation(
             with pytest.raises(BridgeError, match="permission_denied"):
                 await target.ontology()
             assert len(calls) == before + 4
+            if epoch_change:
+                with pytest.raises(BridgeError, match="permission_denied"):
+                    async with worker_target(
+                        worker_db, worker_settings, tenant, transport=httpx.MockTransport(peer)
+                    ):
+                        pytest.fail("old worker unexpectedly permitted after activation")
+                assert len(calls) == before + 4
             async with worker_target(
-                worker_db, worker_settings, tenant, transport=httpx.MockTransport(peer)
+                worker_db, next_settings, tenant, transport=httpx.MockTransport(peer)
             ) as another:
                 assert (await another.ontology())["seq"] == 1
             assert calls[before + 4 :] == [

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from typing import Any, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -119,10 +119,16 @@ async def test_worker_target_actual_sealed_auth_jwks_binding_and_revocation() ->
         if path == Endpoint.ONTOLOGY.value:
             return httpx.Response(200, json={"seq": 1})
         assert path.endswith("/records/upsert")
-        # Remote accepted but current scope was lost while HTTP was in flight:
-        # don't present its response as an authorized job result.
+        # A legally confirmed effect remains real even though current scope
+        # was lost during the call. Continuation authority must fail afterwards.
         db.current = False
-        return httpx.Response(200, json={"summary": {}, "results": []})
+        return httpx.Response(
+            200,
+            json={
+                "summary": {"created": 1, "updated": 0, "unchanged": 0, "failed": 0},
+                "results": [{"index": 0, "status": "created", "id": str(uuid4()), "version": 1}],
+            },
+        )
 
     try:
         wrong_env = env | {"DF_CALLBACK_URL": ""}
@@ -161,8 +167,10 @@ async def test_worker_target_actual_sealed_auth_jwks_binding_and_revocation() ->
                 await target.ontology()
             assert len(calls) == 3
             db.active = True
-            with pytest.raises(BridgeError, match="permission_denied"):
-                await target.upsert("items", "$identity", ({"name": "a"},))
+            confirmed = await target.upsert("items", "$identity", ({"name": "a"},))
+            assert confirmed["summary"]["created"] == 1 and len(calls) == 4
+            with pytest.raises(BridgeError, match="master_write_authority_lost"):
+                await target.after_commit()
             assert len(calls) == 4
             with pytest.raises(BridgeError, match="permission_denied"):
                 await target.ontology()

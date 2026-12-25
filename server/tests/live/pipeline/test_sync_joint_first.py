@@ -25,6 +25,8 @@ from datafoundation.engine.lake_mount import (
     open_reserved_local_lake,
     open_reserved_readonly_worker_lake,
 )
+from datafoundation.engine.lake_sync_append import LakeAppendInvalid, LakeAppendUncertain
+from datafoundation.engine.lake_sync_initial_verify import verify_initial_snapshot
 from datafoundation.engine.runtime import WorkerSnapshotSettings
 from datafoundation.jobs.queue import claim, enqueue
 from datafoundation.jobs.registry import JobContext, Registry
@@ -32,8 +34,10 @@ from datafoundation.pipeline.sync_admission import (
     SyncAdmissionInvalid,
     prepare_initial_sync_read,
 )
+from datafoundation.pipeline.sync_initial_publication import prepare_initial_publication_shape
 from datafoundation.pipeline.sync_initial_run import run_reserved_initial_full
 from datafoundation.pipeline.sync_reader import read_initial_sync_source
+from datafoundation.policy.repository import load_snapshot_tx
 from datafoundation.store import Database
 from datafoundation.store.lake_catalog import LakeCatalogIdentity
 from datafoundation.store.lake_prepare import prepare_local_lake
@@ -302,6 +306,65 @@ def test_actual_reserved_initial_source_to_native(
         async with open_reserved_readonly_worker_lake(
             _spec(tmp_path, worker.extension_dir, tenant), check
         ) as con:
+            observed = verify_initial_snapshot(
+                con,
+                outcome.witness,
+                read.admission.definition,
+                sync_id=UUID(str(sync_id)),
+            )
+            assert observed.rows == 2 and observed.file_count >= 0 and observed.file_bytes >= 0
+            assert observed.snapshot_time.utcoffset() is not None
+            # Actual scoped metadata current, not client-supplied source column facts.
+            fresh = await prepare_initial_sync_read(ctx, settings)
+            async with db.in_tenant(tenant) as tx:
+                current = await load_snapshot_tx(
+                    tx, tenant, owner.user_id, "web", dataset_ids=frozenset({dataset})
+                )
+            assert len(current.datasets) == 1
+            publication = prepare_initial_publication_shape(
+                outcome.started, observed, fresh, current.datasets[0]
+            )
+            assert (
+                publication.row_count == 2 and publication.actual_file_bytes == observed.file_bytes
+            )
+            assert publication.target_id == outcome.started.target_dataset_id
+            assert tuple(c.name for c in publication.columns) == (
+                "id",
+                "amount",
+                "_df_loaded_at",
+                "_df_run_id",
+            )
+            assert tuple(c.source_column_id for c in publication.columns) == (
+                id_column,
+                amount_column,
+                None,
+                None,
+            )
+            assert all(c.is_system and c.sensitivity == "secret" for c in publication.columns[-2:])
+            altered = replace(
+                current.datasets[0],
+                columns=tuple(
+                    replace(c, mask_fn="mask_null") if c.id == amount_column else c
+                    for c in current.datasets[0].columns
+                ),
+            )
+            with pytest.raises(SyncAdmissionInvalid):
+                prepare_initial_publication_shape(outcome.started, observed, fresh, altered)
+
+            with pytest.raises(LakeAppendUncertain):
+                verify_initial_snapshot(
+                    con,
+                    replace(outcome.witness, snapshot_id=outcome.witness.snapshot_id - 1),
+                    read.admission.definition,
+                    sync_id=UUID(str(sync_id)),
+                )
+            with pytest.raises(LakeAppendInvalid):
+                verify_initial_snapshot(
+                    con,
+                    outcome.witness,
+                    replace(read.admission.definition, target_name="other"),
+                    sync_id=UUID(str(sync_id)),
+                )
             assert con.execute(
                 "SELECT id,amount,_df_run_id FROM lake.raw.raw_orders ORDER BY id"
             ).fetchall() == [

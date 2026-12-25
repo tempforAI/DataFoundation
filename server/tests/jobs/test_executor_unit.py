@@ -223,14 +223,48 @@ def test_heartbeat_errors_count_as_lost_after_a_full_lease(
     fq: FakeQueue, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(executor_mod, "LEASE_SECONDS", 0.1)
+    # The queue is synthetic; drive only the executor's interval clock by its
+    # actual failed heartbeat count. Do not alter the event loop's real clock.
+    elapsed = (0.0, 0.03, 0.06, 0.1)
+    monkeypatch.setattr(executor_mod, "time", SimpleNamespace(monotonic=lambda: elapsed[fq.beats]))
+    cancelled: list[bool] = []
 
     async def handler(ctx: JobContext) -> None:
-        await asyncio.sleep(5)
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            cancelled.append(ctx.lease_lost.is_set())
+            raise
 
     fq.pending.append(job())
     fq.heartbeat_error = True
     asyncio.run(make(registry_with(handler), heartbeat_interval=0.03).run_until_idle())
     assert fq.writes == [] and fq.beats >= 2
+    assert fq.beats == 3 and cancelled == [True]
+
+
+@pytest.mark.req("08:S-32")
+def test_first_heartbeat_error_after_scheduler_stall_loses_expired_lease(
+    fq: FakeQueue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executor_mod, "LEASE_SECONDS", 0.1)
+    # A delayed first heartbeat can already be past the lease. Retrying just
+    # to reach a minimum number of attempts would incorrectly extend it.
+    elapsed = (0.0, 0.101)
+    monkeypatch.setattr(executor_mod, "time", SimpleNamespace(monotonic=lambda: elapsed[fq.beats]))
+    cancelled: list[bool] = []
+
+    async def handler(ctx: JobContext) -> None:
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            cancelled.append(ctx.lease_lost.is_set())
+            raise
+
+    fq.pending.append(job())
+    fq.heartbeat_error = True
+    asyncio.run(make(registry_with(handler), heartbeat_interval=0.03).run_until_idle())
+    assert fq.writes == [] and fq.beats == 1 and cancelled == [True]
 
 
 def test_long_handler_keeps_lease_with_heartbeats(fq: FakeQueue) -> None:

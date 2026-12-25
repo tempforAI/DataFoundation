@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from datafoundation.config import Secret
+from datafoundation.connect.credentials import credential_ring
 from datafoundation.connect.master_sync.execution import ItemOutcome
 from datafoundation.connect.master_sync.mapping import (
     MappingError,
@@ -19,12 +20,24 @@ from datafoundation.connect.master_sync.planner import KnownState, PreparedRow, 
 from datafoundation.jobs.errors import LeaseLost
 from datafoundation.store import Database, Tx
 from datafoundation.store.db import Row
+from datafoundation.store.key_epoch_db import DbKeyring
+from datafoundation.store.sealing import DecryptError
 
 
 @dataclass(frozen=True)
 class LeaseProof:
     locked_by: str
     attempts: int
+
+
+async def _identity_ring(tx: Tx, master_key: Secret, previous: Secret | None) -> DbKeyring:
+    # Identity material only prepares a future confirmed mark operation.
+    # A standby key must not prepare/use it as an authority. The actual
+    # envelope INSERT/UPDATE below is fenced by the 0018 trigger.
+    try:
+        return await credential_ring(tx, master_key, previous, for_write=True)
+    except DecryptError:
+        raise MappingError("identity_material_unavailable") from None
 
 
 async def _lease_in_tx(tx: Tx, job_id: UUID, lease: LeaseProof | None) -> None:
@@ -160,6 +173,7 @@ async def commit_batch(
     checkpoint: bytes,
     *,
     master_key: Secret | None = None,
+    master_key_previous: Secret | None = None,
     retain_identity: bool = False,
     lease: LeaseProof | None = None,
 ) -> None:
@@ -193,6 +207,13 @@ async def commit_batch(
         old = run["checkpoint"]
         if old is not None and rows[0].identity_digest <= bytes(old):
             raise MappingError("checkpoint_conflict")
+        # Only opt-in synthetic preparation uses material. The running
+        # none-mode path neither loads a master key nor encrypts anything.
+        ring = (
+            await _identity_ring(tx, master_key, master_key_previous)
+            if retain_identity and master_key is not None
+            else None
+        )
         counters = {"created": 0, "updated": 0, "unchanged": 0, "failed": 0}
         problems = int(run["problems_count"])
         for row, result in zip(rows, outcomes, strict=True):
@@ -217,8 +238,8 @@ async def commit_batch(
             if result.record_id is None:
                 raise MappingError("invalid_batch")
             envelope: tuple[object, ...] = (None,) * 10
-            if retain_identity and master_key is not None:
-                envelope = seal_identity(master_key, spec, row, run_id, job_id).sql_values()
+            if ring is not None:
+                envelope = seal_identity(ring, spec, row, run_id, job_id).sql_values()
             await tx.execute(
                 """INSERT INTO df.master_sync_state
                    (tenant_id,master_sync_id,identity_digest,payload_digest,record_id,
@@ -319,6 +340,8 @@ async def read_missing_identity_material(
     mapping: ValidatedMapping,
     missing: tuple[bytes, ...],
     master_key: Secret,
+    *,
+    master_key_previous: Secret | None = None,
 ) -> tuple[dict[str, object], ...]:
     """Prepare only; caller cannot send an unsafe mark without existing-only protocol support."""
     spec = mapping.spec
@@ -336,7 +359,9 @@ async def read_missing_identity_material(
         )
         if len(rows) != len(set(missing)):
             raise MappingError("identity_material_unavailable")
+        materials = tuple(load_material(r) for r in rows)
+        ring = await _identity_ring(tx, master_key, master_key_previous)
         return tuple(
-            open_identity(master_key, spec, load_material(r), bytes(r["identity_digest"]))
-            for r in rows
+            open_identity(ring, spec, material, bytes(row["identity_digest"]))
+            for row, material in zip(rows, materials, strict=True)
         )

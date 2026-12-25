@@ -1,6 +1,7 @@
 """Actual coordinator + PG + installation-bound signed HTTP target; source and ZenS stub only."""
 
 import json
+from dataclasses import replace
 from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
 
 import httpx
@@ -26,6 +27,7 @@ from tests.live.connect.master_sync.test_coordinator import Source, seed
 from tests.support.env import base_env
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
+from tests.support.source_epoch import initialize_source_epoch
 
 pytestmark = [pytest.mark.live, pytest.mark.security]
 
@@ -45,9 +47,14 @@ async def seed_current_pair(db: Database, s: Setup) -> None:
         )
 
 
-def test_real_pg_runtime_target_signed_scope_and_job(migrated_db: MetaDb) -> None:
+@pytest.mark.parametrize("revoke_after_write", [False, True])
+def test_real_pg_runtime_target_signed_scope_and_job(
+    migrated_db: MetaDb, revoke_after_write: bool
+) -> None:
     async def body(db: Database) -> None:
         await seed(db)
+        settings = load_settings(base_env(), Role.SERVER)
+        await initialize_source_epoch(db, settings.master_key)
         s = Setup()
         s.tenant, s.user = str(T), str(U)
         await seed_current_pair(db, s)
@@ -64,7 +71,7 @@ def test_real_pg_runtime_target_signed_scope_and_job(migrated_db: MetaDb) -> Non
         remote: dict[str, str] = {}
         requests = 0
 
-        def respond(request: httpx.Request) -> httpx.Response:
+        async def respond(request: httpx.Request) -> httpx.Response:
             nonlocal requests
             if request.url.path == Endpoint.OAUTH_EXCHANGE.value:
                 token = s.sign(
@@ -100,12 +107,15 @@ def test_real_pg_runtime_target_signed_scope_and_job(migrated_db: MetaDb) -> Non
                 remote[code] = str(uuid5(NAMESPACE_OID, code))
                 summary[status] += 1
                 results.append({"index": i, "status": status, "id": remote[code], "version": 1})
+            if revoke_after_write:
+                async with db.in_tenant(T) as tx:
+                    await tx.execute(
+                        "UPDATE df.zens_installations SET scopes=ARRAY['ontology.read']"
+                    )
             return httpx.Response(200, json={"summary": summary, "results": results})
 
         client = ZensClient("https://zens.test", transport=httpx.MockTransport(respond))
-        runtime = BridgeRuntime(
-            db, load_settings(base_env(), Role.SERVER), FastAPI(), paired_fixture(s, s.client)
-        )
+        runtime = BridgeRuntime(db, settings, FastAPI(), paired_fixture(s, s.client))
         runtime._tenants[T] = _TenantClient(
             Installation(installation, account, scopes=("ontology.read", "records.write")),
             client,
@@ -123,7 +133,8 @@ def test_real_pg_runtime_target_signed_scope_and_job(migrated_db: MetaDb) -> Non
             source = Source()
             source.rows = [{"code": "one", "name": "One"}, {"code": "two", "name": "Two"}]
             service = MasterSyncCoordinator(db, target_factory(runtime.master_target), source)
-            await service.save(SPEC, U, {"type": "manual"})
+            spec = replace(SPEC, batch_size=1) if revoke_after_write else SPEC
+            await service.save(spec, U, {"type": "manual"})
             registry = Registry()
             service.register(registry)
             worker = Executor(
@@ -135,8 +146,26 @@ def test_real_pg_runtime_target_signed_scope_and_job(migrated_db: MetaDb) -> Non
                 concurrency=1,
                 tenant_limit=2,
             )
-            created = await service.enqueue_run(T, U, SPEC.id)
+            created = await service.enqueue_run(T, U, spec.id)
             await worker.run_until_idle()
+            if revoke_after_write:
+                # The first real confirmed result/checkpoint survives the
+                # subsequent scope loss; second batch never reaches the peer.
+                assert len(remote) == 1 and requests == 1
+                async with db.in_tenant(T) as tx:
+                    row = await tx.fetchrow(
+                        "SELECT status,sent,created,checkpoint,error_code "
+                        "FROM df.master_sync_runs WHERE id=$1",
+                        created.run_id,
+                    )
+                    assert row and row["status"] == "failed" and row["sent"] == row["created"] == 1
+                    assert row["checkpoint"] is not None
+                    assert row["error_code"] == "master_write_authority_lost"
+                    assert await tx.fetchval("SELECT count(*) FROM df.master_sync_state") == 1
+                with pytest.raises(BridgeError, match="permission_denied"):
+                    await runtime.master_target(T)
+                assert requests == 1
+                return
             assert set(remote) == {"one", "two"} and requests == 1
             async with db.in_tenant(T) as tx:
                 assert (

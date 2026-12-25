@@ -1,4 +1,6 @@
+import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from uuid import UUID, uuid4
 
 import httpx
@@ -24,7 +26,12 @@ class Wire:
             monotonic=lambda: self.clock[0],
         )
 
-    def bind(self, *, tenant: UUID | None = None) -> MasterRecordClient:
+    def bind(
+        self,
+        *,
+        tenant: UUID | None = None,
+        guard: Callable[[], Awaitable[None]] | None = None,
+    ) -> MasterRecordClient:
         s = self.s
         return MasterRecordClient(
             self.client,
@@ -41,6 +48,7 @@ class Wire:
             tenant=tenant or UUID(s.tenant),
             installation=UUID(s.install),
             account=UUID(s.account),
+            guard=guard,
         )
 
     def respond(self, request: httpx.Request) -> httpx.Response:
@@ -79,7 +87,13 @@ class Wire:
             return httpx.Response(302, headers={"Location": "https://attacker.test/"})
         if self.mode == 429:
             return httpx.Response(429, headers={"Retry-After": "30"})
-        return httpx.Response(200, json={"summary": {}, "results": []})
+        return httpx.Response(
+            200,
+            json={
+                "summary": {"created": 1, "updated": 0, "unchanged": 0, "failed": 0},
+                "results": [{"index": 0, "status": "created", "id": str(uuid4()), "version": 1}],
+            },
+        )
 
 
 @pytest.mark.asyncio
@@ -178,6 +192,7 @@ async def test_runtime_master_target_rechecks_binding_after_factory() -> None:
     from datafoundation.tenancy.provision import Installation
     from tests.bridge.test_pairing_runtime import paired_fixture
     from tests.support.env import base_env
+    from tests.support.source_epoch import legacy_epoch_rows
 
     wire = Wire()
     s = wire.s
@@ -196,6 +211,10 @@ async def test_runtime_master_target_rechecks_binding_after_factory() -> None:
             assert actual == tenant
             yield cast(Tx, self)
 
+        async def fetch(self, sql: str, *args: object) -> list[dict[str, object]]:
+            assert "FROM df.key_epoch_state" in sql
+            return legacy_epoch_rows(settings.master_key)
+
         async def fetchval(self, sql: str, *args: object) -> bool:
             if "FROM df.zens_link" in sql:
                 assert args == (UUID(s.client_id), ["ontology.read", "records.write"])
@@ -203,10 +222,9 @@ async def test_runtime_master_target_rechecks_binding_after_factory() -> None:
             assert "records.write" in sql and args == (tenant, UUID(s.install), UUID(s.account))
             return self.active
 
+    settings = load_settings(base_env(), Role.SERVER)
     gate = Gate()
-    runtime = BridgeRuntime(
-        cast(Database, gate), load_settings(base_env(), Role.SERVER), FastAPI(), None
-    )
+    runtime = BridgeRuntime(cast(Database, gate), settings, FastAPI(), None)
     try:
         with pytest.raises(BridgeError):
             await runtime.master_target(tenant)
@@ -250,3 +268,64 @@ async def test_runtime_master_target_rechecks_binding_after_factory() -> None:
         # The synthetic cache entry was removed; close its client explicitly.
         await wire.client.aclose()
         await runtime.aclose()
+
+
+@pytest.mark.asyncio
+async def test_invalid_write_response_is_not_confirmed_success() -> None:
+    w = Wire()
+    original = w.respond
+
+    def invalid(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/records/upsert"):
+            w.calls.append(req.url)
+            return httpx.Response(200, json={"summary": {}, "results": []})
+        return original(req)
+
+    # A separate explicit mock peer; no real external dispatch.
+    await w.client.aclose()
+    w.client = ZensClient("https://zens.test", transport=httpx.MockTransport(invalid))
+    try:
+        with pytest.raises(BridgeError, match="master_write_outcome_unknown"):
+            await w.bind().upsert("item", "$identity", ({"code": "x"},))
+        assert sum(x.path.endswith("/records/upsert") for x in w.calls) == 1
+    finally:
+        await w.client.aclose()
+        await w.s.client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_master_cache_guard_rechecked_after_lock_wait() -> None:
+    w = Wire()
+    allowed = True
+    entered = asyncio.Event()
+
+    async def guard() -> None:
+        entered.set()
+        if not allowed:
+            raise BridgeError("permission_denied", 403)
+
+    target = w.bind(guard=guard)
+    try:
+        # The first guard runs before waiting for the shared SA cache lock.
+        # The actual cached token/refresh can't bypass the guard inside it.
+        async with target._credentials._lock:
+            task = asyncio.create_task(target.ontology())
+            await entered.wait()
+            allowed = False
+        with pytest.raises(BridgeError, match="permission_denied"):
+            await task
+        assert not w.calls
+        allowed = True
+        assert (await target.ontology())["seq"] == 1
+        before = len(w.calls)
+        entered.clear()
+        async with target._credentials._lock:
+            task = asyncio.create_task(target.upsert("item", "$identity", ({"code": "cached"},)))
+            await entered.wait()
+            allowed = False
+        with pytest.raises(BridgeError, match="permission_denied"):
+            await task
+        assert len(w.calls) == before
+    finally:
+        await w.client.aclose()
+        await w.s.client.aclose()

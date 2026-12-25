@@ -29,6 +29,7 @@ from datafoundation.connect.master_sync.repository import (
 from datafoundation.store import Database, Tx
 from datafoundation.store.db import Row
 from tests.connect.master_sync.test_master_sync import CTX, VM, T
+from tests.support.source_epoch import legacy_epoch_rows, synthetic_ring
 
 
 class RecordedMeta:
@@ -53,6 +54,7 @@ class RecordedMeta:
             **mapping_document(spec),
         )
         self.state: dict[bytes, dict[str, object]] = {}
+        self.epoch_rows: list[Row] = []
         self.problems: list[tuple[object, ...]] = []
         self.operations: list[str] = []
         self.tenant = spec.tenant_id
@@ -67,6 +69,8 @@ class RecordedMeta:
         return self.run if args == (self.rid, self.mapping.spec.id, self.jid, self.tenant) else None
 
     async def fetch(self, sql: str, *args: object) -> list[Row]:
+        if "FROM df.key_epoch_state" in sql:
+            return self.epoch_rows
         assert "df.master_sync_state" in sql
         if "ANY(" in sql:
             return [self.state[x] for x in cast(list[bytes], args[1]) if x in self.state]
@@ -200,6 +204,8 @@ async def test_material_and_mark_blocks() -> None:
     meta = RecordedMeta(mapping)
     db = cast(Database, meta)
     master = Secret(base64.b64encode(bytes(range(32))).decode())
+    meta.epoch_rows = list(legacy_epoch_rows(master))
+    ring = synthetic_ring(master)
     plan = build_plan(mapping, [{"code": "never-display-this", "name": "N"}], CTX, {})
     await prepare_run(db, mapping, meta.rid, meta.jid, plan)
     digest = plan.rows[0].identity_digest
@@ -221,21 +227,21 @@ async def test_material_and_mark_blocks() -> None:
         {"code": "never-display-this"},
     )
     assert await read_missing_identity_material(db, mapping, (), master) == ()
-    mat = seal_identity(master, mapping.spec, plan.rows[0], meta.rid, meta.jid)
+    mat = seal_identity(ring, mapping.spec, plan.rows[0], meta.rid, meta.jid)
     assert "never-display-this" not in repr(mat)
-    assert open_identity(master, mapping.spec, mat, digest) == {"code": "never-display-this"}
+    assert open_identity(ring, mapping.spec, mat, digest) == {"code": "never-display-this"}
     for invalid in (
         replace(mapping.spec, tenant_id=uuid4()),
         replace(mapping.spec, source_dataset_id=uuid4()),
         replace(mapping.spec, filter_sql="other"),
     ):
         with pytest.raises(MappingError, match="identity_material_unavailable"):
-            open_identity(master, invalid, mat, digest)
+            open_identity(ring, invalid, mat, digest)
     wrong = replace(mat, binding=replace(mat.binding, job_id=uuid4()))
     with pytest.raises(MappingError, match="identity_material_unavailable"):
-        open_identity(master, mapping.spec, wrong, digest)
+        open_identity(ring, mapping.spec, wrong, digest)
     with pytest.raises(MappingError):
-        seal_identity(master, mapping.spec, replace(plan.rows[0], data={}), meta.rid, meta.jid)
+        seal_identity(ring, mapping.spec, replace(plan.rows[0], data={}), meta.rid, meta.jid)
     meta.state[digest]["identity_material_version"] = None
     with pytest.raises(MappingError):
         await read_missing_identity_material(db, mapping, (digest,), master)

@@ -8,12 +8,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from datafoundation.config import Secret
 from datafoundation.connect.master_sync.conversion import _normalized_key
 from datafoundation.connect.master_sync.mapping import MappingError, MappingSpec, mapping_digest
 from datafoundation.connect.master_sync.planner import PreparedRow
 from datafoundation.store.db import Row
-from datafoundation.store.sealing import DecryptError, Sealed, seal, unseal
+from datafoundation.store.key_epoch_db import DbKeyring
+from datafoundation.store.sealing import DecryptError, MasterKeyMismatch, Sealed
 
 
 @dataclass(frozen=True)
@@ -78,7 +78,7 @@ class IdentityMaterial:
 
 
 def seal_identity(
-    master_key: Secret,
+    ring: DbKeyring,
     spec: MappingSpec,
     row: PreparedRow,
     run: UUID,
@@ -105,7 +105,10 @@ def seal_identity(
         raise MappingError("identity_material_unavailable") from exc
     if len(plain) > 1048560:
         raise MappingError("identity_material_unavailable")
-    return IdentityMaterial(binding, seal(master_key, plain, _aad(binding)))
+    try:
+        return IdentityMaterial(binding, ring.seal_active(plain, _aad(binding)))
+    except (DecryptError, MasterKeyMismatch):
+        raise MappingError("identity_material_unavailable") from None
 
 
 def load_material(row: Row) -> IdentityMaterial:
@@ -135,7 +138,7 @@ def load_material(row: Row) -> IdentityMaterial:
 
 
 def open_identity(
-    master_key: Secret,
+    ring: DbKeyring,
     spec: MappingSpec,
     material: IdentityMaterial,
     expected_digest: bytes,
@@ -150,8 +153,8 @@ def open_identity(
     ):
         raise MappingError("identity_material_unavailable")
     try:
-        data = json.loads(unseal(master_key, material.sealed, _aad(b)))
-    except (DecryptError, UnicodeError, ValueError, TypeError) as exc:
+        data = json.loads(ring.open(material.sealed, _aad(b)))
+    except (DecryptError, MasterKeyMismatch, UnicodeError, ValueError, TypeError) as exc:
         raise MappingError("identity_material_unavailable") from exc
     if not isinstance(data, dict):
         raise MappingError("identity_material_unavailable")

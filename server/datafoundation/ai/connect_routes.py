@@ -236,7 +236,7 @@ async def get_draft(request: Request, id: UUID) -> DraftOut:
             await _active(tx, principal)
             row = await tx.fetchrow(
                 """SELECT * FROM df.ai_drafts WHERE id=$1 AND owner_id=$2
-                   AND expires_at>clock_timestamp()""",
+                   AND kind='api_spec' AND expires_at>clock_timestamp()""",
                 id,
                 principal.user_id,
             )
