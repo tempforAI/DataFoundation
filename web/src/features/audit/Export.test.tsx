@@ -1,0 +1,12 @@
+import { cleanup,fireEvent,render,screen } from '@testing-library/react';
+import { afterEach,beforeEach,expect,it,vi } from 'vitest';
+import type * as ClientModule from '../../api/client';
+import type { RequestOptions } from '../../api/client';
+import { AuditExportControl,exportInput } from './Export';
+const fake=vi.hoisted(()=>({request:vi.fn<(method:string,path:string,options?:RequestOptions)=>Promise<unknown>>()}));
+vi.mock('../../api/client',async()=>({...await vi.importActual<typeof ClientModule>('../../api/client'),request:fake.request}));
+const query='from=2026-12-01T00%3A00%3A00Z&to=2026-12-02T00%3A00%3A00Z&limit=50&offset=50&status=ok&request_id=00000000-0000-4000-8000-000000000001';
+beforeEach(()=>{fake.request.mockReset();vi.stubGlobal('matchMedia',vi.fn(()=>({matches:false,addListener:vi.fn(),removeListener:vi.fn(),addEventListener:vi.fn(),removeEventListener:vi.fn(),dispatchEvent:vi.fn()})));});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+it('exports only actual applied filters, not list pagination or fabricated data',()=>{expect(exportInput('access','csv',query)).toEqual({kind:'access',format:'csv',filters:{from:'2026-12-01T00:00:00Z',to:'2026-12-02T00:00:00Z',status:'ok',request_id:'00000000-0000-4000-8000-000000000001'}});expect(exportInput('operations','xlsx',query)).toEqual({kind:'operations',format:'xlsx',filters:{from:'2026-12-01T00:00:00Z',to:'2026-12-02T00:00:00Z'}});});
+it('operator confirms logged export and UI reports actual queued response without download',async()=>{fake.request.mockResolvedValue({id:'00000000-0000-4000-8000-000000000002',status:'queued',row_count:null,file_available:false,truncated:false,error:null});render(<AuditExportControl kind="access" query={query}/>);fireEvent.click(screen.getByRole('button',{name:'导出 CSV'}));expect(fake.request).not.toHaveBeenCalled();fireEvent.click(await screen.findByRole('button',{name:"确认导出"}));expect(await screen.findByText(/任务 .*queued/)).toBeTruthy();expect(fake.request).toHaveBeenCalledWith('POST','/audit/exports',{body:exportInput('access','csv',query)});expect(screen.queryByRole('button',{name:'一次性下载'})).toBeNull();});

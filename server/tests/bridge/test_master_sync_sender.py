@@ -185,6 +185,11 @@ async def test_runtime_master_target_rechecks_binding_after_factory() -> None:
 
     class Gate:
         active = True
+        global_allowed = True
+
+        @asynccontextmanager
+        async def platform(self) -> AsyncIterator[Tx]:
+            yield cast(Tx, self)
 
         @asynccontextmanager
         async def in_tenant(self, actual: UUID) -> AsyncIterator[Tx]:
@@ -192,6 +197,9 @@ async def test_runtime_master_target_rechecks_binding_after_factory() -> None:
             yield cast(Tx, self)
 
         async def fetchval(self, sql: str, *args: object) -> bool:
+            if "FROM df.zens_link" in sql:
+                assert args == (UUID(s.client_id), ["ontology.read", "records.write"])
+                return self.global_allowed
             assert "records.write" in sql and args == (tenant, UUID(s.install), UUID(s.account))
             return self.active
 
@@ -230,6 +238,11 @@ async def test_runtime_master_target_rechecks_binding_after_factory() -> None:
             await target.upsert("item", "$identity", ({"code": "x"},))
         assert len(wire.calls) == before
         gate.active = True
+        gate.global_allowed = False
+        with pytest.raises(BridgeError, match="permission_denied"):
+            await target.ontology()
+        assert len(wire.calls) == before
+        gate.global_allowed = True
         runtime._tenants.pop(tenant)
         with pytest.raises(BridgeError, match="permission_denied"):
             await target.upsert("item", "$identity", ({"code": "x"},))

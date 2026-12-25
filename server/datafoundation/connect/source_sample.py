@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+import asyncpg
 from sqlglot import exp
 
 from datafoundation.clock import SYSTEM_CLOCK
@@ -25,10 +26,20 @@ from datafoundation.store import Database, Tx
 from datafoundation.tenancy.principal import Principal
 
 from . import postgres
+from .direct_generation import binding_identity, invalid_originals, original_discovery
 from .egress import EgressPolicy, Rule, policy_from_settings
+from .native_identity import (
+    DB_IDENTITY_SQL,
+    MAX_OID,
+    BoundIdentity,
+    RelationIdentity,
+    parse_bound,
+    read_database_identity,
+)
 from .repository import SourceConflict, load_password
 from .service import _active, _feature, _fingerprint, _policy_snapshot, _row
 from .source import PostgresConfig, parse_database_config
+from .source_slots import SOURCE_SLOTS, SourceBusy, SourceCloseUnconfirmed
 
 # Only original pg_catalog scalar types, never extension/user-defined types,
 # domains, arrays, arbitrary casts or functions supplied by the source.
@@ -86,6 +97,7 @@ class SamplePlan:
     concurrency: int
     columns: tuple[SampleColumn, ...]
     columns_truncated: bool
+    native_identity: BoundIdentity = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -142,11 +154,19 @@ class SampleAdmission:
 
 
 async def _registered_visible(
-    tx: Tx, p: Principal, snapshot: Snapshot, source: UUID, schema: str, table: str
+    tx: Tx,
+    p: Principal,
+    snapshot: Snapshot,
+    source: UUID,
+    schema: str,
+    table: str,
+    version: int,
+    identity: BoundIdentity,
 ) -> frozenset[str] | None:
     rows = await tx.fetch(
         """SELECT id,origin,physical->>'schema' AS schema_name,
-        physical->>'table' AS table_name,required_filters FROM df.datasets
+        physical->>'table' AS table_name,physical::text,schema_drift::text,
+        required_filters FROM df.datasets
         WHERE tenant_id=$1 AND source_id=$2 AND kind='federated' ORDER BY id LIMIT 2001""",
         p.tenant_id,
         source,
@@ -157,6 +177,18 @@ async def _registered_visible(
     matched = [row for row in rows if (row["schema_name"], row["table_name"]) == (schema, table)]
     if not matched:
         return None
+    originals: set[UUID] = set()
+    for row in matched:
+        evidence = original_discovery(row["physical"], version)
+        if (
+            evidence is None
+            or row["schema_drift"] is not None
+            or binding_identity(row["physical"], version) != identity
+        ):
+            raise SampleFailure()
+        originals.add(evidence)
+    if await invalid_originals(tx, p.tenant_id, source, version, originals):
+        raise SampleFailure()
     by_id = {ds.id: ds for ds in snapshot.datasets}
     policies = {}
     for item in matched:
@@ -232,13 +264,16 @@ async def _plan(tx: Tx, p: Principal, source: UUID, obj: UUID, settings: Setting
     if discovered is None or discovered["truncated"] or discovered["config_version"] != version:
         raise SampleFailure()
     meta = await tx.fetchrow(
-        """SELECT schema_name,object_name,object_kind FROM df.source_objects
+        """SELECT schema_name,object_name,object_kind,native_identity::text FROM df.source_objects
         WHERE tenant_id=$1 AND discovery_id=$2 AND id=$3""",
         p.tenant_id,
         discovered["id"],
         obj,
     )
     if meta is None or meta["object_kind"] != "table":
+        raise SampleFailure()
+    identity = parse_bound(meta["native_identity"], version)
+    if identity is None:
         raise SampleFailure()
     schema, table = meta["schema_name"], meta["object_name"]
     if schema in {"information_schema", "df"} or schema.startswith("pg_"):
@@ -250,7 +285,7 @@ async def _plan(tx: Tx, p: Principal, source: UUID, obj: UUID, settings: Setting
     )
     if not isinstance(config, PostgresConfig) or schema not in config.schemas:
         raise SampleFailure()
-    visible = await _registered_visible(tx, p, snapshot, source, schema, table)
+    visible = await _registered_visible(tx, p, snapshot, source, schema, table, version, identity)
     raw = await tx.fetch(
         """SELECT name,logical_type,native_type FROM df.source_object_columns
         WHERE tenant_id=$1 AND object_id=$2 ORDER BY ordinal LIMIT 1001""",
@@ -295,6 +330,7 @@ async def _plan(tx: Tx, p: Principal, source: UUID, obj: UUID, settings: Setting
         row["max_concurrency"],
         tuple(candidates[:50]),
         len(candidates) > 50,
+        identity,
     )
 
 
@@ -305,10 +341,14 @@ def _ident(name: str) -> str:
 
 
 _IDENTITY = """
-SELECT c.relkind::text,pg_catalog.has_table_privilege(c.oid,'SELECT') AS readable
+SELECT c.oid::bigint AS relation_oid,c.reltype::bigint AS row_type_oid,c.relkind::text,
+pg_catalog.has_table_privilege(c.oid,'SELECT') AS readable
 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
 WHERE n.nspname=$1 AND c.relname=$2
 """
+_LOCKED = """SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_locks
+ WHERE pid=pg_catalog.pg_backend_pid() AND locktype='relation'
+ AND relation::bigint=$1 AND mode='AccessShareLock' AND granted)"""
 _COLUMNS = """
 SELECT col.column_name,col.data_type,col.udt_name,col.udt_schema,col.domain_name,
        col.numeric_precision,col.numeric_scale,a.attgenerated::text
@@ -324,7 +364,7 @@ ORDER BY col.ordinal_position LIMIT 1001
 def _expressions(columns: tuple[SampleColumn, ...]) -> str:
     result = []
     for col in columns:
-        ident = _ident(col.name)
+        ident = "t." + _ident(col.name)
         if col.native_type == "bytea":
             result += [
                 f"CASE WHEN {ident} IS NULL THEN NULL ELSE '<binary ' || "
@@ -337,6 +377,27 @@ def _expressions(columns: tuple[SampleColumn, ...]) -> str:
                 f"coalesce(pg_catalog.char_length({ident}::pg_catalog.text)>200,false)",
             ]
     return ",".join(result)
+
+
+def _sample_statement(plan: SamplePlan) -> str:
+    relation = f"{_ident(plan.schema)}.{_ident(plan.table)}"
+    # The relation occurs exactly once in a singleton LEFT JOIN. Even an
+    # empty substitute has its actual parsed row type, so schema rename ABA
+    # cannot silently produce the wrong empty result or reveal other rows.
+    return f"""SELECT t.tableoid::bigint,pg_catalog.pg_typeof(t.*)::oid::bigint,
+        {_expressions(plan.columns)}
+      FROM (VALUES (1)) df_guard(dummy) LEFT JOIN ONLY {relation} AS t ON true
+      WHERE 1/(CASE WHEN pg_catalog.pg_typeof(t.*)::oid::bigint=$2::bigint
+        AND (t.tableoid IS NULL OR t.tableoid::bigint=$3::bigint)
+        AND (SELECT system_identifier FROM ({DB_IDENTITY_SQL}) df_identity
+             WHERE database_oid=$4::bigint)=$5::text
+        AND pg_catalog.current_setting('transaction_read_only')='on'
+        AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname <> ALL($6::text[])
+            AND (c.relname=ANY($7::text[]) OR
+                (n.nspname='df' AND c.relname='df_schema_migrations')))
+        THEN 1 ELSE 0 END)=1 LIMIT $1"""  # noqa: S608
 
 
 async def _remote_sample(plan: SamplePlan, password: Secret, limit: int) -> SampleResult:
@@ -353,6 +414,18 @@ async def _remote_sample(plan: SamplePlan, password: Secret, limit: int) -> Samp
                 await conn.execute(f"LOCK TABLE ONLY {relation} IN ACCESS SHARE MODE")  # noqa: S608
                 identity = await conn.fetchrow(_IDENTITY, plan.schema, plan.table)
                 if identity is None or identity["relkind"] != "r" or not identity["readable"]:
+                    raise SampleFailure()
+                actual_db = await read_database_identity(conn)
+                relation_identity = RelationIdentity.parse(actual_db, identity["relation_oid"])
+                row_type = identity["row_type_oid"]
+                if (
+                    relation_identity is None
+                    or relation_identity.bind(plan.native_identity.config_version)
+                    != plan.native_identity
+                    or type(row_type) is not int
+                    or not 1 <= row_type <= MAX_OID
+                    or not await conn.fetchval(_LOCKED, identity["relation_oid"])
+                ):
                     raise SampleFailure()
                 actual = await conn.fetch(_COLUMNS, plan.schema, plan.table)
                 if len(actual) > 1000:
@@ -376,29 +449,49 @@ async def _remote_sample(plan: SamplePlan, password: Secret, limit: int) -> Samp
                         != col.logical_type
                     ):
                         raise SampleFailure()
+                database = relation_identity.database
                 rows = await conn.fetch(
-                    f"SELECT {_expressions(plan.columns)} FROM ONLY {relation} LIMIT $1",  # noqa: S608
+                    _sample_statement(plan),
                     limit + 1,
+                    row_type,
+                    relation_identity.relation_oid,
+                    database.database_oid,
+                    database.system_identifier,
+                    list(postgres._SYSTEM),
+                    list(postgres._SIGNATURES),
                 )
-                clipped = len(rows) > limit or plan.columns_truncated
+                real = []
+                for row in rows:
+                    if row[1] != row_type:
+                        raise SampleFailure()
+                    if row[0] is None:
+                        if len(rows) != 1:
+                            raise SampleFailure()
+                        continue
+                    if row[0] != relation_identity.relation_oid:
+                        raise SampleFailure()
+                    real.append(row)
+                clipped = len(real) > limit or plan.columns_truncated
                 result = []
-                for row in rows[:limit]:
-                    values = tuple(row[i] for i in range(0, len(plan.columns) * 2, 2))
+                for row in real[:limit]:
+                    values = tuple(row[i] for i in range(2, 2 + len(plan.columns) * 2, 2))
                     if any(
                         value is not None and (not isinstance(value, str) or len(value) > 200)
                         for value in values
                     ):
                         raise SampleFailure("source_unreachable")
-                    clipped = clipped or any(row[i] for i in range(1, len(plan.columns) * 2, 2))
+                    clipped = clipped or any(row[i] for i in range(3, 2 + len(plan.columns) * 2, 2))
                     result.append(values)
                 return SampleResult(plan.columns, tuple(result), clipped)
     except SampleFailure:
         raise
+    except asyncpg.exceptions.DivisionByZeroError:
+        raise SampleFailure() from None
     except Exception:
         raise SampleFailure("source_unreachable") from None
     finally:
         if conn is not None:
-            await postgres._close(conn)
+            await postgres._close_confirmed(conn)
 
 
 async def _record(
@@ -467,10 +560,21 @@ async def sample_object(
                 tx, p.tenant_id, source, plan.credential_version, settings.master_key
             )
         admission.acquire(p, plan)
+        releasable = True
         try:
-            result = await _remote_sample(plan, password, limit)
+            async with SOURCE_SLOTS.hold(p.tenant_id, source, plan.concurrency):
+                async with db.in_tenant(p.tenant_id) as tx:
+                    if await _plan(tx, p, source, obj, settings) != plan:
+                        raise SampleFailure()
+                result = await _remote_sample(plan, password, limit)
+        except SourceBusy:
+            raise SampleFailure("source_busy") from None
+        except SourceCloseUnconfirmed:
+            releasable = False
+            raise SampleFailure("source_unreachable") from None
         finally:
-            admission.release(p, plan)
+            if releasable:
+                admission.release(p, plan)
         async with db.in_tenant(p.tenant_id) as tx:
             if await _plan(tx, p, source, obj, settings) != plan:
                 raise SampleFailure()

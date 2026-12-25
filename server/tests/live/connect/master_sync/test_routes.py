@@ -1,4 +1,6 @@
 import asyncio
+import csv
+import io
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -34,7 +36,8 @@ class PageSource(Source):
         return SourceRead(self.tenant, self.dataset, list(self.rows), "UTC", True)
 
 
-def test_master_sync_pages_with_real_guard_and_queue(migrated_db: MetaDb) -> None:
+@pytest.mark.parametrize("mounted", [False, True])
+def test_master_sync_pages_with_real_guard_and_queue(migrated_db: MetaDb, mounted: bool) -> None:
     loop = asyncio.new_event_loop()
     db = loop.run_until_complete(
         Database.open(migrated_db.app_secret, max_size=3, application_name="df-test-master-pages")
@@ -85,7 +88,15 @@ def test_master_sync_pages_with_real_guard_and_queue(migrated_db: MetaDb) -> Non
         return target
 
     coordinator = MasterSyncCoordinator(db, factory, source)
-    app = create_app(settings, db, StaticReadiness(), routers=[create_master_router(coordinator)])
+    app = create_app(
+        settings,
+        db,
+        StaticReadiness(),
+        routers=[create_master_router() if mounted else create_master_router(coordinator)],
+    )
+    if mounted:
+        app.state.master_sync_coordinator = coordinator
+        app.state.master_sync_available = False
     client = Client(app, loop)
 
     def auth(p: Member, csrf: bool = True) -> dict[str, Any]:
@@ -110,6 +121,25 @@ def test_master_sync_pages_with_real_guard_and_queue(migrated_db: MetaDb) -> Non
             client.post("/api/v1/master-syncs", json=body, **auth(owner, False)).status_code == 403
         )
         assert client.post("/api/v1/master-syncs", json=body, **auth(member)).status_code == 403
+        if mounted:
+            denied = client.post("/api/v1/master-syncs", json=body, **auth(owner))
+            assert denied.status_code == 409 and denied.json()["error"]["code"] == "worker_required"
+
+            async def fixture_ready() -> bool:
+                return True
+
+            app.state.master_sync_available = fixture_ready
+        openapi = app.openapi()
+        paths = openapi["paths"]
+        assert paths["/api/v1/master-syncs"]["get"]["responses"]["200"]["content"][
+            "application/json"
+        ]["schema"]["$ref"].endswith("/MasterSyncList")
+        assert (
+            paths["/api/v1/master-syncs/{mapping_id}/runs/{run_id}/problems.csv"]["get"][
+                "responses"
+            ]["200"]["content"]["text/csv"]["schema"]["format"]
+            == "binary"
+        )
         made = client.post("/api/v1/master-syncs", json=body, **auth(owner))
         assert made.status_code == 201, made.text
         mid = made.json()["id"]
@@ -145,6 +175,53 @@ def test_master_sync_pages_with_real_guard_and_queue(migrated_db: MetaDb) -> Non
         problem = client.get(f"/api/v1/master-syncs/{mid}/runs/{rid}/problems.csv", **auth(owner))
         assert problem.status_code == 200 and problem.content.startswith(b"\xef\xbb\xbf")
         assert b"identity_incomplete" in problem.content
+        assert problem.headers["cache-control"] == "no-store"
+
+        async def adversarial_history() -> None:
+            async with db.in_tenant(owner.tenant_id) as tx:
+                assert await tx.fetchval(
+                    "SELECT source_fingerprint IS NOT NULL FROM df.master_sync_runs WHERE id=$1",
+                    UUID(rid),
+                )
+                for seq, raw, prop, code, message in (
+                    (
+                        4998,
+                        "  \n\ufeff=RAW_SECRET",
+                        " \n=EVIL_PROPERTY",
+                        " =EVIL_CODE",
+                        "RAW_MESSAGE",
+                    ),
+                    (4999, "01" * 32, "code", "identity_incomplete", "SENSITIVE_MESSAGE"),
+                ):
+                    await tx.execute(
+                        """INSERT INTO df.master_sync_problems(tenant_id,run_id,seq,row_number,
+                           identity_value,property,code,message) VALUES($1,$2,$3,4,$4,$5,$6,$7)""",
+                        owner.tenant_id,
+                        UUID(rid),
+                        seq,
+                        raw,
+                        prop,
+                        code,
+                        message,
+                    )
+
+        client.run(adversarial_history())
+        redacted = client.get(f"/api/v1/master-syncs/{mid}/runs/{rid}/problems.csv", **auth(owner))
+        assert redacted.status_code == 200 and redacted.headers["cache-control"] == "no-store"
+        rows = list(csv.reader(io.StringIO(redacted.content.decode("utf-8-sig"))))
+        assert ["4", "", "", "mapping_invalid", "mapping_invalid"] in rows
+        assert ["4", "01" * 32, "code", "identity_incomplete", "identity_incomplete"] in rows
+        assert not any(
+            value in redacted.text
+            for value in (
+                "RAW_SECRET",
+                "EVIL_PROPERTY",
+                "EVIL_CODE",
+                "RAW_MESSAGE",
+                "SENSITIVE_MESSAGE",
+            )
+        )
+
         assert client.delete(f"/api/v1/master-syncs/{mid}", **auth(owner)).status_code == 204
         assert target.remote == {"asset-1"}
     finally:

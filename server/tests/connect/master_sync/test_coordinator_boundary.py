@@ -96,6 +96,11 @@ class Meta(RecordedMeta):
     async def fetch(self, sql: str, *args: object) -> list[Row]:
         if "FROM df.master_sync_state" in sql:
             return await super().fetch(sql, *args)
+        if "FROM df.master_syncs s ORDER BY" in sql:
+            if self.saved is None:
+                return []
+            run = self.run if self.run.get("master_sync_id") == self.mid else None
+            return [dict(self.saved, last_run=run)]
         if "FROM df.master_sync_runs" in sql:
             return [self.run]
         if "FROM df.master_sync_problems" in sql:
@@ -146,8 +151,10 @@ class Meta(RecordedMeta):
         if "INSERT INTO df.audit_log" in sql:
             self.audits.append(str(args[4]))
             return uuid4()
-        if "SELECT count(*) FROM df.master_sync" in sql:
-            return 1
+        if "SELECT count(*) FROM df.master_sync_runs" in sql:
+            return 1 if self.run.get("master_sync_id") == self.mid else 0
+        if "SELECT count(*) FROM df.master_syncs" in sql:
+            return 1 if self.saved is not None else 0
         if "SELECT EXISTS(SELECT 1 FROM df.master_sync_runs" in sql:
             if "status IN" in sql:
                 return self.run["status"] in {"queued", "running"}
@@ -175,7 +182,13 @@ class Meta(RecordedMeta):
                 "owner_id",
             )
             self.saved = dict(
-                zip(names, args[:14], strict=True), state="ok", invalid_reason=None, last_run=None
+                zip(names, args[:14], strict=True),
+                state="ok",
+                invalid_reason=None,
+                last_run=None,
+                created_by=U,
+                created_at=NOW,
+                updated_at=NOW,
             )
         elif "INSERT INTO df.master_sync_runs" in sql:
             self.rid = cast(UUID, args[0])
@@ -188,6 +201,24 @@ class Meta(RecordedMeta):
                 problems_count=0,
                 checkpoint=None,
                 source_fingerprint=None,
+                trigger="manual",
+                source_rows=0,
+                invalid_rows=0,
+                duplicate_rows=0,
+                unchanged_skipped=0,
+                sent=0,
+                created=0,
+                updated=0,
+                unchanged_by_target=0,
+                failed=0,
+                missing_in_source=0,
+                marked_deleted=0,
+                requested_by=U,
+                started_at=None,
+                finished_at=None,
+                created_at=NOW,
+                error_code="",
+                error_message="",
             )
         elif "UPDATE df.master_sync_runs SET status='running'" in sql:
             self.run["status"] = "running"
@@ -389,9 +420,47 @@ def test_real_asgi_router_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
     try:
         assert client.post("/api/v1/master-syncs", json=body).status_code == 401
         assert client.post("/api/v1/master-syncs", json=body, **auth("member")).status_code == 403
+        dynamic_app = create_app(
+            settings, cast(Database, meta), StaticReadiness(), routers=[create_master_router()]
+        )
+        dynamic = Client(dynamic_app)
+        try:
+            assert dynamic.get("/api/v1/master-syncs", **auth()).json()["total"] == 0
+            absent = dynamic.post("/api/v1/master-syncs", json=body, **auth())
+            assert absent.status_code == 409 and absent.json()["error"]["code"] == "worker_required"
+            dynamic_app.state.master_sync_coordinator = service
+            dynamic_app.state.master_sync_available = lambda: False
+            unavailable = dynamic.post("/api/v1/master-syncs", json=body, **auth())
+            assert unavailable.status_code == 409 and meta.saved is None
+        finally:
+            dynamic.close()
         made = client.post("/api/v1/master-syncs", json=body, **auth())
         assert made.status_code == 201, made.text
         mid = made.json()["id"]
+        assert "tenant_id" not in made.json() and "checkpoint" not in made.json()
+        assert made.json()["fields"][0] == {"property": "name", "column": "name"}
+        dynamic = Client(dynamic_app)
+        try:
+            assert dynamic.get(f"/api/v1/master-syncs/{mid}", **auth()).status_code == 200
+            assert (
+                dynamic.post(f"/api/v1/master-syncs/{mid}/run", json={}, **auth()).status_code
+                == 409
+            )
+            assert dynamic.delete(f"/api/v1/master-syncs/{mid}", **auth()).status_code == 409
+
+            async def actual_ready() -> bool:
+                return True
+
+            dynamic_app.state.master_sync_available = actual_ready
+            edit_ready = {k: v for k, v in body.items() if k != "key"}
+            assert (
+                dynamic.request(
+                    "PUT", f"/api/v1/master-syncs/{mid}", json=edit_ready, **auth()
+                ).status_code
+                == 200
+            )
+        finally:
+            dynamic.close()
         assert client.get("/api/v1/master-syncs", **auth()).json()["total"] == 1
         assert client.get(f"/api/v1/master-syncs/{mid}", **auth()).status_code == 200
         assert client.get(f"/api/v1/master-syncs/{uuid4()}", **auth()).status_code == 404
@@ -411,7 +480,11 @@ def test_real_asgi_router_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
         queued = client.post(f"/api/v1/master-syncs/{mid}/run", json={}, **auth())
         assert queued.status_code == 202
         assert client.delete(f"/api/v1/master-syncs/{mid}", **auth()).status_code == 409
-        assert client.get(f"/api/v1/master-syncs/{mid}/runs", **auth()).status_code == 200
+        runs = client.get(f"/api/v1/master-syncs/{mid}/runs", **auth())
+        assert runs.status_code == 200
+        assert "checkpoint" not in runs.json()["items"][0]
+        assert "source_fingerprint" not in runs.json()["items"][0]
+        assert "tenant_id" not in runs.json()["items"][0]
         csv = client.get(f"/api/v1/master-syncs/{mid}/runs/{meta.rid}/problems.csv", **auth())
         assert csv.status_code == 200 and csv.content.startswith(b"\xef\xbb\xbf")
         meta.run["status"] = "succeeded"
@@ -446,3 +519,91 @@ def test_parse_and_schedule() -> None:
     assert schedule_document({"type": "cron", "cron": "0 2 * * *", "timezone": "UTC"}, NOW, 60)
     with pytest.raises(MappingError):
         schedule_document({"type": "cron", "cron": "bad", "timezone": "UTC"}, NOW, 60)
+
+
+@pytest.mark.asyncio
+async def test_managed_job_target_closes_once_on_success_failure_and_cancel() -> None:
+    import asyncio
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager
+
+    shared, meta, source, old_target = setup()
+    await shared.save(SPEC, U, {"type": "manual"})
+    managed = Target()
+    opened: list[UUID] = []
+    closed: list[UUID] = []
+
+    @asynccontextmanager
+    async def factory(tenant: UUID) -> AsyncIterator[Target]:
+        opened.append(tenant)
+        try:
+            yield managed
+        finally:
+            closed.append(tenant)
+
+    worker = MasterSyncCoordinator(cast(Database, meta), None, source, managed_targets=factory)
+    with pytest.raises(MappingError, match="zens_unavailable"):
+        await worker.save(SPEC, U, {"type": "manual"}, update=True)
+    await shared.enqueue_run(T, U, M)
+    assert (await worker.handler(JobContext(cast(Database, meta), meta.job(), SYSTEM_CLOCK)))[
+        "source_rows"
+    ] == 1
+    assert opened == closed == [T] and managed.calls == 1 and old_target.calls == 0
+
+    await shared.enqueue_run(T, U, M)
+    source.complete = False
+    with pytest.raises(JobFailed, match="source_incomplete"):
+        await worker.handler(JobContext(cast(Database, meta), meta.job(), SYSTEM_CLOCK))
+    assert opened == closed == [T, T] and managed.calls == 1
+
+    source.complete = True
+    managed.error = UpstreamError(403, "permission_denied")
+    await shared.enqueue_run(T, U, M, full=True)
+    with pytest.raises(JobFailed, match="permission_denied"):
+        await worker.handler(JobContext(cast(Database, meta), meta.job(), SYSTEM_CLOCK))
+    assert opened == closed == [T, T, T]
+
+    started = asyncio.Event()
+
+    class BlockingSource(Source):
+        async def read(self, mapping: ValidatedMapping, owner: PolicyPrincipal) -> SourceRead:
+            started.set()
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+    await shared.enqueue_run(T, U, M)
+    cancel_worker = MasterSyncCoordinator(
+        cast(Database, meta), None, BlockingSource(), managed_targets=factory
+    )
+    task = asyncio.create_task(
+        cancel_worker.handler(JobContext(cast(Database, meta), meta.job(), SYSTEM_CLOCK))
+    )
+    await asyncio.wait_for(started.wait(), timeout=1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert opened == closed == [T, T, T, T]
+
+
+@pytest.mark.asyncio
+async def test_managed_close_error_does_not_mark_run_succeeded() -> None:
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager
+
+    shared, meta, source, target = setup()
+    await shared.save(SPEC, U, {"type": "manual"})
+    await shared.enqueue_run(T, U, M)
+
+    @asynccontextmanager
+    async def factory(tenant: UUID) -> AsyncIterator[Target]:
+        assert tenant == T
+        try:
+            yield target
+        finally:
+            raise UpstreamError(503, "zens_unavailable")
+
+    worker = MasterSyncCoordinator(cast(Database, meta), None, source, managed_targets=factory)
+    with pytest.raises(JobRetry, match="zens_unavailable"):
+        await worker.handler(JobContext(cast(Database, meta), meta.job(), SYSTEM_CLOCK))
+    assert target.calls == 1 and len(meta.state) == 1
+    assert meta.run["status"] == "running"

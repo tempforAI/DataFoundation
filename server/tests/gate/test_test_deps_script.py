@@ -15,7 +15,7 @@ REPO = Path(__file__).resolve().parents[3]
 FAKE_DOCKER = r"""#!/usr/bin/env bash
 while (( $# )); do
     case "$1" in
-        up) exit 0 ;;
+        up|down) exit 0 ;;
         port)
             if [[ "$2" == "${FAKE_PORT_SERVICE:-}" ]]; then
                 if [[ "${FAKE_PORT_EXIT:-0}" != 0 ]]; then
@@ -81,7 +81,13 @@ class TestTestDepsScript(unittest.TestCase):
         self.assert_no_urls(done)
 
     def test_invalid_mapping_fails_up(self) -> None:
-        for value in ("", "127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:x", "0.0.0.0:5432"):
+        for value in (
+            "",
+            "127.0.0.1:0",
+            "127.0.0.1:65536",
+            "127.0.0.1:x",
+            "0.0.0.0:5432",
+        ):
             with self.subTest(value=value):
                 done = self.run_script("up", FAKE_PORT_SERVICE="src-pg16", FAKE_PORT_VALUE=value)
                 self.assert_no_urls(done)
@@ -92,10 +98,48 @@ class TestTestDepsScript(unittest.TestCase):
         self.assertIn("已就绪", done.stdout)
         self.assertEqual(stat.S_IMODE(self.urls.stat().st_mode), 0o600)
         entries = self.urls.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(len(entries), 5)
-        for line, port in zip(entries, (15432, 25432, 35432, 13306, 11433), strict=True):
+        self.assertEqual(len(entries), 7)
+        for line, port in zip(entries[:5], (15432, 25432, 35432, 13306, 11433), strict=True):
             self.assertIn(f"@127.0.0.1:{port}/", line)
         self.assertEqual(self.run_script("env").returncode, 0)
+        tls = self.root / "deploy" / ".test-deps-tls"
+        self.assertEqual(stat.S_IMODE(tls.stat().st_mode), 0o700)
+        self.assertEqual(
+            set(p.name for p in tls.iterdir()),
+            {".owner", "ca.pem", "wrong-ca.pem", "server.crt", "server.key"},
+        )
+        for path in tls.iterdir():
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(
+            entries[5:],
+            [
+                f"export DF_TEST_TLS_CA={tls}/ca.pem",
+                f"export DF_TEST_TLS_WRONG_CA={tls}/wrong-ca.pem",
+            ],
+        )
+        for ca, expected in (("ca.pem", True), ("wrong-ca.pem", False)):
+            verified = subprocess.run(
+                [
+                    "openssl",
+                    "verify",
+                    "-verify_hostname",
+                    "df-source.test.invalid",
+                    "-CAfile",
+                    str(tls / ca),
+                    str(tls / "server.crt"),
+                ],
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(verified.returncode == 0, expected)
+        self.assertNotEqual(
+            self.run_script("down", DF_TEST_DEPS_PROJECT="foreign-project").returncode,
+            0,
+        )
+        self.assertTrue(tls.exists())
+        self.assertEqual(self.run_script("down").returncode, 0)
+        self.assertFalse(tls.exists())
+        self.assertFalse(self.urls.exists())
 
     def test_failed_restart_removes_old_urls(self) -> None:
         self.assertEqual(self.run_script("up").returncode, 0)

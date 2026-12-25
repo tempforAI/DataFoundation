@@ -1,0 +1,235 @@
+"""Independent real PG pools, sealed pairing, fresh signed SA, no worker pairing."""
+
+from __future__ import annotations
+
+import json
+import secrets
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+
+from datafoundation.bridge.client import BridgeError, ZensClient
+from datafoundation.bridge.pairing import pair_once
+from datafoundation.bridge.paths import Endpoint
+from datafoundation.bridge.worker_target import worker_target
+from datafoundation.config import Role, load_settings
+from datafoundation.store import Database, migrate
+from tests.bridge.test_pairing_org import pair_result
+from tests.bridge.test_sso_flow import Setup, b64
+from tests.support.env import base_env
+from tests.support.metadb import MetaDb, run
+from tests.support.metadb_fixtures import with_db
+
+_KID = "zk_20261224_12345678"
+
+
+@pytest.mark.live
+@pytest.mark.security
+@pytest.mark.parametrize("legacy", [False, True])
+def test_independent_worker_current_sealed_pair_and_installation(
+    ns_empty_db: MetaDb, legacy: bool
+) -> None:
+    migrated_db = ns_empty_db
+    files = migrate.load_migrations()
+    legacy_files = [file for file in files if int(file.version[:4]) <= 11]
+    assert len(legacy_files) == 11
+    run(
+        migrate.migrate(
+            migrated_db.owner_secret, "0.1.0-worker-test", legacy_files if legacy else files
+        )
+    )
+
+    async def body(server_db: Database) -> None:
+        setup = Setup()
+        setup.now = datetime.now(UTC)
+        tenant = UUID(setup.tenant)
+        scopes = ["ontology.read", "records.write"]
+        calls: list[str] = []
+
+        async def peer(req: httpx.Request) -> httpx.Response:
+            assert req.url.host == "zens.test"
+            path = req.url.path
+            calls.append(path)
+            if path == Endpoint.PAIR.value:
+                paired = pair_result()
+                paired["client_id"] = setup.client_id
+                paired["client_secret"] = "zcs_" + secrets.token_urlsafe(32)
+                paired["installations"] = [
+                    {
+                        "tenant_id": setup.tenant,
+                        "installation_id": setup.install,
+                        "service_account_id": setup.account,
+                        "status": "active",
+                        "key": "df",
+                        "scopes": scopes,
+                    }
+                ]
+                return httpx.Response(201, json=paired)
+            if path == Endpoint.JWKS.value:
+                return httpx.Response(
+                    200,
+                    json={
+                        "keys": [
+                            {
+                                "alg": "EdDSA",
+                                "kid": _KID,
+                                "kty": "OKP",
+                                "crv": "Ed25519",
+                                "use": "sig",
+                                "x": b64(setup.key.public_key().public_bytes_raw()),
+                            }
+                        ]
+                    },
+                )
+            if path == Endpoint.OAUTH_EXCHANGE.value:
+                assert json.loads(req.content)["tenant_id"] == setup.tenant
+                claims = setup.base(600) | {
+                    "ext": "df",
+                    "sub": setup.account,
+                    "aud": ["zens-api"],
+                    "cid": setup.client_id,
+                    "scope": " ".join(scopes),
+                }
+                head = b64(json.dumps({"alg": "EdDSA", "typ": "zens-sa+jwt", "kid": _KID}).encode())
+                token = head + "." + b64(json.dumps(claims).encode())
+                token += "." + b64(setup.key.sign(token.encode()))
+                return httpx.Response(
+                    200,
+                    json={
+                        "access_token": token,
+                        "token_type": "Bearer",
+                        "expires_in": 600,
+                        "installation_id": setup.install,
+                        "service_account_id": setup.account,
+                    },
+                )
+            if path == Endpoint.ONTOLOGY.value:
+                return httpx.Response(200, json={"seq": 1})
+            assert path.endswith("/records/upsert")
+            async with server_db.platform() as tx:
+                # Revocation during the outbound call comes from the independent
+                # server pool, not from the worker's cached authorization.
+                await tx.execute(
+                    "UPDATE df.zens_link SET scopes_allowed="
+                    "array_remove(scopes_allowed,'records.write') WHERE id=1"
+                )
+            return httpx.Response(200, json={"summary": {}, "results": []})
+
+        env = base_env(
+            DF_PUBLIC_URL="https://df.test",
+            DF_CALLBACK_URL="http://10.0.0.8:8700",
+            DF_ZENS_URL="https://zens.test",
+            DF_PAIRING_CODE="zp1_" + "a" * 32,
+        )
+        server_settings = load_settings(env, Role.SERVER)
+        worker_settings = load_settings(env, Role.WORKER)
+        bootstrap = ZensClient("https://zens.test", transport=httpx.MockTransport(peer))
+        worker_db = await Database.open(
+            migrated_db.app_secret, max_size=2, application_name="df-test-independent-worker"
+        )
+        try:
+            assert await pair_once(server_db, server_settings, bootstrap)
+            before = len(calls)
+            async with server_db.platform() as tx:
+                keys_before = await tx.fetch("SELECT * FROM df.zens_jwks_keys ORDER BY kid")
+                sealed_before = await tx.fetchrow(
+                    "SELECT version,updated_at,ciphertext FROM df.platform_secrets "
+                    "WHERE name='zens_client_secret'"
+                )
+            if legacy:
+                # Durable old-schema pairing and exact historical migration
+                # digests survive a forward migration. No reset or re-pair.
+                upgrade = await migrate.migrate(
+                    migrated_db.owner_secret, "0.1.0-worker-upgrade", files
+                )
+                assert upgrade.applied == tuple(file.version for file in files[11:])
+                assert upgrade.current == tuple(file.version for file in files)
+                assert not await migrate.verify(migrated_db.owner_secret, files)
+                async with server_db.platform() as tx:
+                    assert (
+                        await tx.fetch("SELECT * FROM df.zens_jwks_keys ORDER BY kid")
+                        == keys_before
+                    )
+                    assert (
+                        await tx.fetchrow(
+                            "SELECT version,updated_at,ciphertext FROM df.platform_secrets "
+                            "WHERE name='zens_client_secret'"
+                        )
+                        == sealed_before
+                    )
+            # A separate worker pool cannot silently use the browser origin
+            # instead of the explicitly paired callback, or an unrelated tenant.
+            for cfg, other in (
+                (load_settings(env | {"DF_CALLBACK_URL": ""}, Role.WORKER), tenant),
+                (worker_settings, uuid4()),
+            ):
+                with pytest.raises(BridgeError):
+                    async with worker_target(
+                        worker_db, cfg, other, transport=httpx.MockTransport(peer)
+                    ):
+                        pytest.fail("unexpected target")
+            assert len(calls) == before
+            async with worker_target(
+                worker_db, worker_settings, tenant, transport=httpx.MockTransport(peer)
+            ) as target:
+                assert len(calls) == before
+                assert (await target.ontology())["seq"] == 1
+                assert calls[before:] == [
+                    Endpoint.OAUTH_EXCHANGE.value,
+                    Endpoint.JWKS.value,
+                    Endpoint.ONTOLOGY.value,
+                ]
+                async with server_db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        "UPDATE df.zens_installations SET synced_at=clock_timestamp()"
+                        "-interval '16 minutes' WHERE tenant_id=$1",
+                        tenant,
+                    )
+                with pytest.raises(BridgeError, match="permission_denied"):
+                    await target.ontology()
+                assert len(calls) == before + 3
+                async with server_db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        "UPDATE df.zens_installations SET synced_at=clock_timestamp() "
+                        "WHERE tenant_id=$1",
+                        tenant,
+                    )
+                with pytest.raises(BridgeError, match="permission_denied"):
+                    await target.upsert("items", "$identity", ({"name": "a"},))
+                assert len(calls) == before + 4
+                with pytest.raises(BridgeError, match="permission_denied"):
+                    await target.ontology()
+            async with server_db.platform() as tx:
+                await tx.execute(
+                    "UPDATE df.zens_link SET scopes_allowed="
+                    "array_append(scopes_allowed,'records.write') WHERE id=1"
+                )
+                assert await tx.fetch("SELECT * FROM df.zens_jwks_keys ORDER BY kid") == keys_before
+                assert (
+                    await tx.fetchrow(
+                        "SELECT version,updated_at,ciphertext FROM df.platform_secrets "
+                        "WHERE name='zens_client_secret'"
+                    )
+                    == sealed_before
+                )
+            # The exited context cannot be revived even when global scope returns.
+            with pytest.raises(BridgeError, match="permission_denied"):
+                await target.ontology()
+            assert len(calls) == before + 4
+            async with worker_target(
+                worker_db, worker_settings, tenant, transport=httpx.MockTransport(peer)
+            ) as another:
+                assert (await another.ontology())["seq"] == 1
+            assert calls[before + 4 :] == [
+                Endpoint.OAUTH_EXCHANGE.value,
+                Endpoint.JWKS.value,
+                Endpoint.ONTOLOGY.value,
+            ]
+        finally:
+            await worker_db.close()
+            await bootstrap.aclose()
+            await setup.client.aclose()
+
+    run(with_db(migrated_db, body))

@@ -29,7 +29,10 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('App actual session contract', () => {
   it('fetches me before rendering shell and never displays undelivered/unauthorized navigation', async () => {
-    const network = vi.fn().mockResolvedValue(new Response(JSON.stringify(me), { status: 200 }));
+    const network = vi.fn(async (path: string) => new Response(JSON.stringify(
+      path.startsWith('/api/v1/jobs?') ? {items:[],total:2} :
+      path.startsWith('/api/v1/notifications?') ? {items:[],total:1,unread_count:1} : me
+    ), { status: 200 }));
     vi.stubGlobal('fetch', network);
     render(<MemoryRouter><Routes><Route path="/" element={<App />}><Route index element={<Home />} /></Route></Routes></MemoryRouter>);
     expect(await screen.findByRole('heading', { name: '数据基座' })).toBeTruthy();
@@ -40,6 +43,8 @@ describe('App actual session contract', () => {
     expect(screen.queryByText('主数据同步')).toBeNull();
     expect(screen.queryByText('基本设置与限额')).toBeNull();
     expect(network.mock.calls[0]?.[0]).toBe('/api/v1/me');
+    expect(await screen.findByRole('link',{name:/任务中心.*2/})).toBeTruthy();
+    expect(await screen.findByRole('link',{name:/通知中心.*1/})).toBeTruthy();
   });
 });
 

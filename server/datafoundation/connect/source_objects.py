@@ -20,6 +20,8 @@ from datafoundation.policy.repository import Snapshot
 from datafoundation.store import Database, Tx
 from datafoundation.tenancy.principal import Principal
 
+from .direct_generation import binding_identity, invalid_originals, original_discovery
+from .native_identity import BoundIdentity, parse_bound
 from .repository import SourceConflict
 from .service import _active, _policy_snapshot
 
@@ -39,11 +41,16 @@ class Projection:
 
 
 async def _projections(
-    tx: Tx, p: Principal, snap: Snapshot, source: UUID
+    tx: Tx,
+    p: Principal,
+    snap: Snapshot,
+    source: UUID,
+    version: int,
+    observed: dict[tuple[str, str], BoundIdentity | None],
 ) -> dict[tuple[str, str], Projection | None]:
     rows = await tx.fetch(
         """SELECT id,origin,physical->>'schema' AS schema_name,
-        physical->>'table' AS table_name,required_filters FROM df.datasets
+        physical->>'table' AS table_name,physical::text,required_filters FROM df.datasets
         WHERE tenant_id=$1 AND source_id=$2 AND kind='federated'
         ORDER BY id LIMIT 2001""",
         p.tenant_id,
@@ -55,6 +62,10 @@ async def _projections(
         raise ObjectListFailure()
     if not rows:
         return {}
+    evidence = {row["id"]: original_discovery(row["physical"], version) for row in rows}
+    invalid = await invalid_originals(
+        tx, p.tenant_id, source, version, {item for item in evidence.values() if item is not None}
+    )
     columns = await tx.fetch(
         """SELECT id,dataset_id,name,source_column,sensitivity,removed_at,
         sensitivity_pending,suspected_credential,is_system FROM df.dataset_columns
@@ -76,6 +87,14 @@ async def _projections(
         if not all(isinstance(value, str) and value for value in key):
             raise ObjectListFailure()
         if key in projections and projections[key] is None:
+            continue
+        if (
+            evidence[row["id"]] is None
+            or evidence[row["id"]] in invalid
+            or observed.get(key) is None
+            or binding_identity(row["physical"], version) != observed[key]
+        ):
+            projections[key] = None
             continue
         ds = by_id.get(row["id"])
         if ds is None:
@@ -243,10 +262,9 @@ async def list_objects(
                 or discovery["config_version"] != current["config_version"]
             ):
                 raise ObjectListFailure()
-            registered = await _projections(tx, p, snap, source)
             objects = await tx.fetch(
                 """SELECT id,schema_name,object_name,object_kind,row_estimate,bytes_estimate,
-                primary_key,comment,hidden FROM df.source_objects
+                primary_key,comment,hidden,native_identity::text FROM df.source_objects
                 WHERE tenant_id=$1 AND discovery_id=$2 ORDER BY schema_name,object_name,id
                 LIMIT 5001""",
                 p.tenant_id,
@@ -254,6 +272,15 @@ async def list_objects(
             )
             if len(objects) > 5000:
                 raise ObjectListFailure()
+            observed = {
+                (row["schema_name"], row["object_name"]): parse_bound(
+                    row["native_identity"], current["config_version"]
+                )
+                for row in objects
+            }
+            registered = await _projections(
+                tx, p, snap, source, current["config_version"], observed
+            )
             visible: dict[tuple[str, str], Projection] = {}
             matching = []
             needle = q.casefold()

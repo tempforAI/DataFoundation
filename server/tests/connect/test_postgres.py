@@ -119,7 +119,9 @@ async def test_pinned_native_driver_readonly_metadata_contract(
         writable = False
 
         @asynccontextmanager
-        async def transaction(self, *, readonly: bool) -> AsyncIterator[None]:
+        async def transaction(
+            self, *, readonly: bool = True, isolation: str | None = None
+        ) -> AsyncIterator[None]:
             assert readonly
             calls.append("begin")
             try:
@@ -191,6 +193,9 @@ async def test_pinned_native_driver_readonly_metadata_contract(
         async def close(self, timeout: int) -> None:
             assert timeout == 1
             self.closed = True
+
+        def is_closed(self) -> bool:
+            return self.closed
 
     conn = Connection()
 

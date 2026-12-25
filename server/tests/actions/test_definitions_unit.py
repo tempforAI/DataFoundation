@@ -20,6 +20,13 @@ from datafoundation.store import Database
 from datafoundation.tenancy.principal import Principal
 
 TENANT, USER, SOURCE, ACTION = (UUID(int=i) for i in range(1, 5))
+NATIVE = {
+    "driver": "postgresql",
+    "system_identifier": "123",
+    "database_oid": 1,
+    "relation_oid": 2,
+    "config_version": 1,
+}
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
 SCHEMA = {
     "type": "object",
@@ -72,6 +79,15 @@ SPEC = {
         {"target": {"kind": "http", "write_endpoint": 1}},
         {"max_affected_rows": 1},
         {"target": {"kind": "sql", "statement": 1}},
+        {
+            "target": {
+                "kind": "sql",
+                "statement": "UPDATE public.t SET x=:x",
+                "target_table": "public.t",
+                "native_identity": NATIVE,
+            },
+            "max_affected_rows": 1,
+        },
         {"confirm_template": ""},
         {"confirm_template": "{{missing}}"},
         {"confirm_template": "{{params.unknown}}"},
@@ -137,7 +153,7 @@ class Tx:
 
     async def fetchrow(self, sql: str, *args: Any) -> Any:
         self.calls.append((sql, args))
-        if "FROM df.source_objects" in sql:
+        if "FROM df.source_objects" in sql or "JOIN df.source_discoveries" in sql:
             return self.shape
         if "FROM df.sources" in sql:
             return self.source
@@ -148,6 +164,8 @@ class Tx:
     async def fetch(self, sql: str, *args: Any) -> list[Any]:
         if "source_object_columns" in sql:
             return self.columns
+        if "FROM df.datasets" in sql:
+            return []
         return [self.action] if self.action else []
 
     async def execute(self, sql: str, *args: Any) -> None:
@@ -172,7 +190,7 @@ def service(monkeypatch: pytest.MonkeyPatch) -> tuple[Definitions, Tx]:
         pass
 
     async def snapshot(*args: Any) -> SimpleNamespace:
-        return SimpleNamespace(principal=object(), grants=[])
+        return SimpleNamespace(principal=PRINCIPAL, grants=[])
 
     async def record(*args: Any, **kwargs: Any) -> None:
         tx.audit.append(kwargs["action"])
@@ -275,7 +293,13 @@ async def test_permission_source_and_sql_fail_closed(
     )
     with pytest.raises(ActionFailure, match="action_sql_forbidden"):
         await svc.create(PRINCIPAL, sql)
-    tx.shape = {"id": ACTION, "primary_key": ["x"], "object_kind": "table", "table_engine": None}
+    tx.shape = {
+        "id": ACTION,
+        "primary_key": ["x"],
+        "object_kind": "table",
+        "table_engine": None,
+        "native_identity": json.dumps(NATIVE),
+    }
     tx.columns = [{"name": "x"}]
     # Recording test validates composition; actual SQL grammar and PG run are separate fixtures.
     monkeypatch.setattr(definitions, "parse_action", lambda *args: None)

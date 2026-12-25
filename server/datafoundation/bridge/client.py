@@ -58,6 +58,7 @@ _ENDPOINT_AUTH = {
     Endpoint.AUTHZ_VISIBLE: ("POST", "bearer"),
     Endpoint.ONTOLOGY: ("GET", "bearer"),
     Endpoint.RECORD_UPSERT: ("POST", "bearer"),
+    Endpoint.TOOLS_CHANGED: ("POST", "bearer"),
 }
 
 
@@ -152,7 +153,12 @@ class ZensClient:
         if data is not None and body is not None:
             raise BridgeError("invalid_request")
         path = endpoint.value
-        if endpoint is Endpoint.RECORD_UPSERT:
+        if endpoint is Endpoint.TOOLS_CHANGED:
+            # The public change signal contains no business payload; the
+            # installation identity is carried only by its service token.
+            if body != {} or data is not None or params is not None or object_key is not None:
+                raise BridgeError("invalid_request")
+        elif endpoint is Endpoint.RECORD_UPSERT:
             if object_key is None or params is not None or data is not None or body is None:
                 raise BridgeError("invalid_request")
             try:
@@ -203,7 +209,7 @@ class ZensClient:
         elif endpoint not in {Endpoint.JWKS, Endpoint.PAIR}:
             self.ensure_available()
         headers = {"Authorization": "Bearer " + bearer} if bearer is not None else {}
-        if endpoint is Endpoint.RECORD_UPSERT:
+        if endpoint in {Endpoint.RECORD_UPSERT, Endpoint.TOOLS_CHANGED}:
             headers["ZenS-Protocol-Version"] = "1.0"
         try:
             async with self._http.stream(
@@ -233,6 +239,16 @@ class ZensClient:
                 mime = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
                 if response.headers.get("Content-Encoding", "identity").lower() != "identity":
                     raise BridgeError("invalid_response")
+                if endpoint is Endpoint.TOOLS_CHANGED and not is_error:
+                    if (
+                        response.status_code != 204
+                        or response.headers.get("Content-Length", "0") != "0"
+                    ):
+                        raise BridgeError("invalid_response")
+                    async for chunk in response.aiter_bytes(chunk_size=65536):
+                        if chunk:
+                            raise BridgeError("invalid_response")
+                    return {}
                 if mime != "application/json":
                     raise BridgeError("invalid_response")
                 raw_body = bytearray()

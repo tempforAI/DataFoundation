@@ -7,14 +7,13 @@ import asyncio
 import http.client
 import json
 import os
-import shutil
 import sys
 import tempfile
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from importlib import import_module
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import datafoundation
 from datafoundation.audit.anchor import verify_tenant
@@ -34,6 +33,7 @@ from datafoundation.startup import (
 from datafoundation.store import backup, backup_retention, migrate
 from datafoundation.store.backup_codec import BackupError
 from datafoundation.store.db import Database
+from datafoundation.tenancy import admin_ops, egress_admin
 
 DATA_ROOT = Path("/data")
 DF_UID = 10001
@@ -133,8 +133,25 @@ def _selftest_engine() -> int:
 async def _pair_command(args: argparse.Namespace, cfg: Settings, db: Database) -> int:
     if args.action == "status":
         async with db.platform() as tx:
-            state = await tx.fetchval("SELECT state FROM df.zens_link WHERE id=1")
-        print(json.dumps({"state": state or "unpaired"}))
+            link = await tx.fetchrow("SELECT state,protocol_version FROM df.zens_link WHERE id=1")
+            tenants = await tx.fetch("SELECT id,status FROM df.list_tenants()")
+        synced = 0
+        for tenant in tenants:
+            async with db.in_tenant(tenant["id"]) as tx:
+                synced += int(
+                    bool(await tx.fetchval("SELECT EXISTS(SELECT 1 FROM df.org_snapshots)"))
+                )
+        print(
+            json.dumps(
+                {
+                    "state": link["state"] if link else "unpaired",
+                    "protocol_version": link["protocol_version"] if link else None,
+                    "tenant_count": len(tenants),
+                    "active_tenants": sum(row["status"] == "active" for row in tenants),
+                    "org_snapshot_count": synced,
+                }
+            )
+        )
         return 0
     if args.action in ("reset", "rotate-secret") and not args.yes:
         print("pairing: explicit --yes required", file=sys.stderr)
@@ -181,13 +198,78 @@ async def _pair_command(args: argparse.Namespace, cfg: Settings, db: Database) -
 
 
 async def _database_command(args: argparse.Namespace) -> int:
-    role = Role.SERVER if args.command == "pairing" and args.action != "status" else Role.TOOLS
+    role = (
+        Role.SERVER
+        if args.command in ("egress", "zens")
+        or (args.command == "pairing" and args.action != "status")
+        else Role.TOOLS
+    )
     cfg = settings(role)
     hook = ConnectionSelfCheck(on_fatal=exit_on_selfcheck_failure)
     db = await open_database(cfg, role, hook)
     try:
         if args.command == "pairing":
             return await _pair_command(args, cfg, db)
+        if args.command == "selftest":
+            pending = await migrate.verify(cfg.db_admin_url, runtime_db=db)
+            if pending:
+                print(json.dumps({"database": "migrations_pending", "pending": pending}))
+                return 1
+            await migrate.run_selfcheck(cfg.db_admin_url, runtime_db=db)
+            print(json.dumps({"database": "ok"}))
+            return 0
+        if args.command == "keys":
+            print(json.dumps(await admin_ops.key_counts(db), sort_keys=True))
+            return 0
+        if args.command == "zens":
+            diagnostics = import_module("datafoundation.bridge.diagnostics")
+            report = await diagnostics.check_zens(db, cfg)
+            print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+            return 0 if report.get("status") == "ok" else 1
+        if args.command == "egress":
+            if args.action == "list":
+                print(json.dumps(await egress_admin.list_rules(db, cfg, args.tenant), default=str))
+                return 0
+            actor = admin_ops.operator_actor(args.operator, args.yes)
+            if args.action == "remove":
+                await egress_admin.remove_rule(db, cfg, args.tenant, actor, args.rule)
+                print(json.dumps({"removed": str(args.rule)}))
+            else:
+                candidate = egress_admin.candidate(
+                    cfg,
+                    SYSTEM_CLOCK,
+                    kind=args.action,
+                    target=args.target,
+                    note=args.note,
+                    expires=args.expires,
+                )
+                rule = await egress_admin.add_rule(db, cfg, args.tenant, actor, candidate)
+                print(json.dumps({"rule_id": str(rule)}))
+            return 0
+        if args.command == "tenant":
+            if args.action == "list":
+                print(json.dumps(await admin_ops.list_tenants(db), ensure_ascii=False))
+                return 0
+            tenant = args.tenant
+            if args.action == "show":
+                print(json.dumps(await admin_ops.show_tenant(db, tenant), default=str))
+                return 0
+            actor = admin_ops.operator_actor(args.operator, args.yes)
+            if args.action == "suspend":
+                ended = await admin_ops.suspend(db, tenant, actor, SYSTEM_CLOCK)
+                print(json.dumps({"tenant": str(tenant), "sessions_ended": ended}))
+            elif args.action == "resume":
+                await admin_ops.resume(db, tenant, actor)
+                print(json.dumps({"tenant": str(tenant), "resumed": True}))
+            else:
+                quota = admin_ops.file_quota(args.file_bytes, cfg.deploy_mode)
+                changed = await admin_ops.set_file_quota(db, tenant, quota, actor)
+                print(
+                    json.dumps(
+                        {"tenant": str(tenant), "changed": changed, "file_quota_bytes": quota}
+                    )
+                )
+            return 0
         if args.command == "backup":
             dest = await backup.run_backup(cfg, db, DATA_ROOT, BACKUP_ROOT, purpose=args.purpose)
             print(json.dumps({"backup": dest.name, "verified": True}))
@@ -246,62 +328,26 @@ async def _database_command(args: argparse.Namespace) -> int:
                 )
             )
             return 0
+        from datafoundation.operational_metrics import snapshot
+
         pending = await migrate.verify(cfg.db_admin_url, runtime_db=db)
-        async with db.platform() as tx:
-            tenants = await tx.fetch("SELECT id FROM df.list_tenants()")
-            state = await tx.fetchval("SELECT state FROM df.zens_link WHERE id=1")
-            workers = await tx.fetchval(
-                """SELECT count(*) FROM df.df_worker_heartbeats
-                   WHERE beat_at > clock_timestamp() - interval '90 seconds'"""
-            )
-        jobs = {"pending": 0, "running": 0}
-        org_missing = 0
-        org_stale = 0
-        audit = {"ok": 0, "mismatch": 0, "verify_error": 0, "missing": 0}
-        for tenant in tenants:
-            async with db.in_tenant(tenant["id"]) as tx:
-                for row in await tx.fetch(
-                    "SELECT status,count(*) AS n FROM df.df_jobs "
-                    "WHERE status IN ('pending','running') GROUP BY status"
-                ):
-                    jobs[row["status"]] += int(row["n"])
-                age = await tx.fetchval(
-                    "SELECT extract(epoch FROM clock_timestamp()-synced_at) FROM df.org_snapshots"
-                )
-                if age is None:
-                    org_missing += 1
-                elif float(age) > 600:
-                    org_stale += 1
-                last = await tx.fetchval(
-                    "SELECT status FROM df.audit_integrity_checks ORDER BY checked_at DESC LIMIT 1"
-                )
-                audit[
-                    "verify_error" if last == "error" else str(last) if last in audit else "missing"
-                ] += 1
-        disk = shutil.disk_usage(DATA_ROOT) if DATA_ROOT.is_dir() else None
-        print(
-            json.dumps(
-                {
-                    "version": datafoundation.__version__,
-                    "tier": cfg.tier,
-                    "mode": cfg.deploy_mode,
-                    "paired": state == "paired",
-                    "pairing_state": state or "unpaired",
-                    "tenant_count": len(tenants),
-                    "migration_pending": pending,
-                    "active_workers": int(workers),
-                    "job_backlog": jobs,
-                    "org_missing": org_missing,
-                    "org_stale_over_600s": org_stale,
-                    "audit_latest_counts": audit,
-                    "disk_free_bytes": disk.free if disk else None,
-                },
-                ensure_ascii=False,
-            )
-        )
+        async with asyncio.timeout(15):
+            report = await snapshot(db, cfg, DATA_ROOT)
+        report["migration_pending"] = pending
+        print(json.dumps(report, ensure_ascii=False))
         return 1 if pending else 0
     finally:
         await db.close()
+
+
+def _tenant_identifier(value: str) -> UUID:
+    try:
+        result = UUID(value)
+        if str(result) != value or result.int == 0:
+            raise ValueError
+        return result
+    except ValueError:
+        raise argparse.ArgumentTypeError("invalid tenant identifier") from None
 
 
 def admin_main(argv: Sequence[str] | None = None) -> int:
@@ -320,7 +366,7 @@ def admin_main(argv: Sequence[str] | None = None) -> int:
     status.add_argument("--json", action="store_true")
     sub.add_parser("doctor")
     selftest = sub.add_parser("selftest")
-    selftest.add_argument("component", choices=("engine",))
+    selftest.add_argument("component", choices=("engine", "db"))
     pair = sub.add_parser("pairing")
     pair.add_argument(
         "action", choices=("status", "retry", "reset", "rotate-secret", "update-manifest")
@@ -339,12 +385,45 @@ def admin_main(argv: Sequence[str] | None = None) -> int:
     back.add_argument("--yes", action="store_true")
     audit = sub.add_parser("audit")
     audit.add_argument("action", choices=("verify",))
+    keys = sub.add_parser("keys")
+    keys.add_argument("action", choices=("status",))
+    zens = sub.add_parser("zens")
+    zens.add_argument("action", choices=("check",))
+    egress = sub.add_parser("egress")
+    egress_cmd = egress.add_subparsers(dest="action", required=True)
+    egress_list = egress_cmd.add_parser("list")
+    egress_list.add_argument("--tenant", type=_tenant_identifier, required=True)
+    for action in ("allow", "restrict", "remove"):
+        cmd = egress_cmd.add_parser(action)
+        cmd.add_argument("--tenant", type=_tenant_identifier, required=True)
+        cmd.add_argument("--operator", required=True)
+        cmd.add_argument("--yes", action="store_true")
+        if action == "remove":
+            cmd.add_argument("--rule", type=_tenant_identifier, required=True)
+        else:
+            cmd.add_argument("--target", required=True)
+            cmd.add_argument("--note")
+            cmd.add_argument("--expires")
+    tenant = sub.add_parser("tenant")
+    tenant_cmd = tenant.add_subparsers(dest="action", required=True)
+    tenant_cmd.add_parser("list")
+    show = tenant_cmd.add_parser("show")
+    show.add_argument("--tenant", type=_tenant_identifier, required=True)
+    for action in ("suspend", "resume", "set-quota"):
+        cmd = tenant_cmd.add_parser(action)
+        cmd.add_argument("--tenant", type=_tenant_identifier, required=True)
+        cmd.add_argument("--operator", required=True)
+        cmd.add_argument("--yes", action="store_true")
+        if action == "set-quota":
+            cmd.add_argument("--file-bytes", required=True)
     restore = sub.add_parser("restore")
     restore.add_argument("--from", dest="source", required=True)
     restore.add_argument("--yes", action="store_true")
     restore.add_argument("--offline-confirmed", action="store_true")
     args = ap.parse_args(argv)
     try:
+        if args.command in ("tenant", "egress") and args.action not in ("list", "show"):
+            admin_ops.operator_actor(args.operator, args.yes)
         if args.command == "init-dirs":
             init_dirs()
             return 0
@@ -354,7 +433,7 @@ def admin_main(argv: Sequence[str] | None = None) -> int:
             settings(Role[args.role.upper()])
             print("config ok")
             return 0
-        if args.command == "selftest":
+        if args.command == "selftest" and args.component == "engine":
             return _selftest_engine()
         if args.command == "backup" and args.action != "run":
             backup_cfg = settings(Role.TOOLS)
@@ -391,6 +470,9 @@ def admin_main(argv: Sequence[str] | None = None) -> int:
             print(line, file=sys.stderr)
         return exc.exit_code
     except BackupError as exc:
+        print(f"{args.command}: {exc}", file=sys.stderr)
+        return 1
+    except admin_ops.OperatorError as exc:
         print(f"{args.command}: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:

@@ -22,6 +22,104 @@ _MESSAGES = {
 }
 
 
+# This wire boundary ignores new optional metadata (03 §2.10; 12 §1.11)
+# but never lets a callback rebind the already stored preview or token claims.
+_EXECUTE_FIELDS = frozenset({"proposal_id", "tool", "confirmed_by", "confirmed_at"})
+_CANCEL_FIELDS = frozenset({"proposal_id", "reason"})
+_MEMBER_FIELDS = frozenset({"id", "name"})
+_BINDING_FIELDS = frozenset(
+    {
+        "params",
+        "parameters",
+        "arguments",
+        "target",
+        "target_id",
+        "target_url",
+        "scope",
+        "scopes",
+        "tid",
+        "iid",
+        "cid",
+        "sub",
+        "pur",
+        "act",
+        "prv",
+        "ref",
+        "tenant_id",
+        "installation_id",
+        "client_id",
+        "user_id",
+        "member_id",
+        "requested_by",
+        "actor",
+        "principal",
+        "action",
+        "action_id",
+        "action_key",
+        "external_ref",
+        "idempotency_key",
+        "token",
+        "authorization",
+        "access_token",
+        "callback_url",
+        "url",
+        "id",
+        "proposal_id",
+        "tool",
+        "confirmed_by",
+        "confirmed_at",
+        "reason",
+    }
+)
+_MAX_CALLBACK_DEPTH = 64
+_MAX_NUL_DETAILS = 50
+_SAFE_FIELD_NAMES = _EXECUTE_FIELDS | _CANCEL_FIELDS | _MEMBER_FIELDS
+
+
+def _fields_match(value: dict[str, Any], required: frozenset[str]) -> bool:
+    # Reject explicit binding overrides, even when a mis-cased key is supplied.
+    # All other additional values are ignored, not copied into a caller/run.
+    return required <= value.keys() and not any(
+        key.casefold() in _BINDING_FIELDS for key in value.keys() - required
+    )
+
+
+def _validate_wire_json(body: dict[str, Any]) -> None:
+    # The actual HTTP decoder already rejects duplicate keys, invalid JSON and
+    # >1 MiB. Bound depth even inside ignored metadata, and reject NUL anywhere
+    # including escaped NUL in keys/strings (12-22). A legacy callback's shape
+    # is at most two levels; the cap only constrains newly tolerated metadata.
+    # Never echo attacker-controlled keys/values; report known paths and
+    # sanitized unknown-field placeholders.
+    nul: list[dict[str, str]] = []
+
+    def record(path: str) -> None:
+        if len(nul) < _MAX_NUL_DETAILS:
+            nul.append({"field": path or "<unknown>", "message": "不得包含空字符"})
+
+    def visit(value: Any, path: str, depth: int) -> None:
+        if depth > _MAX_CALLBACK_DEPTH:
+            raise ApiError("bad_request")
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if not isinstance(key, str):
+                    raise ApiError("bad_request")
+                safe = key if key in _SAFE_FIELD_NAMES else "<unknown>"
+                child_path = f"{path}.{safe}" if path else safe
+                if "\x00" in key:
+                    record(child_path)
+                visit(child, child_path, depth + 1)
+        elif isinstance(value, list):
+            for index, child in enumerate(value):
+                visit(child, f"{path}[{index}]", depth + 1)
+        elif isinstance(value, str) and "\x00" in value:
+            record(path)
+
+    visit(body, "", 0)
+    if nul:
+        raise ApiError("validation_failed", details=nul)
+
+
 def _response(run: Run) -> dict[str, Any]:
     if run.status in ("expired", "canceled"):
         raise ApiError("preview_closed")
@@ -67,6 +165,7 @@ class ActionCallbacks:
             installation = UUID(claims["iid"])
         except (ValueError, TypeError, KeyError):
             raise ApiError("preview_not_found") from None
+        _validate_wire_json(body)
         proposal = body.get("proposal_id")
         if (
             not isinstance(proposal, str)
@@ -76,15 +175,12 @@ class ActionCallbacks:
             raise ApiError("bad_request")
         try:
             if purpose == "action":
-                if (
-                    set(body) != {"proposal_id", "tool", "confirmed_by", "confirmed_at"}
-                    or body.get("tool") != "action_propose"
-                ):
+                if not _fields_match(body, _EXECUTE_FIELDS) or body.get("tool") != "action_propose":
                     raise ApiError("bad_request")
                 member = body.get("confirmed_by")
                 if (
                     not isinstance(member, dict)
-                    or set(member) != {"id", "name"}
+                    or not _fields_match(member, _MEMBER_FIELDS)
                     or member.get("id") != claims["sub"]
                 ):
                     raise ApiError("unauthorized")
@@ -109,7 +205,7 @@ class ActionCallbacks:
                         pass
                 return _response(result)
             if purpose == "cancel":
-                if set(body) != {"proposal_id", "reason"} or body.get("reason") not in (
+                if not _fields_match(body, _CANCEL_FIELDS) or body.get("reason") not in (
                     "cancelled",
                     "expired",
                 ):

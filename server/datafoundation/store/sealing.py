@@ -81,6 +81,37 @@ def unseal(master_key: Secret, sealed: Sealed, aad: bytes) -> bytes:
         raise DecryptError("解密失败") from exc
 
 
+def rewrap_dek(
+    old_master: Secret, new_master: Secret, sealed: Sealed, aad: bytes, new_kek_id: int
+) -> Sealed:
+    """Prepare one new authenticated DEK wrapping without touching the payload.
+
+    This primitive performs no database write or key selection. A rotation
+    coordinator must prove the current epoch and stored row/AAD, handle mixed
+    generations safely and commit with CAS. Do not derive a new epoch from an
+    arbitrary caller input or treat this primitive as the rotation lifecycle.
+    """
+    if (
+        type(new_kek_id) is not int
+        or not 1 <= sealed.kek_id < new_kek_id < 2**31
+        or new_kek_id != sealed.kek_id + 1
+        or old_master == new_master
+    ):
+        raise ValueError("invalid rewrap transition")
+    try:
+        dek = AESGCM(derive_kek(old_master, sealed.kek_id)).decrypt(
+            sealed.dek_nonce, sealed.wrapped_dek, aad
+        )
+        if len(dek) != 32:
+            raise ValueError
+        dek_nonce = os.urandom(12)
+        wrapped = AESGCM(derive_kek(new_master, new_kek_id)).encrypt(dek_nonce, dek, aad)
+    except (InvalidTag, ValueError) as exc:
+        raise DecryptError("解密失败") from exc
+    # Preserve the original payload ciphertext, payload nonce and AAD exactly.
+    return Sealed(new_kek_id, wrapped, dek_nonce, sealed.nonce, sealed.ciphertext)
+
+
 def platform_aad(name: str, version: int) -> bytes:
     return f"platform|{name}|{version}".encode()
 

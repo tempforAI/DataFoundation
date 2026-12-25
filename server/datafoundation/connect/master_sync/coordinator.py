@@ -8,10 +8,11 @@ or a fabricated upstream success.
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass, replace
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -32,7 +33,12 @@ from datafoundation.connect.master_sync.mapping import (
     parse_ontology,
     validate_mapping,
 )
-from datafoundation.connect.master_sync.planner import PreparedRow, build_plan
+from datafoundation.connect.master_sync.planner import (
+    MAX_PLAN_BYTES,
+    MAX_SOURCE_ROWS,
+    PreparedRow,
+    build_plan,
+)
 from datafoundation.connect.master_sync.repository import (
     LeaseProof,
     commit_batch,
@@ -63,9 +69,13 @@ class Target(Protocol):
 class SourceRead:
     tenant_id: UUID
     dataset_id: UUID
-    rows: Iterable[Mapping[str, object]]
+    rows: Iterable[Mapping[str, object]] = field(repr=False)
     source_timezone: str
     complete: bool
+    proof: object | None = field(default=None, repr=False)
+    row_limit: int = MAX_SOURCE_ROWS
+    plan_byte_limit: int = MAX_PLAN_BYTES
+    known_limit: int = MAX_SOURCE_ROWS
 
 
 class SourceReader(Protocol):
@@ -74,7 +84,31 @@ class SourceReader(Protocol):
     async def read(self, mapping: ValidatedMapping, owner: PolicyPrincipal) -> SourceRead: ...
 
 
+@runtime_checkable
+class JobBoundSourceReader(Protocol):
+    async def read_for_job(
+        self, mapping: ValidatedMapping, owner: PolicyPrincipal, ctx: JobContext
+    ) -> SourceRead: ...
+
+    async def revalidate_for_job(
+        self, mapping: ValidatedMapping, owner: PolicyPrincipal, source: SourceRead, ctx: JobContext
+    ) -> None: ...
+
+
+class AdmissionSource(Protocol):
+    async def check(
+        self,
+        tx: Tx,
+        spec: MappingSpec,
+        current: Snapshot,
+        features: frozenset[str],
+        now: datetime,
+        validated: ValidatedMapping | None = None,
+    ) -> None: ...
+
+
 TargetFactory = Callable[[UUID], Awaitable[Target]]
+ManagedTargetFactory = Callable[[UUID], AbstractAsyncContextManager[Target]]
 
 
 def _raw(value: object) -> object:
@@ -261,14 +295,32 @@ class MasterSyncCoordinator:
     def __init__(
         self,
         db: Database,
-        targets: TargetFactory,
+        targets: TargetFactory | None,
         source: SourceReader,
         *,
         clock: Clock = SYSTEM_CLOCK,
         min_interval: int = 60,
+        managed_targets: ManagedTargetFactory | None = None,
+        admission: AdmissionSource | None = None,
     ) -> None:
+        if targets is None and managed_targets is None:
+            raise ValueError("master target factory required")
         self.db, self.targets, self.source = db, targets, source
+        self.managed_targets = managed_targets
+        self.admission = admission
         self.clock, self.min_interval = clock, min_interval
+
+    @asynccontextmanager
+    async def _target_for_job(self, tenant: UUID) -> AsyncIterator[Target]:
+        """Only the independently owned worker target has a closing lifecycle."""
+        if self.managed_targets is not None:
+            async with self.managed_targets(tenant) as target:
+                yield target
+        else:
+            if self.targets is None:
+                raise JobFailed("zens_unavailable")
+            # Server runtime owns its shared client; never close it here.
+            yield await self.targets(tenant)
 
     async def _validate(
         self,
@@ -325,6 +377,8 @@ class MasterSyncCoordinator:
             _actor, features = await _snapshot(tx, spec.tenant_id, actor)
             if "df.master_sync.manage" not in features:
                 raise MappingError("permission_denied")
+        if self.targets is None:
+            raise MappingError("zens_unavailable")
         target = await self.targets(spec.tenant_id)
         vm, ds, _owner, _orgs = await self._validate(spec, actor, target)
         spec = vm.spec
@@ -339,6 +393,8 @@ class MasterSyncCoordinator:
             if latest != ds:
                 raise MappingError("mapping_changed")
             authorize_mapping(vm, ds, owner.principal, features, owner.grants, self.clock.now())
+            if self.admission is not None:
+                await self.admission.check(tx, spec, owner, features, self.clock.now(), vm)
             if actor != spec.owner_id and operator.principal.account_role != "owner":
                 authorize_mapping(
                     ValidatedMapping(
@@ -435,6 +491,10 @@ class MasterSyncCoordinator:
                 raise MappingError("master_sync_not_found")
             if not row["enabled"] or row["state"] != "ok":
                 raise MappingError("mapping_invalid")
+            if self.admission is not None:
+                spec = parse_spec(row, tenant)
+                owner, owner_features = await _snapshot(tx, tenant, spec.owner_id)
+                await self.admission.check(tx, spec, owner, owner_features, self.clock.now())
             if await tx.fetchval(
                 """SELECT EXISTS(SELECT 1 FROM df.master_sync_runs WHERE master_sync_id=$1
                                  AND status IN ('queued','running'))""",
@@ -521,57 +581,97 @@ class MasterSyncCoordinator:
             spec = parse_spec(row, tenant)
             full = bool(run["full_reconcile"])
         try:
-            target = await self.targets(tenant)
-            vm, ds, owner, organizations = await self._validate(spec, spec.owner_id, target)
-            source = await self.source.read(vm, owner)
-            if not source.complete or source.tenant_id != tenant or source.dataset_id != ds.id:
-                raise MappingError("source_incomplete")
-            async with ctx.tenant() as tx:
-                timezone = await tx.fetchval("SELECT timezone FROM df.org_snapshots")
-            if not isinstance(timezone, str):
-                raise MappingError("organization_unavailable")
-            known = await load_known(self.db, tenant, spec.id)
-            # Actual upstream authorization rechecked before any external write.
-            plan = build_plan(
-                vm,
-                source.rows,
-                ConversionContext(ctx.clock.now(), source.source_timezone, timezone, organizations),
-                known,
-                full=full,
-            )
-            await self._lease(ctx)
-            checkpoint = await prepare_run(self.db, vm, run_id, ctx.job.id, plan, lease=lease)
-
-            async def authorize_current() -> None:
-                await self._lease(ctx)
-                async with ctx.tenant() as tx:
-                    current, features = await _snapshot(tx, tenant, spec.owner_id)
-                    latest = next((d for d in current.datasets if d.id == ds.id), None)
-                    if latest != ds or current.principal != owner:
-                        raise MappingError("mapping_changed")
-                    authorize_mapping(
-                        vm, ds, current.principal, features, current.grants, ctx.clock.now()
-                    )
-                    if await _org(tx) != organizations:
-                        raise MappingError("mapping_changed")
-
-            async def send(
-                key: str, match: str, batch: tuple[PreparedRow, ...]
-            ) -> Mapping[str, object]:
-                await authorize_current()
-                return await target.upsert(key, match, tuple(row.data for row in batch))
-
-            async def commit(
-                batch: tuple[PreparedRow, ...], outcomes: tuple[ItemOutcome, ...], boundary: bytes
-            ) -> None:
-                await self._lease(ctx)
-                await commit_batch(
-                    self.db, vm, run_id, ctx.job.id, plan, batch, outcomes, boundary, lease=lease
+            async with self._target_for_job(tenant) as target:
+                vm, ds, owner, organizations = await self._validate(spec, spec.owner_id, target)
+                source = (
+                    await self.source.read_for_job(vm, owner, ctx)
+                    if isinstance(self.source, JobBoundSourceReader)
+                    else await self.source.read(vm, owner)
                 )
+                if not source.complete or source.tenant_id != tenant or source.dataset_id != ds.id:
+                    raise MappingError("source_incomplete")
+                async with ctx.tenant() as tx:
+                    timezone = await tx.fetchval("SELECT timezone FROM df.org_snapshots")
+                if not isinstance(timezone, str):
+                    raise MappingError("organization_unavailable")
+                known = await load_known(self.db, tenant, spec.id, limit=source.known_limit)
+                # Actual upstream authorization rechecked before any external write.
+                plan = build_plan(
+                    vm,
+                    source.rows,
+                    ConversionContext(
+                        ctx.clock.now(), source.source_timezone, timezone, organizations
+                    ),
+                    known,
+                    full=full,
+                    row_limit=source.row_limit,
+                    byte_limit=source.plan_byte_limit,
+                )
+                await self._lease(ctx)
+                if isinstance(self.source, JobBoundSourceReader):
+                    await self.source.revalidate_for_job(vm, owner, source, ctx)
+                checkpoint = await prepare_run(self.db, vm, run_id, ctx.job.id, plan, lease=lease)
 
-            await execute_plan(
-                vm, plan, send, commit, checkpoint=checkpoint, stored_fingerprint=plan.fingerprint
-            )
+                async def authorize_current() -> None:
+                    await self._lease(ctx)
+                    async with ctx.tenant() as tx:
+                        current_row = await tx.fetchrow(
+                            "SELECT * FROM df.master_syncs WHERE id=$1", spec.id
+                        )
+                        if (
+                            current_row is None
+                            or not current_row["enabled"]
+                            or current_row["state"] != "ok"
+                            or parse_spec(current_row, tenant) != spec
+                            or current_row["updated_at"] != row["updated_at"]
+                        ):
+                            raise MappingError("mapping_changed")
+                        current, features = await _snapshot(tx, tenant, spec.owner_id)
+                        latest = next((d for d in current.datasets if d.id == ds.id), None)
+                        if latest != ds or current.principal != owner:
+                            raise MappingError("mapping_changed")
+                        authorize_mapping(
+                            vm, ds, current.principal, features, current.grants, ctx.clock.now()
+                        )
+                        if await _org(tx) != organizations:
+                            raise MappingError("mapping_changed")
+                    if isinstance(self.source, JobBoundSourceReader):
+                        await self.source.revalidate_for_job(vm, owner, source, ctx)
+
+                async def send(
+                    key: str, match: str, batch: tuple[PreparedRow, ...]
+                ) -> Mapping[str, object]:
+                    await authorize_current()
+                    return await target.upsert(key, match, tuple(row.data for row in batch))
+
+                async def commit(
+                    batch: tuple[PreparedRow, ...],
+                    outcomes: tuple[ItemOutcome, ...],
+                    boundary: bytes,
+                ) -> None:
+                    await self._lease(ctx)
+                    await commit_batch(
+                        self.db,
+                        vm,
+                        run_id,
+                        ctx.job.id,
+                        plan,
+                        batch,
+                        outcomes,
+                        boundary,
+                        lease=lease,
+                    )
+
+                await execute_plan(
+                    vm,
+                    plan,
+                    send,
+                    commit,
+                    checkpoint=checkpoint,
+                    stored_fingerprint=plan.fingerprint,
+                )
+            # Finish only after worker ownership is closed; a close error or
+            # cancellation must not overwrite a previously completed run.
             await authorize_current()
             await finish_none(self.db, vm, run_id, ctx.job.id, plan, lease=lease)
         except MappingError as exc:

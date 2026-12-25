@@ -79,6 +79,11 @@ class TokenTx(MemoryTx):
         self.version = 1
         self.format = "csv"
 
+    async def fetchval(self, sql: str, *args: Any) -> Any:
+        if "SELECT kind FROM df.exports" in sql:
+            return "query"
+        return await super().fetchval(sql, *args)
+
     async def fetchrow(self, sql: str, *args: Any) -> Any:
         if "UPDATE df.exports" not in sql:
             return await super().fetchrow(sql, *args)
@@ -92,13 +97,13 @@ class TokenTx(MemoryTx):
             download_expires_at=datetime.now(UTC),
         )
         if "downloaded_at=clock_timestamp" in sql:
-            if self.digest != args[-1]:
+            if self.digest != args[-2]:
                 return None
             self.digest = None
             if self.set_stale_after_consume:
                 self.version += 1
         else:
-            self.digest = args[-1]
+            self.digest = args[-2]
         return row
 
 

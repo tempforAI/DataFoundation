@@ -66,6 +66,7 @@ class AgentRows:
             "token_current": True,
         }
         self.codes: dict[str, str] = {}
+        self.highest = 0
         self.inserts: list[tuple[Any, ...]] = []
 
     async def fetchrow(self, sql: str, *args: Any) -> Any:
@@ -73,6 +74,9 @@ class AgentRows:
         return self.row
 
     async def fetchval(self, sql: str, *args: Any) -> Any:
+        if "agent_result_watermarks" in sql:
+            assert isinstance(args[1], bytes) and len(args[1]) == 32
+            return self.highest or None
         assert "pg_advisory_xact_lock" in sql
         return None
 
@@ -83,11 +87,12 @@ class AgentRows:
                 for item in self.inserts
                 if item[3] in args[3]
             ]
-        assert "SELECT code FROM df.agent_results" in sql
-        return [{"code": code} for code in self.codes]
+        raise AssertionError(sql)
 
     async def execute(self, sql: str, *args: Any) -> str:
         assert "INSERT INTO df.agent_results" in sql
+        assert int(args[3][1:]) == self.highest + 1
+        self.highest += 1
         self.codes[args[3]] = args[4]
         self.inserts.append(args)
         return "OK"
@@ -122,6 +127,9 @@ async def test_agent_installation_gate_and_result_cap() -> None:
     for i in range(1, 21):
         got = await register_result(tx, c.tenant_id, c.user_id, c.turn_id, "SELECT 1", cols, ())
         assert got == f"r{i}"
+        if i == 1:
+            rows.codes.clear()  # expiry does not reset the durable counter
+    rows.codes.clear()
     assert (
         await register_result(tx, c.tenant_id, c.user_id, c.turn_id, "SELECT 1", cols, ()) is None
     )
@@ -151,14 +159,14 @@ async def test_agent_actual_native_results_and_final_deny(
         return await old_row(sql, *args)
 
     async def fetchval(sql: str, *args: Any) -> Any:
-        if "pg_advisory_xact_lock" in sql:
+        if "pg_advisory_xact_lock" in sql or "agent_result_watermarks" in sql:
             return await gate.fetchval(sql, *args)
         if "df.agent_results" in sql:
             return gate.codes.get(args[3])
         return await old_val(sql, *args)
 
     async def fetch(sql: str, *args: Any) -> Any:
-        if "SELECT code FROM df.agent_results" in sql or "source_datasets::text" in sql:
+        if "source_datasets::text" in sql:
             return await gate.fetch(sql, *args)
         return await old_fetch(sql, *args)
 

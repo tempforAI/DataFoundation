@@ -68,6 +68,8 @@ class MemoryTx:
             "description": "",
             "config": CONFIG.model_dump_json(),
             "allow_actions": False,
+            "max_concurrency": 4,
+            "query_timeout_seconds": 30,
             "config_version": 1,
             "credential_version": 1,
             "lifecycle": "draft",
@@ -421,3 +423,36 @@ async def test_source_update_rejects_stale_metadata_stamp(harness: Any) -> None:
     assert "source.update" not in calls
     result = await svc.update(PRINCIPAL, SOURCE, 1, changed, expected_updated_at=NOW)
     assert result.config_version == 1 and result.name == "New metadata"
+
+
+@pytest.mark.asyncio
+async def test_registered_probe_wait_rechecks_authoritative_source_before_io(
+    harness: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from datafoundation.connect.source_slots import SourceSlots
+
+    svc, tx, _calls, _state = harness
+    pool = SourceSlots()
+    monkeypatch.setattr(service, "SOURCE_SLOTS", pool)
+    held = await pool.acquire(TENANT, SOURCE, 4, weight=4)
+    seen = False
+    original = vars(service)["probe_postgres"]
+
+    async def probe(*args: Any, **kwargs: Any) -> ProbeResult:
+        nonlocal seen
+        seen = True
+        return cast(ProbeResult, await original(*args, **kwargs))
+
+    monkeypatch.setattr(service, "probe_postgres", probe)
+    task = asyncio.create_task(svc.test(PRINCIPAL, SOURCE))
+    await asyncio.sleep(0)
+    assert not task.done() and not seen
+    tx.row["max_concurrency"] = 2
+    held.release()
+    with pytest.raises(SourceConflict, match="source_version_conflict"):
+        await task
+    assert not seen and pool.active_weight(TENANT, SOURCE) == 0
+    assert (await svc.test(PRINCIPAL, SOURCE)).ok
+    assert seen and pool.active_weight(TENANT, SOURCE) == 0

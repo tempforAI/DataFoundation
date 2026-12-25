@@ -7,6 +7,7 @@ No HTTP routing or SQL authorization is implemented here.
 from __future__ import annotations
 
 import math
+import re
 import threading
 import time
 from collections.abc import Mapping, Sequence
@@ -87,6 +88,15 @@ class SourceUnreachable(EngineUnavailable):
 
 class QueryInternalError(EngineUnavailable):
     pass
+
+
+_SOURCE_RESOURCE = re.compile(r'"df_source_resource_limit_[0-9]{1,10}"')
+
+
+def _source_budget(cache: InstanceCache, exc: Exception) -> bool:
+    # Only the fixed trusted guarded-source SQL emits this marker. Never send
+    # a native exception or its statement (which may include private names).
+    return cache.guarded_source and _SOURCE_RESOURCE.search(str(exc)) is not None
 
 
 def read_bounded(
@@ -202,10 +212,18 @@ def read_bounded(
             duckdb.ConversionException,
             duckdb.OutOfRangeException,
             duckdb.InvalidInputException,
-        ):
-            error = QueryRuntimeError("query runtime error")
-        except (duckdb.IOException, duckdb.HTTPException):
-            error = SourceUnreachable("source unavailable")
+        ) as exc:
+            error = (
+                QueryResourceExceeded("source scan limit exceeded")
+                if _source_budget(cache, exc)
+                else QueryRuntimeError("query runtime error")
+            )
+        except (duckdb.IOException, duckdb.HTTPException) as exc:
+            error = (
+                QueryResourceExceeded("source scan limit exceeded")
+                if _source_budget(cache, exc)
+                else SourceUnreachable("source unavailable")
+            )
         except (duckdb.PermissionException, duckdb.CatalogException, duckdb.ParserException):
             lease.mark_bad()
             error = QueryInternalError("query execution failed")

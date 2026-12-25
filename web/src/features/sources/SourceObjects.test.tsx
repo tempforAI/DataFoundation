@@ -29,7 +29,7 @@ it('registers the actual discovered object at the displayed source version only 
   expect(mock.request.mock.calls.some(([method])=>method==='POST')).toBe(false);
   fireEvent.change(screen.getByLabelText('显示名称（可选）'),{target:{value:'Orders'}});
   fireEvent.click(screen.getByRole('button',{name:/^登\s*记$/}));
-  await waitFor(()=>expect(mock.request).toHaveBeenCalledWith('POST','/datasets',{body:{source_id:'s',method:'table',source_config_version:3,object_id:'obj',label:'Orders',description:''}}));
+  await waitFor(()=>expect(mock.request).toHaveBeenCalledWith('POST','/datasets',{body:{source_id:'s',method:'table',source_config_version:3,object_id:'obj',label:'Orders',description:'',hidden_columns:[]}}));
   expect(await screen.findByText('真实登记完成')).toBeTruthy();
 });
 it('never exposes management/sample submission to a discover-only member',async()=>{

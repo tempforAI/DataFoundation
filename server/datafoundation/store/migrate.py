@@ -182,14 +182,14 @@ async def _run_selfcheck(conn: Any) -> None:
         raise MigrationError("failed", f"迁移后检查失败:{exc}") from exc
 
 
-async def run_selfcheck(admin_dsn: Secret) -> None:
+async def run_selfcheck(admin_dsn: Secret, *, runtime_db: Database | None = None) -> None:
     """`df-admin selftest db` 与期闸门复跑 05 §11(只读:在事务里跑完即回滚)。"""
     conn = await _connect(admin_dsn, "df-selftest")
     try:
         transaction = conn.transaction()
         await transaction.start()
         try:
-            await check_admin_connection(Tx(conn))
+            await check_admin_connection(Tx(conn), runtime_db)
             await _run_selfcheck(conn)
         finally:
             await transaction.rollback()

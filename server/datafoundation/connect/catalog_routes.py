@@ -11,6 +11,7 @@ from datafoundation.api.error_codes import ERROR_STATUS
 from datafoundation.api.errors import ApiError
 from datafoundation.api.routes import RouteSpec, current_principal, page_route
 from datafoundation.connect.repository import SourceConflict
+from datafoundation.gateway.service import QueryService
 from datafoundation.policy.decision import PolicyError
 
 from .catalog_read import CatalogRead, DatasetList, SearchOut, TreeOut
@@ -41,7 +42,17 @@ async def search_catalog(
 @page_route(router, "GET", "/catalog/tree", spec=_READ, response_model=TreeOut)
 async def catalog_tree(request: Request, purpose: Literal["query"] = "query") -> TreeOut:
     try:
-        return await CatalogRead(request.app.state.db).tree(current_principal(request))
+        service = getattr(request.app.state, "query_service", None)
+        postgres_settings = (
+            service.settings
+            if isinstance(service, QueryService)
+            and service.db is request.app.state.db
+            and service.publisher is not None
+            and service.registry.runtime.federated is not None
+            else None
+        )
+        read = CatalogRead(request.app.state.db)
+        return await read.tree(current_principal(request), postgres_settings=postgres_settings)
     except (SourceConflict, PolicyError) as exc:
         raise _error(exc) from None
 

@@ -7,6 +7,7 @@ import { useSession } from '../../app/session';
 import { businessTime } from '../../shared/format';
 import { Loading, RequestError } from '../../shared/RequestState';
 import { useRequest } from '../../shared/useRequest';
+import { AuditExportControl } from './Export';
 
 type AccessLog = components['schemas']['AccessLogEntry'];
 type AccessDetail = components['schemas']['AccessDetail'];
@@ -81,7 +82,7 @@ export function AccessAudit(): ReactElement {
     catch(err){if(!requestCtrl.signal.aborted)setDetailError(err);}finally{if(!requestCtrl.signal.aborted)setBusy(false);}
   }
   return <Space direction="vertical" size={16} style={{width:'100%'}}><Typography.Title level={2}>访问审计</Typography.Title><AuditIntegrity/>
-    <AuditFilters access values={f.draft} onChange={f.setDraft} submit={()=>{close();f.submit();}} error={f.error}/>
+    <AuditExportControl kind="access" query={filterQuery(f.active,f.page)}/><AuditFilters access values={f.draft} onChange={f.setDraft} submit={()=>{close();f.submit();}} error={f.error}/>
     {list.error !== null ? <RequestError error={list.error} retry={list.retry}/> : <Loading busy={list.busy}><Table rowKey="id" size="small" pagination={false} dataSource={list.data?.items ?? []} scroll={{x:'max-content'}} columns={[
       {title:'时间',render:(_:unknown,row:AccessLog)=>businessTime(row.occurred_at,me.timezone,true)},
       {title:'主体',render:(_:unknown,row:AccessLog)=>row.principal.name || row.principal.id}, {title:'渠道',dataIndex:'channel'}, {title:'来源',dataIndex:'origin'},
@@ -103,7 +104,7 @@ export function OperationsAudit(): ReactElement {
   const {me}=useSession();const f=useAuditFilters(); const list=useRequest<OperationsPage>('/audit/operations?'+filterQuery(f.active,f.page));
   const [selected,setSelected]=useState<Operation|null>(null);
   return <Space direction="vertical" size={16} style={{width:'100%'}}><Typography.Title level={2}>操作审计</Typography.Title><AuditIntegrity/>
-    <AuditFilters access={false} values={f.draft} onChange={f.setDraft} submit={()=>{setSelected(null);f.submit();}} error={f.error}/>
+    <AuditExportControl kind="operations" query={filterQuery(f.active,f.page)}/><AuditFilters access={false} values={f.draft} onChange={f.setDraft} submit={()=>{setSelected(null);f.submit();}} error={f.error}/>
     {list.error!==null?<RequestError error={list.error} retry={list.retry}/>:<Loading busy={list.busy}><Table size="small" rowKey="id" dataSource={list.data?.items ?? []} pagination={false} scroll={{x:'max-content'}} columns={[
       {title:'时间',render:(_:unknown,row:Operation)=>businessTime(row.occurred_at,me.timezone,true)}, {title:'执行人',render:(_:unknown,row:Operation)=>row.actor.name||row.actor.id||row.actor.kind},
       {title:'动作',dataIndex:'action'}, {title:'对象',render:(_:unknown,row:Operation)=>row.target.name||`${row.target.type}:${row.target.id}`},{title:'结果',dataIndex:'outcome'},

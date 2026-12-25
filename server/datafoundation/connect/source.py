@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from cryptography import x509
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -109,13 +110,37 @@ class SQLServerConfig(_BaseConfig):
 DatabaseConfig = PostgresConfig | MySQLConfig | SQLServerConfig
 
 
+_CERTIFICATE_BLOCK = re.compile(
+    rb"-----BEGIN CERTIFICATE-----[ \t]*\r?\n[A-Za-z0-9+/=\r\n \t]+-----END CERTIFICATE-----"
+)
+
+
+def parse_ca_certificates(value: str) -> tuple[x509.Certificate, ...]:
+    """Reject mixed PEM (including a private key) before storing non-secret config."""
+    try:
+        encoded = value.encode("ascii")
+        if not 1 <= len(encoded) <= 65536:
+            raise SourceValidationError()
+        remaining = encoded.strip(b" \t\r\n")
+        certs: list[x509.Certificate] = []
+        while remaining:
+            match = _CERTIFICATE_BLOCK.match(remaining)
+            if match is None or len(certs) >= 64:
+                raise SourceValidationError()
+            certs.append(x509.load_pem_x509_certificate(match.group(0)))
+            remaining = remaining[match.end() :].lstrip(b" \t\r\n")
+        if not certs:
+            raise SourceValidationError()
+        return tuple(certs)
+    except (UnicodeError, ValueError, TypeError) as exc:
+        if isinstance(exc, SourceValidationError):
+            raise
+        raise SourceValidationError() from None
+
+
 def _check_ca(value: str | None) -> None:
     if value is not None:
-        from cryptography import x509
-
-        encoded = value.encode()
-        if len(encoded) > 65536 or not x509.load_pem_x509_certificates(encoded):
-            raise SourceValidationError()
+        parse_ca_certificates(value)
 
 
 def parse_database_config(kind: Kind, mode: Mode, raw: Mapping[str, object]) -> DatabaseConfig:

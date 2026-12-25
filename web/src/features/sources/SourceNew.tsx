@@ -6,6 +6,7 @@ import { request } from '../../api/client';
 import { useSession, useUnsaved } from '../../app/session';
 import { RequestError } from '../../shared/RequestState';
 import type { Source, SourceInput, TestResult } from './types';
+import { ApiDraftImport } from './ApiDraftImport';
 
 type Kind = 'postgresql' | 'http_api' | 'file';
 
@@ -97,6 +98,8 @@ export function SourceNew(): ReactElement {
           <Alert type="info" message="推荐为整个连接单独创建最小权限只读账号，仅授予需要的表。服务端会执行连接地址和当前配置校验。"/>
         </>}
         {kind==='http_api' && <>
+          <ApiDraftImport disabled={busy!==null} onApply={(content,slot)=>{setSpec(JSON.stringify(content,null,2));setCredentialSlot(slot);setApiCredential('');changed();}}/>
+
           <Form.Item label="接口规格 JSON" required extra="只填写接口声明、用户确认的地址及凭证槽引用，不在规格中粘贴令牌或密码。">
             <Input.TextArea aria-label="接口规格 JSON" value={spec} spellCheck={false} autoSize={{minRows:8,maxRows:18}} onChange={e=>{setSpec(e.target.value);changed();}} />
           </Form.Item>

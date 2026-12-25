@@ -8,14 +8,20 @@ import time
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
 from sqlglot import exp
 
 from datafoundation.clock import SYSTEM_CLOCK, Clock
-from datafoundation.engine.async_query import QueryContext
+from datafoundation.config import Settings
+from datafoundation.connect.postgres_attach import (
+    AttachUnavailable,
+    PreparedPostgres,
+    verify_prepared_tx,
+)
+from datafoundation.connect.source_slots import SourceBusy
+from datafoundation.engine.async_query import AsyncSnapshotEngine, QueryContext
 from datafoundation.engine.cache import EngineBusy
 from datafoundation.engine.factory import EngineUnavailable
 from datafoundation.engine.query import (
@@ -29,7 +35,7 @@ from datafoundation.engine.query import (
     SourceUnreachable,
 )
 from datafoundation.engine.query_io import TemporaryVisible
-from datafoundation.policy.decision import ColumnRule, PolicyError, VisibleSet, decide
+from datafoundation.policy.decision import PolicyError, VisibleSet
 from datafoundation.policy.explain import VisibilityProvider, decide_with_visibility
 from datafoundation.policy.repository import Snapshot, load_snapshot_tx
 from datafoundation.store import Database, Tx
@@ -39,6 +45,8 @@ from .access import AccessRecord, append_access, sql_hash
 from .admission import QueryReplayWindow
 from .agent import AgentCaller, active_agent
 from .file_publisher import FileCatalogPublisher
+from .pg_execution import run_postgres, single_postgres
+from .query_details import _details as _details
 from .registry import MountedCatalog, TrustedCatalogRegistry
 from .results import expand_results, register_result, result_snapshots_changed
 from .rewrite import CatalogEntry, GatewayError, Rewritten, referenced_datasets, rewrite
@@ -80,6 +88,8 @@ class _Active:
     session: UUID | None
     canceled: bool = False
     native_started: bool = False
+    engine: AsyncSnapshotEngine | None = None
+    cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 def _normalized_limits(
@@ -167,7 +177,7 @@ async def _active_session(
 
 
 async def _current_catalog(
-    tx: Tx, snapshot: Snapshot, mounted: MountedCatalog
+    tx: Tx, snapshot: Snapshot, mounted: MountedCatalog, *, allow_postgres: bool = False
 ) -> dict[str, CatalogEntry]:
     rows = await tx.fetch(
         """SELECT d.id,d.updated_at,d.required_filters,d.row_estimate,d.api_has_required_params,
@@ -185,6 +195,7 @@ async def _current_catalog(
         row = by_id.get(ds.id)
         if (
             entry is None
+            or (entry.postgres is not None and not allow_postgres)
             or row is None
             or entry.entry.dataset.id != ds.id
             or entry.dataset_updated_at != row["updated_at"]
@@ -202,64 +213,13 @@ async def _current_catalog(
     return catalog
 
 
-def _details(
-    plan: Rewritten,
-    catalog: dict[str, CatalogEntry],
-    snapshot: Snapshot,
-    now: datetime,
-    visible_sets: Mapping[tuple[str, str], VisibleSet] | None = None,
-    *,
-    purpose: str = "query",
-) -> tuple[
-    tuple[dict[str, str], ...],
-    tuple[dict[str, str], ...],
-    tuple[str, ...],
-    tuple[dict[str, str], ...],
-    dict[str, Any],
-]:
-    datasets = []
-    columns = [
-        {"dataset": dataset, "column": column, "rule": rule}
-        for dataset, column, rule in plan.referenced_columns
-    ]
-    grants: set[str] = set()
-    filters = []
-    applied = []
-    for key in plan.datasets:
-        ds = catalog[key].dataset
-        d = decide(snapshot.principal, ds, purpose, snapshot.grants, now, visible_sets=visible_sets)
-        datasets.append({"id": str(ds.id), "name": key})
-        grants.update(str(g) for g in d.grants)
-        masked = []
-        for c in ds.columns:
-            rule = d.cols.get(c.id, ColumnRule.HIDDEN)
-            if rule == ColumnRule.HIDDEN:
-                continue
-            if rule == ColumnRule.MASK:
-                masked.append(c.name)
-        row_filtered = not (isinstance(d.rows, exp.Boolean) and d.rows.this is True)
-        if row_filtered:
-            filters.append({"dataset": key, "text": "authorized predicate"})
-        applied.append({"name": key, "row_filtered": row_filtered, "masked_columns": masked})
-    filtered = any(d["row_filtered"] or d["masked_columns"] for d in applied)
-    return (
-        tuple(datasets),
-        tuple(columns),
-        tuple(sorted(grants)),
-        tuple(filters),
-        {
-            "filtered": bool(filtered),
-            "summary": "已按权限过滤数据" if filtered else "",
-            "datasets": applied,
-        },
-    )
-
-
 def _error_code(exc: Exception) -> str:
     if isinstance(exc, GatewayError):
         return exc.code
     if isinstance(exc, EngineBusy):
         return "engine_busy"
+    if isinstance(exc, SourceBusy):
+        return "source_busy"
     if isinstance(exc, QueryCanceled):
         return "query_canceled"
     if isinstance(exc, QueryTimeout):
@@ -270,7 +230,7 @@ def _error_code(exc: Exception) -> str:
         return "query_invalid"
     if isinstance(exc, QueryRuntimeError):
         return "query_runtime_error"
-    if isinstance(exc, SourceUnreachable):
+    if isinstance(exc, (SourceUnreachable, AttachUnavailable)):
         return "source_unreachable"
     if isinstance(exc, QueryInternalError):
         return "internal_error"
@@ -323,9 +283,10 @@ class QueryService:
         registry: TrustedCatalogRegistry,
         clock: Clock = SYSTEM_CLOCK,
         publisher: FileCatalogPublisher | None = None,
+        settings: Settings | None = None,
     ) -> None:
         self.db, self.registry, self.clock = db, registry, clock
-        self.publisher = publisher
+        self.publisher, self.settings = publisher, settings
         self._active: dict[tuple[UUID, UUID], _Active] = {}
         self._replay = QueryReplayWindow()
         self._rates: dict[tuple[UUID, UUID], deque[float]] = {}
@@ -385,11 +346,12 @@ class QueryService:
                 return False
             # Native completion/timeout may already have won. Never acknowledge
             # cancellation if the native controller refused it.
-            if active.native_started and not await self.registry.runtime.engine.cancel(
-                p.tenant_id, query_id
-            ):
+            if active.native_started and not await (
+                active.engine or self.registry.runtime.engine
+            ).cancel(p.tenant_id, query_id):
                 return False
             active.canceled = True
+            active.cancel_event.set()
             return True
 
     async def _watch_disconnect(
@@ -492,11 +454,18 @@ class QueryService:
         mounted = None
         result = None
         failure = None
+        pg_prepared: PreparedPostgres | None = None
+        allow_postgres = (
+            channel in {"web", "sql"}
+            and self.settings is not None
+            and self.registry.runtime.federated is not None
+        )
         try:
             active = await self._admit(p, qid)
             if isinstance(p, Principal) and disconnected is not None:
                 if disconnected.is_set():
                     active.canceled = True
+                    active.cancel_event.set()
                 watcher = asyncio.create_task(self._watch_disconnect(p, qid, active, disconnected))
             if active.canceled:
                 raise QueryCanceled("query canceled")
@@ -526,7 +495,9 @@ class QueryService:
                 if self.publisher is not None:
                     await self.publisher.refresh(tx, p.tenant_id, snapshot)
                 mounted = self.registry.snapshot(p.tenant_id)
-                catalog = await _current_catalog(tx, snapshot, mounted)
+                catalog = await _current_catalog(
+                    tx, snapshot, mounted, allow_postgres=allow_postgres
+                )
                 record = replace(record, result_refs=refs)
             if agent is not None and visibility is not None:
                 if visible_sets is not None:
@@ -578,23 +549,47 @@ class QueryService:
             )
             if active.canceled:
                 raise QueryCanceled("query canceled")
-            active.native_started = True
-            rows = await self.registry.runtime.engine.query(
-                QueryContext(p.tenant_id, mounted.generation, qid),
-                plan.sql,
-                plan.parameters,
-                max_rows=plan.max_rows,
-                timeout_s=timeout,
-                max_bytes=max_bytes,
-                visible=tuple(
-                    TemporaryVisible(rel.name, rel.keys) for rel in plan.visible_relations
-                ),
-                files=tuple(
-                    binding
-                    for key in plan.datasets
-                    if (binding := mounted.entries[key].file) is not None
-                ),
-            )
+            remote = single_postgres(mounted, plan)
+            if remote is not None:
+                runtime, settings = self.registry.runtime.federated, self.settings
+                if not allow_postgres or runtime is None or settings is None:
+                    raise GatewayError("dataset_not_found", "dataset not found")
+
+                def mark_native(engine: AsyncSnapshotEngine) -> None:
+                    if active is None:
+                        raise GatewayError("internal_error", "query admission unavailable")
+                    active.engine, active.native_started = engine, True
+
+                rows, pg_prepared = await run_postgres(
+                    self.db,
+                    settings,
+                    runtime,
+                    remote,
+                    QueryContext(p.tenant_id, mounted.generation, qid),
+                    plan,
+                    canceled=active.cancel_event,
+                    on_engine=mark_native,
+                    timeout_s=timeout,
+                    max_bytes=max_bytes,
+                )
+            else:
+                active.native_started = True
+                rows = await self.registry.runtime.engine.query(
+                    QueryContext(p.tenant_id, mounted.generation, qid),
+                    plan.sql,
+                    plan.parameters,
+                    max_rows=plan.max_rows,
+                    timeout_s=timeout,
+                    max_bytes=max_bytes,
+                    visible=tuple(
+                        TemporaryVisible(rel.name, rel.keys) for rel in plan.visible_relations
+                    ),
+                    files=tuple(
+                        binding
+                        for key in plan.datasets
+                        if (binding := mounted.entries[key].file) is not None
+                    ),
+                )
             if active.canceled:
                 raise QueryCanceled("query canceled")
             result = self._make_result(qid, rows, applied, start, plan.output_masks)
@@ -637,10 +632,26 @@ class QueryService:
                         "WHERE id=$1 FOR SHARE",
                         p.tenant_id,
                     )
-                    final_catalog = await _current_catalog(tx, snapshot, mounted)
+                    final_catalog = await _current_catalog(
+                        tx, snapshot, mounted, allow_postgres=allow_postgres
+                    )
                     try:
                         if isinstance(p, Principal):
                             await _active_session(tx, p, channel, lock_session=True)
+                            if pg_prepared is not None:
+                                if self.settings is None:
+                                    raise GatewayError("engine_unavailable", "source unavailable")
+                                await verify_prepared_tx(tx, self.settings, pg_prepared)
+                                final_snapshot = await load_snapshot_tx(
+                                    tx, p.tenant_id, p.user_id, channel
+                                )
+                                final_at = self.clock.now()
+                                if final_snapshot != snapshot or any(
+                                    boundary is not None and when < boundary <= final_at
+                                    for grant in snapshot.grants
+                                    for boundary in (grant.valid_from, grant.valid_until)
+                                ):
+                                    raise GatewayError("permission_denied", "authorization changed")
                         elif agent is not None:
                             await active_agent(tx, agent)
                             if visibility is not None:
@@ -654,7 +665,7 @@ class QueryService:
                                     for boundary in (grant.valid_from, grant.valid_until)
                                 ):
                                     raise GatewayError("permission_denied", "authorization changed")
-                    except (GatewayError, PolicyError) as exc:
+                    except (GatewayError, PolicyError, AttachUnavailable) as exc:
                         result = None
                         code = _error_code(exc)
                         failure = GatewayError(code, code)

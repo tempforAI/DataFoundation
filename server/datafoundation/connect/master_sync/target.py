@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from uuid import UUID
 
 from datafoundation.bridge.client import BridgeError
@@ -42,6 +43,22 @@ def target_factory(
     async def get(tenant: UUID) -> BoundTarget:
         try:
             return BoundTarget(await factory(tenant))
+        except BridgeError as exc:
+            raise _upstream(exc) from None
+
+    return get
+
+
+def managed_target_factory(
+    factory: Callable[[UUID], AbstractAsyncContextManager[MasterRecordClient]],
+) -> Callable[[UUID], AbstractAsyncContextManager[BoundTarget]]:
+    """Translate worker entry/call/exit errors without taking over client ownership."""
+
+    @asynccontextmanager
+    async def get(tenant: UUID) -> AsyncIterator[BoundTarget]:
+        try:
+            async with factory(tenant) as target:
+                yield BoundTarget(target)
         except BridgeError as exc:
             raise _upstream(exc) from None
 

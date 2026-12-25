@@ -311,6 +311,9 @@ class Actions:
                     frozen = await _params(tx, self.master, caller.tenant, previous)
                     if frozen.get("source_config_version") != action["source_config_version"]:
                         raise ActionFailure("action_changed")
+                    validate_target = getattr(self.backend, "validate_target", None)
+                    if callable(validate_target):
+                        await validate_target(action, caller, tx)
                     return replace(
                         _view(
                             previous,
@@ -457,6 +460,12 @@ class Actions:
             frozen = await _params(tx, self.master, caller.tenant, row)
             if frozen.get("source_config_version") != action["source_config_version"]:
                 return await _terminal(tx, row, caller, "failed", "action_changed")
+            validate_target = getattr(self.backend, "validate_target", None)
+            if callable(validate_target):
+                try:
+                    await validate_target(action, caller, tx)
+                except ActionFailure as exc:
+                    return await _terminal(tx, row, caller, "failed", exc.code)
             updated = await tx.fetchrow(
                 """UPDATE df.action_runs SET status='running',confirmed_by=$2,
                     execute_request_id=$3,external_ref=$4 WHERE id=$1
@@ -593,6 +602,13 @@ class Actions:
             if frozen.get("source_config_version") != action["source_config_version"]:
                 result = await _terminal(tx, row, caller, "failed", "action_changed")
                 return {"status": result.status}
+            validate_target = getattr(self.backend, "validate_target", None)
+            if callable(validate_target):
+                try:
+                    await validate_target(action, caller, tx)
+                except ActionFailure as exc:
+                    result = await _terminal(tx, row, caller, "failed", exc.code)
+                    return {"status": result.status}
             params = frozen["params"]
             # Durable before external I/O: after process loss never dispatch again.
             marker = await tx.fetchval(

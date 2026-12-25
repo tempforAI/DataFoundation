@@ -15,6 +15,8 @@ from uuid import UUID
 from datafoundation.jobs.errors import JobFailed
 from datafoundation.store import Tx
 
+from .native_identity import BoundIdentity, parse_bound
+
 MAX_DATASETS = 10_000
 MAX_COLUMNS = 100_000
 
@@ -24,6 +26,7 @@ class Change:
     table_removed: bool = False
     primary_key_changed: bool = False
     columns_added: bool = False
+    native_identity_changed: bool = False
     removed: frozenset[str] = field(default_factory=frozenset)
     typed: frozenset[str] = field(default_factory=frozenset)
 
@@ -37,6 +40,7 @@ def changes(diff: dict[str, Any]) -> dict[tuple[str, str], Change]:
         result[(item["schema"], item["table"])] = Change(
             primary_key_changed=item.get("primary_key_changed") is True,
             columns_added=bool(item["columns_added"]),
+            native_identity_changed=item.get("native_identity_changed") is True,
             removed=frozenset(item["columns_removed"]),
             typed=frozenset(item["types_changed"]),
         )
@@ -80,6 +84,11 @@ def drift_details(
         "columns_added": change.columns_added or prior.get("columns_added") is True,
         "removed_column_ids": sorted(str(value) for value in removed),
         "changed_type_column_ids": sorted(str(value) for value in typed),
+        **(
+            {"native_identity_changed": True}
+            if change.native_identity_changed or prior.get("native_identity_changed") is True
+            else {}
+        ),
     }
 
 
@@ -91,13 +100,15 @@ async def mark_drift(
     diff: dict[str, Any],
     *,
     current: Mapping[tuple[str, str], frozenset[str]] | None = None,
+    current_identity: Mapping[tuple[str, str], BoundIdentity | None] | None = None,
 ) -> None:
     affected = changes(diff)
     if not affected and current is None:
         return
     datasets = await tx.fetch(
         """SELECT id,owner_id,physical->>'schema' AS schema_name,
-        physical->>'table' AS table_name,schema_drift::text
+        physical->>'table' AS table_name,physical->'native_identity' AS bound_native,
+        schema_drift::text
         FROM df.datasets WHERE tenant_id=$1 AND source_id=$2
         AND kind='federated' AND origin='table'
         ORDER BY id LIMIT 10001 FOR UPDATE""",
@@ -117,6 +128,17 @@ async def mark_drift(
         change = change or Change()
         if current is not None and key not in current:
             change = replace(change, table_removed=True)
+        # Legacy NULL or temporarily unknown identity must not be auto-bound
+        # or destructive by itself. Only two actual confirmed identities
+        # establish a replacement; in that case all old column grants retire.
+        expected = parse_bound(row.get("bound_native"))
+        observed = current_identity.get(key) if current_identity is not None else None
+        change = replace(
+            change,
+            native_identity_changed=(
+                expected is not None and observed is not None and expected != observed
+            ),
+        )
         matched[row["id"]] = (row, change, current.get(key) if current is not None else None)
     if not matched:
         return
@@ -139,6 +161,7 @@ async def mark_drift(
         physical = column["source_column"] or column["name"]
         if (
             change.table_removed
+            or change.native_identity_changed
             or physical in change.removed
             or (actual is not None and physical not in actual)
         ):
@@ -154,6 +177,7 @@ async def mark_drift(
             deleted
             or type_changed
             or change.table_removed
+            or change.native_identity_changed
             or change.primary_key_changed
             or change.columns_added
         ):

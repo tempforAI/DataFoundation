@@ -11,6 +11,7 @@ from uuid import UUID
 
 from datafoundation.audit.oplog import Actor, record
 from datafoundation.connect.http.spec import _scan, validate_spec
+from datafoundation.connect.native_identity import parse_bound
 from datafoundation.connect.repository import SourceConflict
 from datafoundation.connect.service import _active
 from datafoundation.policy.decision import PolicyError, decide_resource
@@ -20,6 +21,7 @@ from datafoundation.tenancy.principal import Principal
 
 from .params import _TEMPLATE, ActionFailure, schema_validate
 from .sql import TableShape, parse_action
+from .target_guard import current_target
 
 
 @dataclass(frozen=True)
@@ -129,6 +131,25 @@ class Definitions:
                         "allow_actions": row["source_allow_actions"],
                     },
                 )
+                target = json.loads(row["target"])
+                if target["kind"] == "sql":
+                    name = target.get("target_table")
+                    if not isinstance(name, str) or name.count(".") != 1:
+                        raise ActionFailure("action_sql_forbidden")
+                    schema, table = name.split(".")
+                    _shape, _cols, _registered, native = await current_target(
+                        tx,
+                        snap.principal.tenant_id,
+                        row["source_id"],
+                        row["source_config_version"],
+                        schema,
+                        table,
+                    )
+                    if (
+                        parse_bound(target.get("native_identity"), row["source_config_version"])
+                        != native
+                    ):
+                        raise ActionFailure("action_changed")
             except ActionFailure:
                 result["enable_ready"] = False
             else:
@@ -168,6 +189,7 @@ class Definitions:
         if source is None or source["lifecycle"] != "enabled" or not source["allow_actions"]:
             raise ActionFailure("source_state_invalid")
         target = definition.target
+        bound_target = dict(target)
         if target["kind"] == "http":
             if source["type"] != "http_api":
                 raise ActionFailure("source_state_invalid")
@@ -190,22 +212,8 @@ class Definitions:
             if source["type"] != "postgresql" or target["target_table"].count(".") != 1:
                 raise ActionFailure("action_sql_forbidden")
             schema, table = target["target_table"].split(".")
-            shape = await tx.fetchrow(
-                """SELECT o.id,o.primary_key,o.object_kind,o.table_engine
-                FROM df.source_objects o JOIN df.source_discoveries d ON d.id=o.discovery_id
-                  AND d.tenant_id=o.tenant_id
-                WHERE d.id=(SELECT id FROM df.source_discoveries WHERE source_id=$1
-                    AND config_version=$2 AND status='succeeded' ORDER BY seq DESC LIMIT 1)
-                AND o.schema_name=$3 AND o.object_name=$4""",
-                source["id"],
-                source["config_version"],
-                schema,
-                table,
-            )
-            if shape is None:
-                raise ActionFailure("action_sql_forbidden")
-            cols = await tx.fetch(
-                "SELECT name FROM df.source_object_columns WHERE object_id=$1", shape["id"]
+            shape, cols, _registered, native_identity = await current_target(
+                tx, snap.principal.tenant_id, source["id"], source["config_version"], schema, table
             )
             parse_action(
                 target["statement"],
@@ -222,7 +230,8 @@ class Definitions:
                 definition.params_schema,
                 target.get("where_mode", "key"),
             )
-        return source
+            bound_target["native_identity"] = native_identity.json()
+        return {**source, "bound_target": bound_target}
 
     async def _audit(
         self, tx: Tx, principal: Principal, id: UUID, event: str, **detail: object
@@ -240,7 +249,7 @@ class Definitions:
     async def create(self, principal: Principal, definition: Definition) -> UUID:
         async with self.db.in_tenant(principal.tenant_id) as tx:
             snap = await self._permission(tx, principal)
-            await self._source(tx, snap, definition)
+            source = await self._source(tx, snap, definition)
             id = await tx.fetchval(
                 """INSERT INTO df.actions(tenant_id,key,name,description,source_id,target,
                     params_schema,
@@ -253,7 +262,7 @@ class Definitions:
                 definition.name,
                 definition.description,
                 definition.source_id,
-                json.dumps(definition.target),
+                json.dumps(source["bound_target"]),
                 json.dumps(definition.params_schema),
                 definition.confirm_template,
                 definition.irreversible,
@@ -272,7 +281,9 @@ class Definitions:
         async with self.db.in_tenant(principal.tenant_id) as tx:
             await self._permission(tx, principal, id)
             row = await tx.fetchrow(
-                """SELECT a.version,s.config_version,s.lifecycle,s.allow_actions FROM df.actions a
+                """SELECT a.version,a.source_id,a.target::text,s.config_version,
+                    s.lifecycle,s.allow_actions
+                    FROM df.actions a
                     JOIN df.sources s ON s.id=a.source_id AND s.tenant_id=a.tenant_id
                     WHERE a.id=$1 FOR UPDATE OF a,s""",
                 id,
@@ -281,6 +292,22 @@ class Definitions:
                 raise ActionFailure("action_not_found")
             if enabled:
                 await self._proof(tx, id, row)
+                target = json.loads(row["target"])
+                if target["kind"] == "sql":
+                    name = target.get("target_table")
+                    if not isinstance(name, str) or name.count(".") != 1:
+                        raise ActionFailure("action_sql_forbidden")
+                    schema, table = name.split(".")
+                    _shape, _cols, _registered, native = await current_target(
+                        tx,
+                        principal.tenant_id,
+                        row["source_id"],
+                        row["config_version"],
+                        schema,
+                        table,
+                    )
+                    if parse_bound(target.get("native_identity"), row["config_version"]) != native:
+                        raise ActionFailure("action_changed")
             await tx.execute(
                 "UPDATE df.actions SET enabled=$2,updated_at=clock_timestamp() WHERE id=$1",
                 id,
@@ -329,10 +356,24 @@ class Definitions:
             ):
                 raise ActionFailure("action_changed")
             source = await self._source(tx, snap, definition)
+            old_target = json.loads(old["target"])
+            bound_target = source["bound_target"]
+            if (
+                bound_target["kind"] == "sql"
+                and (
+                    parse_bound(old_target.get("native_identity"))
+                    != parse_bound(bound_target["native_identity"])
+                )
+                and enabled is not False
+            ):
+                # A historical/moved SQL relation may be rebound only by an
+                # explicit disabled definition edit, which bumps version and
+                # requires a new author trial. Never silently rewrite identity.
+                raise ActionFailure("action_changed")
             # In addition to contract fields, safety-related confirmation,
             # idempotency and timeout edits invalidate prior author trials.
             changed = (
-                json.loads(old["target"]) != definition.target
+                old_target != bound_target
                 or json.loads(old["params_schema"]) != definition.params_schema
                 or old["confirm_template"] != definition.confirm_template
                 or old["max_affected_rows"] != definition.max_affected_rows
@@ -354,7 +395,7 @@ class Definitions:
                 id,
                 definition.name,
                 definition.description,
-                json.dumps(definition.target),
+                json.dumps(source["bound_target"]),
                 json.dumps(definition.params_schema),
                 definition.confirm_template,
                 definition.irreversible,
@@ -484,4 +525,6 @@ def _view(row: Row) -> dict[str, Any]:
     for key in ("target", "params_schema"):
         if isinstance(result[key], str):
             result[key] = json.loads(result[key])
+    if isinstance(result["target"], dict):
+        result["target"] = {k: v for k, v in result["target"].items() if k != "native_identity"}
     return result

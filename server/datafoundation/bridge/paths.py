@@ -18,6 +18,7 @@ class Endpoint(StrEnum):
     AUTHZ_VISIBLE = "/api/v1/open/authz/visible"
     ONTOLOGY = "/api/v1/open/ontology"
     RECORD_UPSERT = "/api/v1/open/object-types/{object_key}/records/upsert"
+    TOOLS_CHANGED = "/api/v1/open/tools/changed"
 
 
 AUTHORIZE_PAGE = "/oauth/authorize"

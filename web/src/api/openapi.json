@@ -259,6 +259,163 @@
         "title": "AccessDetail",
         "type": "object"
       },
+      "AccessExport": {
+        "additionalProperties": false,
+        "properties": {
+          "filters": {
+            "$ref": "#/components/schemas/AccessFilters"
+          },
+          "format": {
+            "enum": [
+              "csv",
+              "xlsx"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "kind": {
+            "const": "access",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "format",
+          "filters"
+        ],
+        "title": "AccessExport",
+        "type": "object"
+      },
+      "AccessFilters": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "from": {
+            "format": "date-time",
+            "title": "From",
+            "type": "string"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "principal_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal Id"
+          },
+          "principal_kind": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal Kind"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "to": {
+            "format": "date-time",
+            "title": "To",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "title": "AccessFilters",
+        "type": "object"
+      },
       "AccessLogEntry": {
         "properties": {
           "agent_turn_id": {
@@ -614,6 +771,188 @@
           "model"
         ],
         "title": "AiMeta",
+        "type": "object"
+      },
+      "AiSettingsPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "features": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "boolean"
+                },
+                "propertyNames": {
+                  "enum": [
+                    "connect",
+                    "catalog",
+                    "metric_draft",
+                    "ask",
+                    "dashboard",
+                    "insight",
+                    "model_draft",
+                    "quality_rule"
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Features"
+          },
+          "monthly_token_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Token Limit"
+          },
+          "samples_to_model": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Samples To Model"
+          },
+          "user_daily_token_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Daily Token Limit"
+          }
+        },
+        "title": "AiSettingsPatch",
+        "type": "object"
+      },
+      "AiSettingsView": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "features": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "propertyNames": {
+              "enum": [
+                "connect",
+                "catalog",
+                "metric_draft",
+                "ask",
+                "dashboard",
+                "insight",
+                "model_draft",
+                "quality_rule"
+              ]
+            },
+            "title": "Features",
+            "type": "object"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "monthly_token_limit": {
+            "title": "Monthly Token Limit",
+            "type": "integer"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "samples_to_model": {
+            "title": "Samples To Model",
+            "type": "boolean"
+          },
+          "user_daily_token_limit": {
+            "title": "User Daily Token Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "enabled",
+          "features",
+          "monthly_token_limit",
+          "user_daily_token_limit",
+          "samples_to_model"
+        ],
+        "title": "AiSettingsView",
+        "type": "object"
+      },
+      "AiUsageView": {
+        "properties": {
+          "by_day": {
+            "items": {
+              "$ref": "#/components/schemas/DayUsage"
+            },
+            "title": "By Day",
+            "type": "array"
+          },
+          "by_feature": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureUsage"
+            },
+            "title": "By Feature",
+            "type": "array"
+          },
+          "by_user": {
+            "items": {
+              "$ref": "#/components/schemas/UserUsage"
+            },
+            "title": "By User",
+            "type": "array"
+          },
+          "by_user_total": {
+            "title": "By User Total",
+            "type": "integer"
+          },
+          "by_user_truncated": {
+            "title": "By User Truncated",
+            "type": "boolean"
+          },
+          "month": {
+            "$ref": "#/components/schemas/MonthUsage"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "by_feature",
+          "by_user",
+          "by_day",
+          "by_user_total",
+          "by_user_truncated",
+          "timezone"
+        ],
+        "title": "AiUsageView",
         "type": "object"
       },
       "AppliedDataset": {
@@ -1471,6 +1810,56 @@
         "title": "ColumnsOut",
         "type": "object"
       },
+      "ConnectionView": {
+        "properties": {
+          "egress_exception_exists": {
+            "title": "Egress Exception Exists",
+            "type": "boolean"
+          },
+          "https": {
+            "title": "Https",
+            "type": "boolean"
+          },
+          "installation": {
+            "$ref": "#/components/schemas/Installation"
+          },
+          "org_snapshot": {
+            "$ref": "#/components/schemas/OrgSnapshot"
+          },
+          "pairing": {
+            "$ref": "#/components/schemas/Pairing"
+          },
+          "recent_failures": {
+            "items": {
+              "$ref": "#/components/schemas/RecentFailure"
+            },
+            "title": "Recent Failures",
+            "type": "array"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          }
+        },
+        "required": [
+          "pairing",
+          "timezone",
+          "org_snapshot",
+          "installation",
+          "recent_failures",
+          "egress_exception_exists",
+          "https"
+        ],
+        "title": "ConnectionView",
+        "type": "object"
+      },
       "Connectivity": {
         "properties": {
           "category": {
@@ -1559,6 +1948,32 @@
           "set"
         ],
         "title": "CredentialOut",
+        "type": "object"
+      },
+      "DatasetDeleteBody": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "if_updated_at": {
+            "format": "date-time",
+            "title": "If Updated At",
+            "type": "string"
+          },
+          "policy_version": {
+            "minimum": 0.0,
+            "title": "Policy Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "confirm",
+          "if_updated_at",
+          "policy_version"
+        ],
+        "title": "DatasetDeleteBody",
         "type": "object"
       },
       "DatasetDetail": {
@@ -2419,6 +2834,40 @@
         "title": "DatasetRegistration",
         "type": "object"
       },
+      "DayUsage": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "input_tokens",
+          "output_tokens",
+          "used",
+          "calls",
+          "day"
+        ],
+        "title": "DayUsage",
+        "type": "object"
+      },
       "DecisionBody": {
         "additionalProperties": false,
         "properties": {
@@ -2483,6 +2932,293 @@
           "cascade_datasets"
         ],
         "title": "DeleteConfirm",
+        "type": "object"
+      },
+      "DeletePolicyBody": {
+        "additionalProperties": false,
+        "properties": {
+          "mark": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarkBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "default": "none",
+            "enum": [
+              "none",
+              "mark"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "unmark_value": {
+            "$ref": "#/components/schemas/JsonValue"
+          }
+        },
+        "title": "DeletePolicyBody",
+        "type": "object"
+      },
+      "DirectRefreshBody": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm_new_columns": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Confirm New Columns",
+            "type": "array"
+          },
+          "if_updated_at": {
+            "format": "date-time",
+            "title": "If Updated At",
+            "type": "string"
+          },
+          "policy_version": {
+            "minimum": 0.0,
+            "title": "Policy Version",
+            "type": "integer"
+          },
+          "source_config_version": {
+            "minimum": 1.0,
+            "title": "Source Config Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "if_updated_at",
+          "policy_version",
+          "source_config_version"
+        ],
+        "title": "DirectRefreshBody",
+        "type": "object"
+      },
+      "DirectRefreshOut": {
+        "properties": {
+          "api_only": {
+            "title": "Api Only",
+            "type": "boolean"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/CatalogFreshness"
+          },
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "federated",
+              "lake",
+              "api"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "large_table": {
+            "title": "Large Table",
+            "type": "boolean"
+          },
+          "my_actions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "My Actions",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/CatalogMember"
+          },
+          "policy_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Version"
+          },
+          "primary_key": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Primary Key",
+            "type": "array"
+          },
+          "quality_status": {
+            "enum": [
+              "ok",
+              "warn",
+              "failed",
+              "unknown"
+            ],
+            "title": "Quality Status",
+            "type": "string"
+          },
+          "refresh_pending": {
+            "title": "Refresh Pending",
+            "type": "boolean"
+          },
+          "required_filters": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Filters",
+            "type": "array"
+          },
+          "reviewable_new_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reviewable New Columns",
+            "type": "array"
+          },
+          "row_estimate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Estimate"
+          },
+          "row_meaning": {
+            "title": "Row Meaning",
+            "type": "string"
+          },
+          "schema_drift": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Drift"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_config_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Config Version"
+          },
+          "space": {
+            "title": "Space",
+            "type": "string"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ducklake",
+                  "file_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "upstream_deleted": {
+            "title": "Upstream Deleted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "space",
+          "name",
+          "full_name",
+          "label",
+          "description",
+          "row_meaning",
+          "kind",
+          "storage",
+          "origin",
+          "source",
+          "primary_key",
+          "required_filters",
+          "api_only",
+          "owner",
+          "row_estimate",
+          "large_table",
+          "freshness",
+          "quality_status",
+          "schema_drift",
+          "upstream_deleted",
+          "my_actions",
+          "created_at",
+          "updated_at",
+          "columns",
+          "refresh_pending"
+        ],
+        "title": "DirectRefreshOut",
         "type": "object"
       },
       "Discovery": {
@@ -2842,6 +3578,43 @@
         "title": "DraftTest",
         "type": "object"
       },
+      "EditableOverrides": {
+        "additionalProperties": false,
+        "properties": {
+          "export": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Override"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sql": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Override"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "web": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Override"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "EditableOverrides",
+        "type": "object"
+      },
       "ExecuteBody": {
         "additionalProperties": false,
         "properties": {
@@ -3104,6 +3877,89 @@
           "features"
         ],
         "title": "FeatureInput",
+        "type": "object"
+      },
+      "FeatureUsage": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "feature": {
+            "title": "Feature",
+            "type": "string"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "input_tokens",
+          "output_tokens",
+          "used",
+          "calls",
+          "feature"
+        ],
+        "title": "FeatureUsage",
+        "type": "object"
+      },
+      "FieldBody": {
+        "additionalProperties": false,
+        "properties": {
+          "column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column"
+          },
+          "constant": {
+            "$ref": "#/components/schemas/JsonValue"
+          },
+          "property": {
+            "title": "Property",
+            "type": "string"
+          },
+          "transform": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransformBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "property"
+        ],
+        "title": "FieldBody",
         "type": "object"
       },
       "FileVersionResponse": {
@@ -3491,6 +4347,52 @@
         "title": "HistoryResponse",
         "type": "object"
       },
+      "IdentityBody": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "enum": [
+              "identity",
+              "unique_property"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/IdentityPartBody"
+            },
+            "maxItems": 500,
+            "title": "Parts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "parts"
+        ],
+        "title": "IdentityBody",
+        "type": "object"
+      },
+      "IdentityPartBody": {
+        "additionalProperties": false,
+        "properties": {
+          "column": {
+            "title": "Column",
+            "type": "string"
+          },
+          "property": {
+            "title": "Property",
+            "type": "string"
+          }
+        },
+        "required": [
+          "property",
+          "column"
+        ],
+        "title": "IdentityPartBody",
+        "type": "object"
+      },
       "ImpactConfirm": {
         "additionalProperties": false,
         "properties": {
@@ -3588,6 +4490,42 @@
           "blocked"
         ],
         "title": "ImpactOut",
+        "type": "object"
+      },
+      "Installation": {
+        "properties": {
+          "missing_scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Scopes",
+            "type": "array"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "status",
+          "scopes",
+          "missing_scopes"
+        ],
+        "title": "Installation",
         "type": "object"
       },
       "IntegrityCheck": {
@@ -3699,6 +4637,173 @@
         "title": "JobResponse",
         "type": "object"
       },
+      "JobView": {
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "cancelable": {
+            "title": "Cancelable",
+            "type": "boolean"
+          },
+          "export_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Export Id"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "kind_label": {
+            "title": "Kind Label",
+            "type": "string"
+          },
+          "last_error": {
+            "title": "Last Error",
+            "type": "string"
+          },
+          "max_attempts": {
+            "title": "Max Attempts",
+            "type": "integer"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Progress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requested_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
+          "result": {
+            "title": "Result",
+            "type": "null"
+          },
+          "result_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Link"
+          },
+          "run_at": {
+            "format": "date-time",
+            "title": "Run At",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "running",
+              "done",
+              "failed",
+              "canceled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/Target"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "kind_label",
+          "target",
+          "status",
+          "attempts",
+          "max_attempts",
+          "run_at",
+          "started_at",
+          "finished_at",
+          "progress",
+          "last_error",
+          "requested_by",
+          "cancelable",
+          "result_link",
+          "export_id"
+        ],
+        "title": "JobView",
+        "type": "object"
+      },
+      "JobsPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/JobView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "JobsPage",
+        "type": "object"
+      },
+      "JsonValue": {},
       "LandBody": {
         "additionalProperties": false,
         "properties": {
@@ -3750,6 +4855,42 @@
         "title": "LifecycleCounts",
         "type": "object"
       },
+      "Limit": {
+        "properties": {
+          "max_bytes": {
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "max_rows": {
+            "title": "Max Rows",
+            "type": "integer"
+          },
+          "timeout_seconds": {
+            "title": "Timeout Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "timeout_seconds",
+          "max_rows",
+          "max_bytes"
+        ],
+        "title": "Limit",
+        "type": "object"
+      },
+      "LimitInput": {
+        "additionalProperties": false,
+        "properties": {
+          "tenant": {
+            "$ref": "#/components/schemas/EditableOverrides"
+          }
+        },
+        "required": [
+          "tenant"
+        ],
+        "title": "LimitInput",
+        "type": "object"
+      },
       "LimitsInput": {
         "additionalProperties": false,
         "properties": {
@@ -3783,6 +4924,101 @@
         "title": "LimitsInput",
         "type": "object"
       },
+      "LimitsView": {
+        "properties": {
+          "access_log_retention_days": {
+            "title": "Access Log Retention Days",
+            "type": "integer"
+          },
+          "editable_channels": {
+            "items": {
+              "enum": [
+                "web",
+                "sql",
+                "export"
+              ],
+              "type": "string"
+            },
+            "title": "Editable Channels",
+            "type": "array"
+          },
+          "minimum": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Limit"
+            },
+            "propertyNames": {
+              "enum": [
+                "web",
+                "sql",
+                "export"
+              ]
+            },
+            "title": "Minimum",
+            "type": "object"
+          },
+          "platform": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Limit"
+            },
+            "propertyNames": {
+              "enum": [
+                "web",
+                "sql",
+                "export",
+                "agent",
+                "dashboard"
+              ]
+            },
+            "title": "Platform",
+            "type": "object"
+          },
+          "read_only_reasons": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Read Only Reasons",
+            "type": "object"
+          },
+          "tenant": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Override"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "propertyNames": {
+              "enum": [
+                "web",
+                "sql",
+                "export",
+                "agent",
+                "dashboard"
+              ]
+            },
+            "title": "Tenant",
+            "type": "object"
+          },
+          "unsupported_existing": {
+            "title": "Unsupported Existing",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "platform",
+          "tenant",
+          "minimum",
+          "editable_channels",
+          "read_only_reasons",
+          "unsupported_existing",
+          "access_log_retention_days"
+        ],
+        "title": "LimitsView",
+        "type": "object"
+      },
       "LinkResponse": {
         "properties": {
           "expires_at": {
@@ -3800,6 +5036,275 @@
           "expires_at"
         ],
         "title": "LinkResponse",
+        "type": "object"
+      },
+      "MarkBody": {
+        "additionalProperties": false,
+        "properties": {
+          "property": {
+            "title": "Property",
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/components/schemas/JsonValue"
+          }
+        },
+        "required": [
+          "property",
+          "value"
+        ],
+        "title": "MarkBody",
+        "type": "object"
+      },
+      "MasterSyncInput": {
+        "additionalProperties": false,
+        "properties": {
+          "batch_size": {
+            "default": 500,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Batch Size",
+            "type": "integer"
+          },
+          "delete_policy": {
+            "$ref": "#/components/schemas/DeletePolicyBody"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldBody"
+            },
+            "maxItems": 500,
+            "title": "Fields",
+            "type": "array"
+          },
+          "filter": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Filter",
+            "type": "string"
+          },
+          "identity": {
+            "$ref": "#/components/schemas/IdentityBody"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "name": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "object_type": {
+            "title": "Object Type",
+            "type": "string"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/ScheduleBody"
+          },
+          "source_dataset_id": {
+            "format": "uuid",
+            "title": "Source Dataset Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source_dataset_id",
+          "object_type",
+          "identity",
+          "fields",
+          "schedule"
+        ],
+        "title": "MasterSyncInput",
+        "type": "object"
+      },
+      "MasterSyncList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MasterSyncOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "MasterSyncList",
+        "type": "object"
+      },
+      "MasterSyncOut": {
+        "additionalProperties": false,
+        "properties": {
+          "batch_size": {
+            "default": 500,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Batch Size",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "delete_policy": {
+            "$ref": "#/components/schemas/DeletePolicyBody"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldBody"
+            },
+            "maxItems": 500,
+            "title": "Fields",
+            "type": "array"
+          },
+          "filter": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Filter",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "identity": {
+            "$ref": "#/components/schemas/IdentityBody"
+          },
+          "invalid_reason": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invalid Reason"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/datafoundation__connect__master_sync__routes__RunOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "object_type": {
+            "title": "Object Type",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/ScheduleBody"
+          },
+          "source_dataset_id": {
+            "format": "uuid",
+            "title": "Source Dataset Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "invalid",
+              "paused_upstream"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "source_dataset_id",
+          "object_type",
+          "identity",
+          "fields",
+          "schedule",
+          "owner_id",
+          "id",
+          "state",
+          "invalid_reason",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "MasterSyncOut",
         "type": "object"
       },
       "Me": {
@@ -4199,6 +5704,29 @@
         "title": "MemberOut",
         "type": "object"
       },
+      "MonthUsage": {
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "reserved": {
+            "title": "Reserved",
+            "type": "integer"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used",
+          "limit",
+          "reserved"
+        ],
+        "title": "MonthUsage",
+        "type": "object"
+      },
       "Named": {
         "properties": {
           "id": {
@@ -4221,6 +5749,99 @@
           "key"
         ],
         "title": "Named",
+        "type": "object"
+      },
+      "Notification": {
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "link": {
+            "title": "Link",
+            "type": "string"
+          },
+          "read": {
+            "title": "Read",
+            "type": "boolean"
+          },
+          "ref": {
+            "$ref": "#/components/schemas/NotificationRef"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "body",
+          "link",
+          "ref",
+          "read",
+          "created_at"
+        ],
+        "title": "Notification",
+        "type": "object"
+      },
+      "NotificationRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ],
+        "title": "NotificationRef",
+        "type": "object"
+      },
+      "NotificationsPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Notification"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unread_count": {
+            "title": "Unread Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "unread_count"
+        ],
+        "title": "NotificationsPage",
         "type": "object"
       },
       "ObjectColumn": {
@@ -4264,6 +5885,103 @@
           "inferred"
         ],
         "title": "ObjectColumn",
+        "type": "object"
+      },
+      "OperationExport": {
+        "additionalProperties": false,
+        "properties": {
+          "filters": {
+            "$ref": "#/components/schemas/OperationFilters"
+          },
+          "format": {
+            "enum": [
+              "csv",
+              "xlsx"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "kind": {
+            "const": "operations",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "format",
+          "filters"
+        ],
+        "title": "OperationExport",
+        "type": "object"
+      },
+      "OperationFilters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          },
+          "from": {
+            "format": "date-time",
+            "title": "From",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "to": {
+            "format": "date-time",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "title": "OperationFilters",
         "type": "object"
       },
       "OperationLogEntry": {
@@ -4520,6 +6238,168 @@
         "title": "Options",
         "type": "object"
       },
+      "OrgSnapshot": {
+        "properties": {
+          "authz_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authz Version"
+          },
+          "member_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Count"
+          },
+          "stale_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Seconds"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          }
+        },
+        "required": [
+          "authz_version",
+          "synced_at",
+          "stale_seconds",
+          "member_count"
+        ],
+        "title": "OrgSnapshot",
+        "type": "object"
+      },
+      "Override": {
+        "additionalProperties": false,
+        "properties": {
+          "max_bytes": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Bytes"
+          },
+          "max_rows": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Rows"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
+          }
+        },
+        "title": "Override",
+        "type": "object"
+      },
+      "Pairing": {
+        "properties": {
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "paired_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paired At"
+          },
+          "protocol_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol Version"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "zens_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zens Host"
+          }
+        },
+        "required": [
+          "state",
+          "protocol_version",
+          "zens_host",
+          "paired_at",
+          "last_error_code"
+        ],
+        "title": "Pairing",
+        "type": "object"
+      },
       "PreviewBody": {
         "additionalProperties": false,
         "properties": {
@@ -4607,6 +6487,29 @@
           "warnings"
         ],
         "title": "PreviewOut",
+        "type": "object"
+      },
+      "Progress": {
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "done",
+          "total",
+          "unit"
+        ],
+        "title": "Progress",
         "type": "object"
       },
       "QueryColumn": {
@@ -4734,6 +6637,64 @@
           "applied"
         ],
         "title": "QueryResponse",
+        "type": "object"
+      },
+      "ReadInput": {
+        "additionalProperties": false,
+        "properties": {
+          "all": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "All"
+          },
+          "ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ids"
+          }
+        },
+        "title": "ReadInput",
+        "type": "object"
+      },
+      "RecentFailure": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "category": {
+            "enum": [
+              "pairing",
+              "org_snapshot"
+            ],
+            "title": "Category",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category",
+          "at"
+        ],
+        "title": "RecentFailure",
         "type": "object"
       },
       "Ref": {
@@ -5123,6 +7084,26 @@
         "title": "ResourceInput",
         "type": "object"
       },
+      "RunCreatedOut": {
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "job_id"
+        ],
+        "title": "RunCreatedOut",
+        "type": "object"
+      },
       "RunError": {
         "properties": {
           "code": {
@@ -5141,189 +7122,44 @@
         "title": "RunError",
         "type": "object"
       },
-      "RunOut": {
+      "RunInput": {
+        "additionalProperties": false,
         "properties": {
-          "action": {
-            "$ref": "#/components/schemas/ActionRef"
-          },
-          "affected_rows": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Affected Rows"
-          },
-          "channel": {
-            "enum": [
-              "web",
-              "agent"
-            ],
-            "title": "Channel",
-            "type": "string"
-          },
-          "confirmed_by": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Member"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "error": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RunError"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "expires_at": {
-            "format": "date-time",
-            "title": "Expires At",
-            "type": "string"
-          },
-          "external_ref": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "External Ref"
-          },
-          "finished_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Finished At"
-          },
-          "http_status": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Http Status"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "params_masked": {
-            "additionalProperties": true,
-            "title": "Params Masked",
-            "type": "object"
-          },
-          "preview_affected_rows": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Preview Affected Rows"
-          },
-          "previewable": {
-            "title": "Previewable",
+          "full": {
+            "default": false,
+            "title": "Full",
             "type": "boolean"
+          }
+        },
+        "title": "RunInput",
+        "type": "object"
+      },
+      "RunList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/datafoundation__connect__master_sync__routes__RunOut"
+            },
+            "title": "Items",
+            "type": "array"
           },
-          "requested_by": {
-            "$ref": "#/components/schemas/Member"
-          },
-          "response_excerpt": {
-            "title": "Response Excerpt",
-            "type": "string"
-          },
-          "started_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Started At"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "trial": {
-            "title": "Trial",
-            "type": "boolean"
-          },
-          "turn_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Turn Id"
+          "total": {
+            "title": "Total",
+            "type": "integer"
           }
         },
         "required": [
-          "id",
-          "action",
-          "channel",
-          "requested_by",
-          "confirmed_by",
-          "external_ref",
-          "params_masked",
-          "turn_id",
-          "trial",
-          "status",
-          "previewable",
-          "preview_affected_rows",
-          "affected_rows",
-          "http_status",
-          "response_excerpt",
-          "error",
-          "created_at",
-          "expires_at",
-          "started_at",
-          "finished_at"
+          "items",
+          "total"
         ],
-        "title": "RunOut",
+        "title": "RunList",
         "type": "object"
       },
       "RunsOut": {
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/RunOut"
+              "$ref": "#/components/schemas/datafoundation__actions__routes__RunOut"
             },
             "title": "Items",
             "type": "array"
@@ -5407,6 +7243,46 @@
           }
         },
         "title": "SavedTest",
+        "type": "object"
+      },
+      "ScheduleBody": {
+        "additionalProperties": false,
+        "properties": {
+          "cron": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cron"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "type": {
+            "enum": [
+              "manual",
+              "cron"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "ScheduleBody",
         "type": "object"
       },
       "SearchItem": {
@@ -6068,6 +7944,32 @@
         "title": "SummaryOut",
         "type": "object"
       },
+      "Target": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ],
+        "title": "Target",
+        "type": "object"
+      },
       "TargetView": {
         "properties": {
           "id": {
@@ -6136,6 +8038,92 @@
           "checked_at"
         ],
         "title": "TestOut",
+        "type": "object"
+      },
+      "TransformBody": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Columns"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
+          },
+          "kind": {
+            "enum": [
+              "trim",
+              "upper",
+              "lower",
+              "parse_number",
+              "parse_date",
+              "timezone",
+              "split",
+              "value_map",
+              "concat"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Map"
+          },
+          "separator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Separator"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "TransformBody",
         "type": "object"
       },
       "TreeDataset": {
@@ -6436,6 +8424,163 @@
         "title": "UploadResponse",
         "type": "object"
       },
+      "UsageView": {
+        "properties": {
+          "file_bytes_used": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Bytes Used"
+          },
+          "file_quota_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Quota Bytes"
+          },
+          "file_usage_source": {
+            "const": "tenant_metadata",
+            "default": "tenant_metadata",
+            "title": "File Usage Source",
+            "type": "string"
+          },
+          "lake_bytes_used": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lake Bytes Used"
+          },
+          "lake_enabled": {
+            "title": "Lake Enabled",
+            "type": "boolean"
+          },
+          "lake_quota_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lake Quota Bytes"
+          },
+          "lake_table_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lake Table Count"
+          },
+          "lake_table_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lake Table Limit"
+          },
+          "usage_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Updated At"
+          }
+        },
+        "required": [
+          "lake_enabled",
+          "lake_bytes_used",
+          "lake_quota_bytes",
+          "lake_table_count",
+          "lake_table_limit",
+          "file_bytes_used",
+          "file_quota_bytes",
+          "usage_updated_at"
+        ],
+        "title": "UsageView",
+        "type": "object"
+      },
+      "UserUsage": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "input_tokens",
+          "output_tokens",
+          "used",
+          "calls",
+          "user_id",
+          "name"
+        ],
+        "title": "UserUsage",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -6493,6 +8638,184 @@
         "title": "ValuesInput",
         "type": "object"
       },
+      "datafoundation__actions__routes__RunOut": {
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ActionRef"
+          },
+          "affected_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Affected Rows"
+          },
+          "channel": {
+            "enum": [
+              "web",
+              "agent"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "confirmed_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Member"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "external_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Ref"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "params_masked": {
+            "additionalProperties": true,
+            "title": "Params Masked",
+            "type": "object"
+          },
+          "preview_affected_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Affected Rows"
+          },
+          "previewable": {
+            "title": "Previewable",
+            "type": "boolean"
+          },
+          "requested_by": {
+            "$ref": "#/components/schemas/Member"
+          },
+          "response_excerpt": {
+            "title": "Response Excerpt",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "trial": {
+            "title": "Trial",
+            "type": "boolean"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "channel",
+          "requested_by",
+          "confirmed_by",
+          "external_ref",
+          "params_masked",
+          "turn_id",
+          "trial",
+          "status",
+          "previewable",
+          "preview_affected_rows",
+          "affected_rows",
+          "http_status",
+          "response_excerpt",
+          "error",
+          "created_at",
+          "expires_at",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "RunOut",
+        "type": "object"
+      },
       "datafoundation__connect__http__dataset_routes__SourceOut": {
         "properties": {
           "id": {
@@ -6520,6 +8843,181 @@
           "lifecycle"
         ],
         "title": "SourceOut",
+        "type": "object"
+      },
+      "datafoundation__connect__master_sync__routes__RunOut": {
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "duplicate_rows": {
+            "title": "Duplicate Rows",
+            "type": "integer"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "error_message": {
+            "title": "Error Message",
+            "type": "string"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "full_reconcile": {
+            "title": "Full Reconcile",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "invalid_rows": {
+            "title": "Invalid Rows",
+            "type": "integer"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "marked_deleted": {
+            "title": "Marked Deleted",
+            "type": "integer"
+          },
+          "master_sync_id": {
+            "format": "uuid",
+            "title": "Master Sync Id",
+            "type": "string"
+          },
+          "missing_in_source": {
+            "title": "Missing In Source",
+            "type": "integer"
+          },
+          "problems_count": {
+            "title": "Problems Count",
+            "type": "integer"
+          },
+          "requested_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          },
+          "source_rows": {
+            "title": "Source Rows",
+            "type": "integer"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "canceled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trigger": {
+            "enum": [
+              "schedule",
+              "manual",
+              "retry"
+            ],
+            "title": "Trigger",
+            "type": "string"
+          },
+          "unchanged_by_target": {
+            "title": "Unchanged By Target",
+            "type": "integer"
+          },
+          "unchanged_skipped": {
+            "title": "Unchanged Skipped",
+            "type": "integer"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "master_sync_id",
+          "trigger",
+          "full_reconcile",
+          "status",
+          "source_rows",
+          "invalid_rows",
+          "duplicate_rows",
+          "unchanged_skipped",
+          "sent",
+          "created",
+          "updated",
+          "unchanged_by_target",
+          "failed",
+          "missing_in_source",
+          "marked_deleted",
+          "problems_count",
+          "job_id",
+          "requested_by",
+          "started_at",
+          "finished_at",
+          "created_at",
+          "error_code",
+          "error_message"
+        ],
+        "title": "RunOut",
         "type": "object"
       },
       "datafoundation__connect__source_projection__SourceOut": {
@@ -6840,7 +9338,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunOut"
+                  "$ref": "#/components/schemas/datafoundation__actions__routes__RunOut"
                 }
               }
             },
@@ -6880,7 +9378,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunOut"
+                  "$ref": "#/components/schemas/datafoundation__actions__routes__RunOut"
                 }
               }
             },
@@ -6930,7 +9428,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunOut"
+                  "$ref": "#/components/schemas/datafoundation__actions__routes__RunOut"
                 }
               }
             },
@@ -7370,6 +9868,109 @@
         "summary": "Get Draft"
       }
     },
+    "/api/v1/ai/settings": {
+      "get": {
+        "operationId": "get_settings_api_v1_ai_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSettingsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Settings",
+        "tags": [
+          "ai-settings"
+        ]
+      },
+      "put": {
+        "operationId": "put_settings_api_v1_ai_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiSettingsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSettingsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Settings",
+        "tags": [
+          "ai-settings"
+        ]
+      }
+    },
+    "/api/v1/ai/usage": {
+      "get": {
+        "operationId": "get_usage_api_v1_ai_usage_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": "30",
+              "title": "Days",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiUsageView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Usage",
+        "tags": [
+          "ai-settings"
+        ]
+      }
+    },
     "/api/v1/audit/access": {
       "get": {
         "operationId": "access_list_api_v1_audit_access_get",
@@ -7652,6 +10253,59 @@
           }
         },
         "summary": "Access Detail"
+      }
+    },
+    "/api/v1/audit/exports": {
+      "post": {
+        "operationId": "export_audit_api_v1_audit_exports_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "access": "#/components/schemas/AccessExport",
+                    "operations": "#/components/schemas/OperationExport"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AccessExport"
+                  },
+                  {
+                    "$ref": "#/components/schemas/OperationExport"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Audit"
       }
     },
     "/api/v1/audit/integrity": {
@@ -8349,6 +11003,47 @@
       }
     },
     "/api/v1/datasets/{id}": {
+      "delete": {
+        "operationId": "delete_dataset_api_v1_datasets__id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetDeleteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Dataset"
+      },
       "get": {
         "operationId": "get_dataset_api_v1_datasets__id__get",
         "parameters": [
@@ -8517,12 +11212,37 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DirectRefreshBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DatasetOut"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/DatasetOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DirectRefreshOut"
+                    }
+                  ],
+                  "title": "Response Refresh Dataset Api V1 Datasets  Id  Refresh Post"
                 }
               }
             },
@@ -9304,6 +12024,631 @@
         ]
       }
     },
+    "/api/v1/jobs": {
+      "get": {
+        "operationId": "jobs_api_v1_jobs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Mine",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobsPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Jobs"
+      }
+    },
+    "/api/v1/jobs/{id}": {
+      "get": {
+        "operationId": "job_detail_api_v1_jobs__id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Job Detail"
+      }
+    },
+    "/api/v1/jobs/{id}/cancel": {
+      "post": {
+        "operationId": "cancel_job_api_v1_jobs__id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Job"
+      }
+    },
+    "/api/v1/master-syncs": {
+      "get": {
+        "operationId": "master_sync_list_api_v1_master_syncs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasterSyncList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Master Sync List",
+        "tags": [
+          "master-sync"
+        ]
+      },
+      "post": {
+        "operationId": "master_sync_create_api_v1_master_syncs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MasterSyncInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasterSyncOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Master Sync Create",
+        "tags": [
+          "master-sync"
+        ]
+      }
+    },
+    "/api/v1/master-syncs/{mapping_id}": {
+      "delete": {
+        "operationId": "master_sync_delete_api_v1_master_syncs__mapping_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mapping_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Mapping Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Master Sync Delete",
+        "tags": [
+          "master-sync"
+        ]
+      },
+      "get": {
+        "operationId": "master_sync_get_api_v1_master_syncs__mapping_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mapping_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Mapping Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasterSyncOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Master Sync Get",
+        "tags": [
+          "master-sync"
+        ]
+      },
+      "put": {
+        "operationId": "master_sync_update_api_v1_master_syncs__mapping_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mapping_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Mapping Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MasterSyncInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasterSyncOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Master Sync Update",
+        "tags": [
+          "master-sync"
+        ]
+      }
+    },
+    "/api/v1/master-syncs/{mapping_id}/run": {
+      "post": {
+        "operationId": "master_sync_run_api_v1_master_syncs__mapping_id__run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mapping_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Mapping Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunCreatedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Master Sync Run",
+        "tags": [
+          "master-sync"
+        ]
+      }
+    },
+    "/api/v1/master-syncs/{mapping_id}/runs": {
+      "get": {
+        "operationId": "master_sync_runs_api_v1_master_syncs__mapping_id__runs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mapping_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Mapping Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Master Sync Runs",
+        "tags": [
+          "master-sync"
+        ]
+      }
+    },
+    "/api/v1/master-syncs/{mapping_id}/runs/{run_id}/problems.csv": {
+      "get": {
+        "operationId": "master_sync_problems_api_v1_master_syncs__mapping_id__runs__run_id__problems_csv_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mapping_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Mapping Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Master Sync Problems",
+        "tags": [
+          "master-sync"
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
         "operationId": "get_me_api_v1_me_get",
@@ -9434,6 +12779,101 @@
         "tags": [
           "policy"
         ]
+      }
+    },
+    "/api/v1/notifications": {
+      "get": {
+        "operationId": "notifications_api_v1_notifications_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "unread",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Unread",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationsPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Notifications"
+      }
+    },
+    "/api/v1/notifications/read": {
+      "post": {
+        "operationId": "mark_read_api_v1_notifications_read_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Read"
       }
     },
     "/api/v1/permission-catalog": {
@@ -9625,6 +13065,78 @@
           }
         },
         "summary": "Cancel Query"
+      }
+    },
+    "/api/v1/settings/limits": {
+      "get": {
+        "operationId": "get_limits_api_v1_settings_limits_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Limits"
+      },
+      "put": {
+        "operationId": "put_limits_api_v1_settings_limits_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LimitInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Limits"
+      }
+    },
+    "/api/v1/settings/usage": {
+      "get": {
+        "operationId": "usage_api_v1_settings_usage_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Usage"
       }
     },
     "/api/v1/sources": {
@@ -10420,6 +13932,24 @@
           }
         },
         "summary": "Test Saved Source"
+      }
+    },
+    "/api/v1/system/connection": {
+      "get": {
+        "operationId": "connection_api_v1_system_connection_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Connection"
       }
     },
     "/api/v1/user-attributes": {

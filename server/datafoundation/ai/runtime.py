@@ -42,10 +42,10 @@ async def catalog_available(db: Database, settings: Settings) -> bool:
                SELECT 1 FROM df.df_worker_heartbeats
                 WHERE beat_at>clock_timestamp()-interval '90 seconds'
                   AND ((role='worker'
-                    AND split_part(worker_id,':',3) ~ '^(export-)?catalog-[0-9a-f]{8}$')
+                    AND split_part(worker_id,':',3) ~ '^(export-(audit-)?)?catalog-[0-9a-f]{8}$')
                   OR ($1 AND role='embedded'
                     AND split_part(worker_id,':',3)
-                        ~ '^(embedded-export-)?catalog-[0-9a-f]{8}$')))""",
+                        ~ '^(embedded-export-(audit-)?)?catalog-[0-9a-f]{8}$')))""",
             bool(settings.jobs_embedded),
         )
     return available is True

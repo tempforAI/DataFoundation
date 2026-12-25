@@ -184,3 +184,46 @@ async def test_current_complete_proves_missing_even_after_partial_previous() -> 
         for sql, _ in memory.calls
         if not sql.startswith("SELECT")
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.security
+@pytest.mark.req("06:C-08")
+async def test_confirmed_native_identity_replacement_retires_but_unknown_does_not() -> None:
+    from datafoundation.connect.native_identity import DatabaseIdentity, RelationIdentity
+
+    memory = Memory()
+    memory.previous = {}
+    identity = RelationIdentity(DatabaseIdentity("123", 42), 5).bind(1)
+    changed = RelationIdentity(DatabaseIdentity("123", 42), 6).bind(1)
+    memory.datasets[0]["bound_native"] = identity.json()
+    unchanged = {"complete": True, "tables_removed": [], "columns_changed": []}
+    current = {
+        ("public", "orders"): frozenset({"old_private", "raw_internal"}),
+        ("public", "other"): frozenset({"id"}),
+    }
+    await drift.mark_drift(
+        cast(Tx, memory),
+        TENANT,
+        SOURCE,
+        BATCH,
+        unchanged,
+        current=current,
+        current_identity={("public", "orders"): None},
+    )
+    assert not any(sql.startswith("UPDATE") for sql, _ in memory.calls)
+    memory.calls.clear()
+    await drift.mark_drift(
+        cast(Tx, memory),
+        TENANT,
+        SOURCE,
+        BATCH,
+        unchanged,
+        current=current,
+        current_identity={("public", "orders"): changed},
+    )
+    removed = next(args for sql, args in memory.calls if "UPDATE df.dataset_columns" in sql)
+    assert set(removed[2]) == {DROP, TYPE}
+    details = json.loads(next(args[2] for sql, args in memory.calls if "UPDATE df.datasets" in sql))
+    assert details["native_identity_changed"]
+    assert "system_identifier" not in details and "relation_oid" not in details

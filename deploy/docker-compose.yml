@@ -206,6 +206,7 @@ services:
       - DF_DB_ADMIN_URL=${DF_DB_ADMIN_URL:-postgresql://df_owner:${DF_PG_OWNER_PASSWORD:-}@df-postgres:5432/df}
       - DF_MASTER_KEY
       - DF_MASTER_KEY_PREVIOUS
+      - DF_CALLBACK_URL
       - DF_ZENS_CA_FILE
       - DF_LOG_LEVEL
       - DF_DB_POOL_SIZE

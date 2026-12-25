@@ -54,7 +54,10 @@ class MasterRecordClient:
 
     async def ontology(self) -> dict[str, Any]:
         token = await self._token("ontology.read")
-        return await self._client.request(Endpoint.ONTOLOGY, bearer=token)
+        result = await self._client.request(Endpoint.ONTOLOGY, bearer=token)
+        if self._guard is not None:
+            await self._guard()
+        return result
 
     async def upsert(
         self,
@@ -75,7 +78,7 @@ class MasterRecordClient:
         ):
             raise BridgeError("invalid_request")
         token = await self._token("records.write")
-        return await self._client.request(
+        result = await self._client.request(
             Endpoint.RECORD_UPSERT,
             bearer=token,
             object_key=object_key,
@@ -85,3 +88,6 @@ class MasterRecordClient:
                 "dry_run": dry_run,
             },
         )
+        if self._guard is not None:
+            await self._guard()
+        return result

@@ -29,8 +29,9 @@ def test_export_real_worker_registration_requires_worst_case_budget(tmp_path: Pa
     worker_id = register_shared_export_worker(
         registry, settings, tmp_path, container_limit_mib=2048
     )
-    assert worker_id.split(":")[-1].startswith("export-")
+    assert worker_id.split(":")[-1].startswith("export-audit-")
     assert registry.get("export_run") is not None
+    assert registry.get("audit_export_run") is not None
     for insufficient in ("768MiB", "512MiB"):
         limited = load_settings(
             base_env(
@@ -86,8 +87,9 @@ def test_embedded_registration_requires_actual_server_cache_and_config(tmp_path:
             register_embedded_export_runtime(unknown, server, service)
         valid = Registry()
         marker = register_embedded_export_runtime(valid, server, service)
-        assert marker.split(":")[-1].startswith("embedded-export-")
+        assert marker.split(":")[-1].startswith("embedded-export-audit-")
         assert valid.get("export_run") is not None
+        assert valid.get("audit_export_run") is not None
         assert cache.live_instances == 0  # registration allocates no native instance
     finally:
         assert runtime.close()

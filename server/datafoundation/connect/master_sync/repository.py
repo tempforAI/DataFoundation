@@ -42,14 +42,19 @@ async def _lease_in_tx(tx: Tx, job_id: UUID, lease: LeaseProof | None) -> None:
             raise LeaseLost(str(job_id))
 
 
-async def load_known(db: Database, tenant: UUID, mapping_id: UUID) -> dict[bytes, KnownState]:
+async def load_known(
+    db: Database, tenant: UUID, mapping_id: UUID, *, limit: int = 1_000_000
+) -> dict[bytes, KnownState]:
+    if type(limit) is not int or not 1 <= limit <= 1_000_000:
+        raise MappingError("source_too_large")
     async with db.in_tenant(tenant) as tx:
         rows = await tx.fetch(
             """SELECT identity_digest,payload_digest,marked_deleted FROM df.master_sync_state
-               WHERE master_sync_id=$1""",
+               WHERE master_sync_id=$1 LIMIT $2""",
             mapping_id,
+            limit + 1,
         )
-    if len(rows) > 1_000_000:
+    if len(rows) > limit:
         raise MappingError("source_too_large")
     return {
         bytes(row["identity_digest"]): KnownState(

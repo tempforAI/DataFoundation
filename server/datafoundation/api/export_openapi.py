@@ -22,7 +22,8 @@ from fastapi.openapi.utils import get_openapi
 
 from datafoundation.actions import routes as actions_routes
 from datafoundation.ai import catalog_routes, connect_routes
-from datafoundation.api import audit_routes, me, queries
+from datafoundation.ai import settings_routes as ai_settings_routes
+from datafoundation.api import audit_routes, me, queries, settings_routes, work_routes
 from datafoundation.connect import catalog_routes as catalog_pages
 from datafoundation.connect import (
     discovery_routes,
@@ -32,6 +33,7 @@ from datafoundation.connect import (
 )
 from datafoundation.connect.files import routes as file_routes
 from datafoundation.connect.http import dataset_routes
+from datafoundation.connect.master_sync.routes import create_master_router
 from datafoundation.gateway.exports import routes as export_routes
 from datafoundation.policy import routes as policy_routes
 
@@ -57,6 +59,10 @@ PAGE_ROUTERS: tuple[APIRouter, ...] = (
     catalog_routes.router,
     catalog_pages.router,
     audit_routes.router,
+    work_routes.router,
+    settings_routes.router,
+    ai_settings_routes.router,
+    create_master_router(),
 )
 
 

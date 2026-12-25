@@ -406,3 +406,32 @@ async def test_callback_caller_and_cancel_installation_recording(
         await service.cancel_installation(TENANT, uuid4(), uuid4(), agent.id, "bad")
     with pytest.raises(ActionFailure):
         await service.status(TENANT, uuid4())
+
+
+@pytest.mark.asyncio
+async def test_production_target_recheck_on_reuse_confirm_and_worker(
+    svc: tuple[Actions, MemoryTx, Backend], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, tx, backend = svc
+    stale = False
+    calls: list[str] = []
+
+    async def validate_target(*args: Any) -> None:
+        calls.append("checked")
+        if stale:
+            raise ActionFailure("action_changed")
+
+    monkeypatch.setattr(backend, "validate_target", validate_target, raising=False)
+    first = await service.propose(CALLER, ACTION, {"x": "first"})
+    assert (await service.propose(CALLER, ACTION, {"x": "first"})).reused
+    stale = True
+    with pytest.raises(ActionFailure, match="action_changed"):
+        await service.propose(CALLER, ACTION, {"x": "first"})
+    rejected = await service.confirm(CALLER, first.id, confirm_irreversible=True)
+    assert rejected.status == "failed" and rejected.code == "action_changed"
+    stale = False
+    second = await service.propose(CALLER, ACTION, {"x": "second"})
+    assert (await service.confirm(CALLER, second.id, confirm_irreversible=True)).status == "running"
+    stale = True
+    assert await service.execute_job(context(tx, second.id)) == {"status": "failed"}
+    assert not backend.execute_count and len(calls) >= 5

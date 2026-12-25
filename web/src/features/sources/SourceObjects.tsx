@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Input, Modal, Pagination, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Input, Modal, Pagination, Select, Space, Table, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -19,7 +19,7 @@ export function SourceObjects({source,manages}:{source:Source;manages:boolean}):
   const [page,setPage]=useState(1);
   const [selected,setSelected]=useState<ObjectRow|null>(null);
   const [details,setDetails]=useState<ObjectRow|null>(null);
-  const [registration,setRegistration]=useState<{row:ObjectRow;version:number;label:string;description:string}|null>(null);
+  const [registration,setRegistration]=useState<{row:ObjectRow;version:number;label:string;description:string;hidden:string[]}|null>(null);
   const [registering,setRegistering]=useState(false);
   const [registerError,setRegisterError]=useState<unknown>(null);
   const canRegister=manages&&me.features.includes('df.dataset.manage')&&source.lifecycle==='enabled'&&source.connectivity.status==='ok'&&!source.connectivity.needs_retest;
@@ -29,7 +29,7 @@ export function SourceObjects({source,manages}:{source:Source;manages:boolean}):
     try{
       const created=await request<components['schemas']['RegisteredDataset']>('POST','/datasets',{body:{
         source_id:source.id,method:'table',source_config_version:registration.version,object_id:registration.row.id,
-        label:registration.label,description:registration.description,
+        label:registration.label,description:registration.description,hidden_columns:registration.hidden,
       }});
       setRegistration(null);void navigate('/datasets/'+encodeURIComponent(created.id));
     }catch(err){setRegisterError(err);}finally{setRegistering(false);}
@@ -51,7 +51,7 @@ export function SourceObjects({source,manages}:{source:Source;manages:boolean}):
             {title:'操作',render:(_,row)=><Space wrap>
               <Button size="small" onClick={()=>setDetails(row)}>字段</Button>
               {manages&&row.object_kind==='table'&&<Button size="small" onClick={()=>setSelected(row)}>查看样本</Button>}
-              {canRegister&&row.object_kind==='table'&&!row.registered_dataset_id&&<Button size="small" onClick={()=>{setRegisterError(null);setRegistration({row,version:source.config_version,label:'',description:''});}}>登记数据集</Button>}
+              {canRegister&&row.object_kind==='table'&&!row.registered_dataset_id&&<Button size="small" onClick={()=>{setRegisterError(null);setRegistration({row,version:source.config_version,label:'',description:'',hidden:[]});}}>登记数据集</Button>}
               {row.registered_dataset_id&&<Link to={'/datasets/'+encodeURIComponent(row.registered_dataset_id)}>数据集</Link>}
             </Space>}
           ]}/>
@@ -65,6 +65,13 @@ export function SourceObjects({source,manages}:{source:Source;manages:boolean}):
         <Typography.Text>{registration.row.schema_name}.{registration.row.object_name}</Typography.Text>
         <label>显示名称（可选）<Input value={registration.label} maxLength={50} onChange={e=>setRegistration({...registration,label:e.target.value})}/></label>
         <label>说明（可选）<Input.TextArea value={registration.description} maxLength={1000} onChange={e=>setRegistration({...registration,description:e.target.value})}/></label>
+        <Typography.Text>发现的主键：{registration.row.primary_key.length?registration.row.primary_key.join('、'):'未发现主键'}</Typography.Text>
+        {Boolean(registration.row.columns?.length)&&<label>明确不登记的字段（可选）
+          <Select<string[]> mode="multiple" value={registration.hidden} options={(registration.row.columns??[]).map(c=>({value:c.name,label:c.name}))}
+            aria-label="明确不登记的字段" style={{width:'100%'}} onChange={values=>setRegistration({...registration,hidden:values})}/>
+          <Typography.Text type="secondary">排除后不会因后续发现而自动恢复。系统、未知或不允许的字段也由服务端独立排除。</Typography.Text>
+        </label>}
+
       </Space>}
       {registerError!==null&&<RequestError error={registerError}/>}
     </Modal>

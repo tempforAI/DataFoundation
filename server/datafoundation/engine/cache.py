@@ -16,11 +16,15 @@ import threading
 import time
 from dataclasses import dataclass, field
 from types import TracebackType
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import duckdb
 
-from .factory import EngineUnavailable, SnapshotSpec, open_locked_snapshot
+from .factory import EngineCleanupFailed, EngineUnavailable, SnapshotSpec, open_locked_snapshot
+
+if TYPE_CHECKING:
+    from datafoundation.connect.postgres_attach import PreparedPostgres
 
 _LOG = logging.getLogger(__name__)
 
@@ -162,7 +166,19 @@ class QueryLease:
 
 
 class InstanceCache:
-    def __init__(self, limits: CacheLimits) -> None:
+    def __init__(
+        self, limits: CacheLimits, *, postgres_mount: PreparedPostgres | None = None
+    ) -> None:
+        if postgres_mount is not None and (
+            limits.memory_budget_mib != 512
+            or limits.max_instances != 1
+            or limits.tenant_concurrency != 1
+        ):
+            raise ValueError("invalid one-use engine cache")
+        self._one_use = postgres_mount is not None
+        self.guarded_source = postgres_mount is not None and postgres_mount.guard is not None
+        self._mount = postgres_mount
+        self._started = False
         self.limits = limits
         self._pid = os.getpid()
         self._condition = threading.Condition()
@@ -378,7 +394,21 @@ class InstanceCache:
     def _build(self, entry: _Entry) -> None:
         connection: duckdb.DuckDBPyConnection | None = None
         try:
-            connection = open_locked_snapshot(entry.spec)
+            if self._one_use:
+                with self._condition:
+                    mount, self._mount = self._mount, None
+                if mount is None:
+                    raise EngineUnavailable("one-use mount unavailable")
+                try:
+                    connection = open_locked_snapshot(entry.spec, postgres_mount=mount)
+                finally:
+                    mount.discard()
+            else:
+                connection = open_locked_snapshot(entry.spec)
+        except EngineCleanupFailed:
+            with self._condition:
+                entry.close_failed = True
+            _LOG.warning("engine initialization cleanup failed")
         except Exception:
             _LOG.warning("engine instance initialization failed")
         with self._condition:
@@ -397,6 +427,9 @@ class InstanceCache:
             self._condition.notify_all()
 
     def _start_locked(self, spec: SnapshotSpec, generation: int, now: float) -> _Entry:
+        if self._one_use and self._started:
+            raise EngineUnavailable("one-use engine already started")
+        self._started = True
         entry = _Entry(spec, generation, now, now)
         self._entries.add(entry)
         try:
@@ -405,6 +438,9 @@ class InstanceCache:
             ).start()
         except Exception:
             self._entries.discard(entry)
+            if self._mount is not None:
+                self._mount.discard()
+                self._mount = None
             self._condition.notify_all()
             raise EngineUnavailable("engine creation could not start") from None
         return entry
@@ -589,6 +625,9 @@ class InstanceCache:
         deadline = time.monotonic() + timeout_s
         with self._condition:
             self._closed = True
+            if self._mount is not None:
+                self._mount.discard()
+                self._mount = None
             now = time.monotonic()
             for entry in self._entries:
                 self._retire_locked(entry, now)

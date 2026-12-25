@@ -60,6 +60,8 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
         container_memory_mib,
         create_query_assembly,
     )
+    from datafoundation.gateway.result_cleanup import cleanup_expired_results
+    from datafoundation.operational_metrics import publish_metrics
     from datafoundation.startup import EXTENSION_DIR
 
     booted = await boot(env, Role.SERVER)
@@ -69,6 +71,8 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
     embedded: asyncio.Task[None] | None = None
     bridge: BridgeRuntime | None = None
     bridge_task: asyncio.Task[None] | None = None
+    result_cleanup: asyncio.Task[None] | None = None
+    metrics_task: asyncio.Task[None] | None = None
     queries: QueryAssembly | None = None
     try:
         try:
@@ -85,6 +89,9 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
                 EXTENSION_DIR,
                 container_limit_mib=container_memory_mib(),
                 reserve_api_projection=True,
+                # Runtime reserves another real 512 MiB only in single mode
+                # with measured cgroup capacity and remaining file cache budget.
+                reserve_federated=True,
             )
         except EngineUnavailable:
             raise StartupFailed(EXIT_CONFIG, ["query_engine_budget_unavailable"]) from None
@@ -117,12 +124,41 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
         embedded = start_embedded(booted, stop, queries.service)
         server = uvicorn.Server(config)
         bridge = BridgeRuntime(booted.db, booted.settings, app, paired)
+        if booted.settings.tier == 1:
+            from datafoundation.connect.master_sync.admission import FileAdmissionReader
+            from datafoundation.connect.master_sync.coordinator import MasterSyncCoordinator
+            from datafoundation.connect.master_sync.runtime import master_available
+            from datafoundation.connect.master_sync.target import target_factory
+
+            admission = FileAdmissionReader(Path(booted.settings.data_dir))
+            app.state.master_sync_coordinator = MasterSyncCoordinator(
+                booted.db,
+                target_factory(bridge.master_target),
+                admission,
+                admission=admission,
+                min_interval=int(booted.settings.values["DF_SCHEDULE_MIN_INTERVAL_SECONDS"]),
+            )
+
+            async def master_ready() -> bool:
+                return await master_available(booted.db, booted.settings)
+
+            app.state.master_sync_available = master_ready
         if paired is not None:
             bridge.include_verified_protocol(paired)
         bridge_task = asyncio.create_task(bridge.run(stop, lambda: server.started))
+        result_cleanup = asyncio.create_task(cleanup_expired_results(booted.db, stop))
+        metrics_task = asyncio.create_task(
+            publish_metrics(
+                booted.db, booted.settings, Path(booted.settings.data_dir), stop, readiness
+            )
+        )
         await server.serve()
     finally:
         stop.set()
+        if result_cleanup is not None:
+            await asyncio.gather(result_cleanup, return_exceptions=True)
+        if metrics_task is not None:
+            await asyncio.gather(metrics_task, return_exceptions=True)
         if embedded is not None:
             await asyncio.gather(embedded, return_exceptions=True)
         try:
@@ -205,6 +241,7 @@ def clear_worker_tmp(data_root: Path) -> None:
 async def run_worker(booted: Booted, stop: asyncio.Event) -> None:
     """`df-worker` 主循环:任务运行时(认领全部种类、心跳行、维护排程,08 §8.6、14 §8.1)。"""
     from datafoundation.ai.runtime import mark_catalog
+    from datafoundation.connect.master_sync.runtime import register_shared_master_worker
     from datafoundation.engine.factory import EngineUnavailable
     from datafoundation.gateway.assembly import container_memory_mib
     from datafoundation.gateway.exports.runtime import register_shared_export_worker
@@ -215,17 +252,26 @@ async def run_worker(booted: Booted, stop: asyncio.Event) -> None:
     worker_id: str | None = None
     if booted.settings.tier == 1:
         try:
-            worker_id = register_shared_export_worker(
-                registry,
-                booted.settings,
-                EXTENSION_DIR,
-                container_limit_mib=container_memory_mib(),
+            # Only the proved combined registry returns the master marker.
+            # Unknown cgroup limits or an insufficient budget must never
+            # advertise master work. Do not reuse a partially built registry.
+            worker_id = register_shared_master_worker(
+                registry, booted.db, booted.settings, EXTENSION_DIR
             )
         except EngineUnavailable:
-            # File workers and export workers share the same actual memory
-            # budget. Do not advertise any worker if it cannot be honored.
-            raise StartupFailed(EXIT_CONFIG, ["worker_engine_budget_unavailable"]) from None
-    worker_id = mark_catalog(worker_id or new_worker_id(), registry)
+            registry = build_registry(booted.settings, db=booted.db)
+            try:
+                worker_id = register_shared_export_worker(
+                    registry,
+                    booted.settings,
+                    EXTENSION_DIR,
+                    container_limit_mib=container_memory_mib(),
+                )
+            except EngineUnavailable:
+                raise StartupFailed(EXIT_CONFIG, ["worker_engine_budget_unavailable"]) from None
+            worker_id = mark_catalog(worker_id, registry)
+    else:
+        worker_id = mark_catalog(new_worker_id(), registry)
     runtime = Runtime(
         booted.db,
         booted.settings,
@@ -235,7 +281,16 @@ async def run_worker(booted: Booted, stop: asyncio.Event) -> None:
         registry=registry,
         worker_id=worker_id,
     )
-    await runtime.run(stop)
+    from datafoundation.operational_metrics import publish_metrics
+
+    metrics_task = asyncio.create_task(
+        publish_metrics(booted.db, booted.settings, Path(booted.settings.data_dir), stop)
+    )
+    try:
+        await runtime.run(stop)
+    finally:
+        stop.set()
+        await asyncio.gather(metrics_task, return_exceptions=True)
 
 
 async def _worker(env: Mapping[str, str]) -> None:

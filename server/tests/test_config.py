@@ -137,3 +137,13 @@ def test_selfcheck_4_zens_url_equals_db_address() -> None:
     )
     assert not zens_url_is_db(base_env())
     assert not zens_url_is_db(base_env(DF_ZENS_URL="https://db.invalid"))  # 443 ≠ 5432
+
+
+def test_worker_callback_url_uses_same_explicit_pairing_origin() -> None:
+    env = base_env(DF_CALLBACK_URL="http://10.0.0.8:8700")
+    assert load_settings(env, Role.SERVER).callback_url == "http://10.0.0.8:8700"
+    assert load_settings(env, Role.WORKER).callback_url == "http://10.0.0.8:8700"
+    assert load_settings(base_env(), Role.WORKER).callback_url == "https://df.example.test"
+    assert Problem("DF_CALLBACK_URL", "invalid") in problems(
+        base_env(DF_CALLBACK_URL="http://example.test/path"), Role.WORKER
+    )

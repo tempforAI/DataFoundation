@@ -1,0 +1,12 @@
+import { cleanup,render,screen,fireEvent,waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach,beforeEach,expect,it,vi } from 'vitest';
+import type * as ClientModule from '../../api/client';
+import type { RequestOptions } from '../../api/client';
+import { Notifications } from './Notifications';
+const fake=vi.hoisted(()=>({request:vi.fn<(method:string,path:string,options?:RequestOptions)=>Promise<unknown>>()}));
+vi.mock('../../api/client',async()=>({...await vi.importActual<typeof ClientModule>('../../api/client'),request:fake.request}));
+vi.mock('../../app/session',()=>({useSession:()=>({me:{timezone:'UTC'}})}));
+beforeEach(()=>{fake.request.mockReset();vi.stubGlobal('matchMedia',vi.fn(()=>({matches:false,addListener:vi.fn(),removeListener:vi.fn(),addEventListener:vi.fn(),removeEventListener:vi.fn(),dispatchEvent:vi.fn()})));});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+it('reads only visible notification UUIDs and does not follow invalid arbitrary links',async()=>{const id='00000000-0000-4000-8000-000000000001';let read=false;fake.request.mockImplementation(async(method)=>{if(method==='POST'){read=true;return undefined;}return {items:[{id,kind:'system',title:'消息',body:'正文',link:'//evil.invalid',ref:{type:'',id:''},read,created_at:'2026-12-24T00:00:00Z'}],total:1,unread_count:read?0:1};});render(<MemoryRouter><Notifications/></MemoryRouter>);expect(await screen.findByText('未读 1')).toBeTruthy();expect(screen.queryByText('查看对象')).toBeNull();fireEvent.click(screen.getByRole('button',{name:'标为已读'}));await waitFor(()=>expect(fake.request).toHaveBeenCalledWith('POST','/notifications/read',{body:{ids:[id]}}));expect(await screen.findByText('未读 0')).toBeTruthy();});

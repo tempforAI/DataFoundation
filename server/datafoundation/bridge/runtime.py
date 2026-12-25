@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+import logging
 import ssl
 import time
 from collections.abc import Callable
@@ -10,10 +13,12 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from uuid import UUID
 
+import httpx
 from fastapi import FastAPI
 
 from datafoundation.api.routes import validate_registry
 from datafoundation.bridge.client import BridgeError, ZensClient
+from datafoundation.bridge.current_pair import current_pair_scope
 from datafoundation.bridge.master_sync_sender import MasterRecordClient
 from datafoundation.bridge.org_snapshot import SnapshotError, fetch_snapshot, publish_snapshot
 from datafoundation.bridge.paired_sso import PairedSso, PairedSsoError, load_paired_sso
@@ -28,6 +33,7 @@ from datafoundation.bridge.protocol import create_protocol_router
 from datafoundation.bridge.service_tokens import ServiceTokenCache
 from datafoundation.bridge.sso_routes import create_sso_router
 from datafoundation.bridge.tokens import Unauthorized
+from datafoundation.bridge.tools.service import Tools
 from datafoundation.bridge.visible import VisibleError, list_visible
 from datafoundation.clock import SYSTEM_CLOCK
 from datafoundation.config import Settings
@@ -39,6 +45,10 @@ from datafoundation.tenancy.provision import (
     resume_tenant,
     suspend_tenant,
 )
+
+log = logging.getLogger(__name__)
+_CATALOG_NOTICE_BUDGET = 8
+_CATALOG_NOTICE_RETRY_SECONDS = 300.0
 
 
 def _belongs_to_tenant(key: VisibleKey, *, tenant: UUID) -> bool:
@@ -112,6 +122,11 @@ class BridgeRuntime:
         self._global_backoff_until = 0.0
         self._manifest_done = False
         self._refresh_lock = asyncio.Lock()
+        self._catalog_tools: Tools | None = None
+        self._catalog_announced: dict[UUID, tuple[UUID, UUID, str, bytes]] = {}
+        self._catalog_retry: dict[UUID, tuple[UUID, UUID, str, float]] = {}
+        self._catalog_budget = _CATALOG_NOTICE_BUDGET
+        self._catalog_cursor = 0
         # Preserve an explicit protocol supplied by direct app factory tests.
         # Real startup and late pairing use include_verified_protocol exactly once.
         self._protocol_registered = any(
@@ -132,7 +147,6 @@ class BridgeRuntime:
         from datafoundation.bridge.tools.action import ActionPreview
         from datafoundation.bridge.tools.catalog import Catalog
         from datafoundation.bridge.tools.readers import ApiReader, SqlQuery
-        from datafoundation.bridge.tools.service import Tools
         from datafoundation.gateway.api_fetch import ApiFetch
         from datafoundation.gateway.assembly import QueryAssembly
         from datafoundation.gateway.service import QueryService
@@ -167,6 +181,7 @@ class BridgeRuntime:
         self.app.include_router(create_protocol_router(replace(paired.protocol, tools=tools)))
         validate_registry(self.app)
         self._protocol_registered = True
+        self._catalog_tools = tools
 
     async def get_policy_visible(
         self,
@@ -243,7 +258,7 @@ class BridgeRuntime:
         """Bound target factory for an authenticated tenant-owned system job."""
         paired = self.paired
         cached = self._tenants.get(tenant)
-        needed = {"ontology.read", "records.write"}
+        needed = frozenset({"ontology.read", "records.write"})
         if (
             paired is None
             or cached is None
@@ -253,7 +268,9 @@ class BridgeRuntime:
             raise BridgeError("permission_denied", 403)
 
         async def guard() -> None:
-            if self.paired is not paired or self._tenants.get(tenant) is not cached:
+            if self._tenants.get(tenant) is not cached or not await self._paired_scope_current(
+                paired, needed
+            ):
                 raise BridgeError("permission_denied", 403)
             async with self.db.in_tenant(tenant) as tx:
                 valid = await tx.fetchval(
@@ -261,7 +278,8 @@ class BridgeRuntime:
                          ON i.tenant_id=t.id WHERE t.id=$1 AND t.status='active'
                          AND i.status='active' AND i.installation_id=$2
                          AND i.service_account_id=$3
-                         AND ARRAY['ontology.read','records.write']::text[] <@ i.scopes)""",
+                         AND ARRAY['ontology.read','records.write']::text[] <@ i.scopes
+                         AND i.synced_at > clock_timestamp()-interval '15 minutes')""",
                     tenant,
                     cached.installation.installation_id,
                     cached.installation.service_account_id,
@@ -351,7 +369,7 @@ class BridgeRuntime:
                 return
         if "org.read" not in install.scopes:
             if current is not None and current["status"] == "suspended":
-                await resume_tenant(self.db, tenant)
+                await resume_tenant(self.db, tenant, automatic=True)
             return
         cached = self._tenants.get(tenant)
         if cached is None or cached.installation != install:
@@ -386,7 +404,7 @@ class BridgeRuntime:
                     await suspend_tenant(self.db, tenant, "installation_disabled", SYSTEM_CLOCK)
             raise
         if current is not None and current["status"] == "suspended":
-            await resume_tenant(self.db, tenant)
+            await resume_tenant(self.db, tenant, automatic=True)
         if type(version.get("authz_version")) is not int or not isinstance(
             version.get("timezone"), str
         ):
@@ -420,7 +438,136 @@ class BridgeRuntime:
         snapshot = await fetch_snapshot(cached.client, cached.credentials)
         await publish_snapshot(self.db, tenant, install.installation_id, snapshot)
 
+    async def _paired_scope_current(self, paired: PairedSso, needed: frozenset[str]) -> bool:
+        return self.paired is paired and await current_pair_scope(self.db, paired, needed)
+
+    def _forget_catalog_notice(self, tenant: UUID) -> None:
+        self._catalog_announced.pop(tenant, None)
+        self._catalog_retry.pop(tenant, None)
+
+    async def _notify_tools_changed(
+        self, tenant: UUID, install: Installation, paired: PairedSso
+    ) -> None:
+        """Notify after the actual installation reconciliation has committed."""
+        tools = self._catalog_tools
+        if (
+            tools is None
+            or install.status != "active"
+            or "agent.tools" not in install.scopes
+            or "agent.tools" not in paired.allowed
+        ):
+            self._forget_catalog_notice(tenant)
+            return
+        identity = (install.installation_id, install.service_account_id, paired.credentials[0])
+        retry = self._catalog_retry.get(tenant)
+        if self._catalog_budget <= 0 or (
+            retry is not None and retry[:3] == identity and time.monotonic() < retry[3]
+        ):
+            return
+
+        async def current() -> bool:
+            if not await self._paired_scope_current(paired, frozenset({"agent.tools"})):
+                return False
+            async with self.db.in_tenant(tenant) as tx:
+                return bool(
+                    await tx.fetchval(
+                        """SELECT EXISTS(SELECT 1 FROM df.tenants t JOIN df.zens_installations i
+                        ON i.tenant_id=t.id WHERE t.id=$1 AND t.status='active'
+                        AND i.status='active' AND i.installation_id=$2 AND i.service_account_id=$3
+                        AND 'agent.tools'=ANY(i.scopes) AND i.scopes @> $4::text[]
+                        AND i.scopes <@ $4::text[]
+                        AND i.synced_at > clock_timestamp()-interval '15 minutes')""",
+                        tenant,
+                        install.installation_id,
+                        install.service_account_id,
+                        list(install.scopes),
+                    )
+                )
+
+        # Actual installed router catalogue, including schemas and description
+        # changes; no notification from an incoming GET, arbitrary data change
+        # or uninstalled test route. Only a committed digest is remembered.
+        items = await tools.list(tenant, install.installation_id)
+        if not items:
+            self._forget_catalog_notice(tenant)
+            return
+        digest = hashlib.sha256(
+            json.dumps(
+                items,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode()
+        ).digest()
+        signature = (
+            install.installation_id,
+            install.service_account_id,
+            paired.credentials[0],
+            digest,
+        )
+        if self._catalog_announced.get(tenant) == signature:
+            return
+        self._catalog_budget -= 1
+
+        # A separate short origin-bound client avoids making notification
+        # failure disable the existing organization/visibility client. No
+        # database transaction spans the token exchange or notification.
+        try:
+            async with asyncio.timeout(5):
+                if not await current():
+                    return
+                client = self._make(self.settings)
+                try:
+                    credentials = ServiceTokenCache(
+                        client,
+                        paired.protocol.verifier,
+                        paired.credentials,
+                        tenant_id=str(tenant),
+                        installation_id=str(install.installation_id),
+                        account_id=str(install.service_account_id),
+                    )
+                    token = await credentials.get()
+                    claims = await paired.protocol.verifier.service_account(
+                        token,
+                        tenant_id=str(tenant),
+                        installation_id=str(install.installation_id),
+                        account_id=str(install.service_account_id),
+                    )
+                    scope = claims.get("scope")
+                    if not isinstance(scope, str) or "agent.tools" not in scope.split():
+                        raise BridgeError("permission_denied", 403)
+                    if not await current():
+                        return
+                    await client.request(Endpoint.TOOLS_CHANGED, bearer=token, body={})
+                    if not await current():
+                        return
+                finally:
+                    await client.aclose()
+        except (
+            BridgeError,
+            Unauthorized,
+            StoreError,
+            TimeoutError,
+            OSError,
+            ValueError,
+            httpx.HTTPError,
+        ) as exc:
+            retry_after = exc.retry_after if isinstance(exc, BridgeError) else None
+            self._catalog_retry[tenant] = (
+                *identity,
+                time.monotonic() + max(_CATALOG_NOTICE_RETRY_SECONDS, retry_after or 0),
+            )
+            # Keep the previous digest, never claim successful notice on a
+            # failed HTTP response. The next bounded refresh can retry.
+            log.warning("bridge.tools_changed_failed", extra={"tenant_id": str(tenant)})
+            return
+        self._catalog_announced[tenant] = signature
+        self._catalog_retry.pop(tenant, None)
+
     async def _missing(self, present: set[UUID], *, remote_disabled: bool = False) -> None:
+        for tenant in (self._catalog_announced.keys() | self._catalog_retry.keys()) - present:
+            self._forget_catalog_notice(tenant)
         async with self.db.platform() as tx:
             tenants = await tx.fetch("SELECT id,status FROM df.list_tenants()")
         for row in tenants:
@@ -474,6 +621,7 @@ class BridgeRuntime:
         if not await paired.protocol.pairing_current():
             return
         await self._missing({tenant for tenant, _ in rows})
+        eligible: list[tuple[UUID, Installation]] = []
         for tenant, install in rows:
             if not await paired.protocol.pairing_current():
                 return
@@ -481,6 +629,28 @@ class BridgeRuntime:
                 await self._reconcile(tenant, install, paired)
             except (BridgeError, SnapshotError, StoreError):
                 continue
+            if install.status != "active" or "agent.tools" not in install.scopes:
+                self._forget_catalog_notice(tenant)
+            else:
+                eligible.append((tenant, install))
+        # Actual post-commit changes are notified with a bounded, round-robin
+        # budget. First successful local observation (including process restart)
+        # invalidates remote cache once; unchanged digests do not send.
+        self._catalog_budget = _CATALOG_NOTICE_BUDGET
+        if eligible:
+            start = self._catalog_cursor % len(eligible)
+            for offset in range(len(eligible)):
+                index = (start + offset) % len(eligible)
+                tenant, install = eligible[index]
+                if not await paired.protocol.pairing_current():
+                    return
+                try:
+                    await self._notify_tools_changed(tenant, install, paired)
+                except (BridgeError, StoreError):
+                    pass
+                if self._catalog_budget <= 0:
+                    self._catalog_cursor = (index + 1) % len(eligible)
+                    break
 
     async def submit_manifest(self) -> None:
         if self._manifest_done or self.paired is None:

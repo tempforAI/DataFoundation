@@ -93,7 +93,7 @@ def _root(request: Request) -> Path:
     return _service(request).registry.runtime.data_dir
 
 
-async def _worker(request: Request) -> None:
+async def _worker(request: Request, *, audit: bool = False) -> None:
     # Only actual budget-validated worker or shared-cache embedded runtime
     # heartbeats carry their respective capability suffix. Generic ones never do.
     settings = request.app.state.settings
@@ -104,10 +104,16 @@ async def _worker(request: Request) -> None:
             await tx.fetchval(
                 """SELECT EXISTS(SELECT 1 FROM df.df_worker_heartbeats
             WHERE beat_at>clock_timestamp()-interval '90 seconds'
-            AND ((role='worker' AND split_part(worker_id,':',3) ~ '^export-(catalog-)?[0-9a-f]{8}$')
+            AND ((role='worker' AND split_part(worker_id,':',3) ~ $2)
               OR ($1 AND role='embedded'
-                AND split_part(worker_id,':',3) ~ '^embedded-export-(catalog-)?[0-9a-f]{8}$')))""",
+                AND split_part(worker_id,':',3) ~ $3)))""",
                 bool(settings.jobs_embedded),
+                r"^export-audit-(catalog-)?[0-9a-f]{8}$"
+                if audit
+                else r"^export-(audit-)?(catalog-)?[0-9a-f]{8}$",
+                r"^embedded-export-audit-(catalog-)?[0-9a-f]{8}$"
+                if audit
+                else r"^embedded-export-(audit-)?(catalog-)?[0-9a-f]{8}$",
             )
             is not True
         ):

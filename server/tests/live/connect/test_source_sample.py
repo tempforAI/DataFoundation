@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Callable
+from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -79,6 +80,7 @@ def test_real_source_sample_bounds_acl_no_values_in_audit_and_revocation(
             )
             await admin.execute("UPDATE public.orders SET note=$1,payload=$2", marker, bytes(4096))
             await admin.execute("""
+                CREATE TABLE public.sample_empty(id integer);
                 CREATE VIEW public.sample_view AS SELECT id FROM public.orders;
                 CREATE MATERIALIZED VIEW public.sample_mv AS SELECT id FROM public.orders;
                 CREATE TABLE public.sample_partition(id integer) PARTITION BY RANGE(id);
@@ -105,12 +107,19 @@ def test_real_source_sample_bounds_acl_no_values_in_audit_and_revocation(
             assert discovered is not None and discovered["truncated"] is False
             async with db.in_tenant(tenant) as tx:
                 objects = await tx.fetch(
-                    """SELECT o.id,o.object_name,o.object_kind FROM df.source_objects o
+                    """SELECT o.id,o.object_name,o.object_kind,o.native_identity::text
+                    FROM df.source_objects o
                     JOIN df.source_discoveries d ON d.tenant_id=o.tenant_id
                     AND d.id=o.discovery_id WHERE d.source_id=$1""",
                     source.id,
                 )
                 obj = next(row["id"] for row in objects if row["object_name"] == "orders")
+                empty_obj = next(
+                    row["id"] for row in objects if row["object_name"] == "sample_empty"
+                )
+                identity = json.loads(
+                    next(row["native_identity"] for row in objects if row["id"] == obj)
+                )
                 view = next(row["id"] for row in objects if row["object_name"] == "sample_view")
                 assert next(row["object_kind"] for row in objects if row["id"] == view) == "view"
                 materialized = next(
@@ -162,6 +171,75 @@ def test_real_source_sample_bounds_acl_no_values_in_audit_and_revocation(
                     assert blocked.status_code == 404
                 invalid = await client.get(path, params={"limit": 21}, headers=h)
                 assert invalid.status_code == 422
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        "UPDATE df.source_objects SET native_identity=NULL WHERE id=$1", obj
+                    )
+                assert (await client.get(path, headers=h)).status_code == 404
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        "UPDATE df.source_objects SET native_identity=$2::jsonb WHERE id=$1",
+                        obj,
+                        json.dumps(identity),
+                    )
+                empty = await client.get(
+                    f"/api/v1/sources/{source.id}/objects/{empty_obj}/sample", headers=h
+                )
+                assert empty.status_code == 200 and empty.json()["rows"] == []
+                success_requests.append(UUID(empty.headers["X-Request-ID"]))
+                original_connect = postgres._connect
+                # Real, same-name schema ABA inside the actual source read
+                # transaction between metadata verification and final SELECT.
+                # The lock remains on the original relation, not the schema.
+                for populated in (False, True):
+                    swapped = False
+
+                    class RaceConnection:
+                        def __init__(self, conn: Any, populate: bool) -> None:
+                            self.conn = conn
+                            self.populate = populate
+
+                        def __getattr__(self, name: str) -> Any:
+                            return getattr(self.conn, name)
+
+                        async def fetch(self, sql: str, *args: Any) -> Any:
+                            nonlocal swapped
+                            if 'LEFT JOIN ONLY "public"."orders"' in sql and not swapped:
+                                await admin.execute(
+                                    "ALTER SCHEMA public RENAME TO original_public; "
+                                    "CREATE SCHEMA public; CREATE TABLE public.orders "
+                                    "(LIKE original_public.orders INCLUDING ALL)"
+                                )
+                                swapped = True
+                                await admin.execute(
+                                    f"GRANT USAGE ON SCHEMA public TO {config.username}; "
+                                    f"GRANT SELECT ON public.orders TO {config.username}"  # noqa: S608
+                                )
+                                if self.populate:
+                                    await admin.execute(
+                                        "INSERT INTO public.orders(id,note) "
+                                        "VALUES (999,'aba-private')"
+                                    )
+                            return await self.conn.fetch(sql, *args)
+
+                    async def race_connect(
+                        *args: Any, populate: bool = populated, **kwargs: Any
+                    ) -> Any:
+                        return RaceConnection(await original_connect(*args, **kwargs), populate)
+
+                    monkeypatch.setattr(postgres, "_connect", race_connect)
+                    try:
+                        raced = await client.get(path, headers=h)
+                        assert swapped and raced.status_code == 404, raced.text
+                        assert raced.json()["error"]["code"] == "source_object_not_found"
+                        assert "aba-private" not in raced.text
+                    finally:
+                        monkeypatch.setattr(postgres, "_connect", original_connect)
+                        if swapped:
+                            await admin.execute(
+                                "DROP SCHEMA public CASCADE; "
+                                "ALTER SCHEMA original_public RENAME TO public"
+                            )
                 result = await client.get(path, headers=h)
                 assert result.status_code == 200
                 success_requests.append(UUID(result.headers["X-Request-ID"]))
@@ -222,6 +300,44 @@ def test_real_source_sample_bounds_acl_no_values_in_audit_and_revocation(
                         json.dumps({"col": str(ids[0]), "op": "eq", "value": 1}),
                     )
                     await tx.execute("UPDATE df.tenants SET policy_version=policy_version+1")
+                # Existing legacy or stale binding cannot be interpreted as
+                # an unregistered source object under the old grants.
+                legacy = await client.get(path, headers=h)
+                assert legacy.status_code == 404
+                bound = {
+                    "schema": "public",
+                    "table": "orders",
+                    "config_version": 1,
+                    "discovery_id": claimed.payload["discovery_id"],
+                    "native_identity": identity,
+                }
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        "UPDATE df.datasets SET physical=$2::jsonb WHERE id=$1",
+                        dataset,
+                        json.dumps(dict(bound, config_version=2)),
+                    )
+                assert (await client.get(path, headers=h)).status_code == 404
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        "UPDATE df.datasets SET physical=$2::jsonb WHERE id=$1",
+                        dataset,
+                        json.dumps(
+                            dict(
+                                bound,
+                                native_identity=dict(
+                                    identity, relation_oid=identity["relation_oid"] + 1
+                                ),
+                            )
+                        ),
+                    )
+                assert (await client.get(path, headers=h)).status_code == 404
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        "UPDATE df.datasets SET physical=$2::jsonb WHERE id=$1",
+                        dataset,
+                        json.dumps(bound),
+                    )
                 restricted = await client.get(path, headers=_headers(manager.token))
                 assert restricted.status_code == 404
                 result = await client.get(path, headers=h, params={"limit": 1})
@@ -269,9 +385,12 @@ def test_real_source_sample_bounds_acl_no_values_in_audit_and_revocation(
                 )
                 succeeded = [row for row in audits if row["status"] == "ok"]
                 assert {row["request_id"] for row in succeeded} == set(success_requests)
-                assert {row["rows_returned"] for row in succeeded} == {1, 20}
+                assert {row["rows_returned"] for row in succeeded} == {0, 1, 20}
                 assert all(
-                    row["sql_text"] == "" and "private-marker" not in str(row) for row in audits
+                    row["sql_text"] == ""
+                    and "private-marker" not in str(row)
+                    and "aba-private" not in str(row)
+                    for row in audits
                 )
                 assert all(row["rows_returned"] == 0 for row in audits if row["status"] != "ok")
                 assert all("source_object" in row["datasets"] for row in audits)

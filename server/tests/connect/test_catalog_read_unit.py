@@ -103,6 +103,7 @@ def row(**kwargs: Any) -> dict[str, Any]:
         "active_catalog_columns": ["amount", "hidden"],
         "config_version": None,
         "connectivity_config_version": None,
+        "discovery_status": None,
         **kwargs,
     }
 

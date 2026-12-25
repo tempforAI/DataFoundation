@@ -23,6 +23,7 @@ from datafoundation.engine.file_views import (
     relative_file,
 )
 from datafoundation.engine.runtime import ServerSnapshotRuntime
+from datafoundation.gateway import assembly
 from datafoundation.gateway.assembly import container_memory_mib
 from datafoundation.gateway.file_publisher import FileCatalogPublisher
 from datafoundation.gateway.registry import TrustedCatalogRegistry
@@ -191,14 +192,11 @@ def test_file_identity_symlink_writable_wrong_tenant_and_bad_name(
 
 
 def test_container_memory_limit_never_host_guess(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fake_read(self: Path, *args: Any, **kwargs: Any) -> str:
-        if self.name == "memory.max":
-            return "max"
-        return str(2 * 1024 * 1024 * 1024)
-
-    monkeypatch.setattr(Path, "read_text", fake_read)
+    monkeypatch.setattr(assembly, "measured_memory_limit_bytes", lambda: 2 * 1024**3)
     assert container_memory_mib() == 2048
-    monkeypatch.setattr(Path, "read_text", lambda self, *args, **kwargs: "max")
+    monkeypatch.setattr(assembly, "measured_memory_limit_bytes", lambda: None)
+    assert container_memory_mib() is None
+    monkeypatch.setattr(assembly, "measured_memory_limit_bytes", lambda: 1024**2 - 1)
     assert container_memory_mib() is None
 
 

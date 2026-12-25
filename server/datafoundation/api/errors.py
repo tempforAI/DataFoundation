@@ -56,6 +56,11 @@ class ApiError(Exception):
         self.message = message or DEFAULT_MESSAGES.get(code, code)
         self.details = details
         self.headers = dict(headers or {})
+        if code in {"source_busy", "engine_busy"}:
+            # Fixed retry delay in 06 §4.5 and 07 §22.5. Avoid duplicate
+            # case-insensitive header names if a caller supplied its own.
+            self.headers = {k: v for k, v in self.headers.items() if k.lower() != "retry-after"}
+            self.headers["Retry-After"] = "2"
         super().__init__(code)
 
 
@@ -89,7 +94,7 @@ async def _on_api_error(_request: Request, exc: Exception) -> JSONResponse:
     return error_response(exc)
 
 
-async def _on_validation(_request: Request, exc: Exception) -> JSONResponse:
+async def _on_validation(request: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, RequestValidationError):  # 注册时已按类型分派,这里只为收窄类型
         raise exc
     errors = exc.errors()
@@ -98,7 +103,12 @@ async def _on_validation(_request: Request, exc: Exception) -> JSONResponse:
     details = [
         {"field": _field(e.get("loc", ())), "message": str(e.get("msg", ""))} for e in errors
     ]
-    return error_response(ApiError("validation_failed", details=details))
+    code = (
+        "ai_settings_invalid"
+        if request.method == "PUT" and request.url.path == "/api/v1/ai/settings"
+        else "validation_failed"
+    )
+    return error_response(ApiError(code, details=details))
 
 
 async def _on_http(_request: Request, exc: Exception) -> JSONResponse:

@@ -11,6 +11,7 @@ import pytest
 
 from datafoundation import entrypoints, startup
 from datafoundation.config import Role, Settings
+from datafoundation.connect.master_sync import runtime as master_runtime
 from datafoundation.gateway import assembly
 from datafoundation.startup import Booted, StartupFailed, boot
 from tests.support.env import base_env
@@ -19,8 +20,13 @@ from tests.support.metadb import MetaDb, run
 pytestmark = [pytest.mark.live, pytest.mark.security, pytest.mark.req("14:14-21")]
 
 
+@pytest.mark.parametrize("concurrency, master_enabled", [("2", False), ("1", True)])
 def test_product_worker_shared_export_budget_heartbeat(
-    ns_empty_db: MetaDb, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ns_empty_db: MetaDb,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    concurrency: str,
+    master_enabled: bool,
 ) -> None:
     root = tmp_path.resolve()
     for part in ("lake", "files", "incoming", "tmp/worker"):
@@ -31,12 +37,13 @@ def test_product_worker_shared_export_budget_heartbeat(
         ns_empty_db.app_dsn,
         ns_empty_db.owner_dsn,
         DF_ENGINE_MEMORY_BUDGET="1GiB",
-        DF_WORKER_CONCURRENCY="2",
+        DF_WORKER_CONCURRENCY=concurrency,
         DF_WORKER_TASK_MEMORY="512MiB",
     )
     # Actual allowed boot() data_root/external lock test seam; no host /data.
     # Simulated finite cgroup capacity for deterministic CI budget boundary.
     monkeypatch.setattr(assembly, "container_memory_mib", lambda: 2048)
+    monkeypatch.setattr(master_runtime, "container_memory_mib", lambda: 2048)
     monkeypatch.setattr(startup, "EXTENSION_DIR", ext)
     beat_file = root / "worker.alive"
     monkeypatch.setattr(entrypoints, "HEARTBEAT_FILE", beat_file)
@@ -45,6 +52,7 @@ def test_product_worker_shared_export_budget_heartbeat(
         for part in ("lake", "files"):
             (root / part).chmod(0o500)
         server = await boot(env, Role.SERVER, data_root=root, ext_dir=ext)
+        server_settings = server.settings
         await server.db.close()
         for part in ("lake", "files"):
             (root / part).chmod(0o700)
@@ -79,7 +87,16 @@ def test_product_worker_shared_export_budget_heartbeat(
                     await asyncio.sleep(0.025)
                 else:
                     raise AssertionError("actual worker heartbeat timed out")
-                assert re.fullmatch(r"[^:]+:\d+:export-catalog-[0-9a-f]{8}", marker)
+                assert re.fullmatch(
+                    r"[^:]+:\d+:export-audit-catalog-[0-9a-f]{8}"
+                    + (":master-file-v1" if master_enabled else ""),
+                    marker,
+                )
+                assert (
+                    await master_runtime.master_available(worker.db, server_settings)
+                    is master_enabled
+                )
+                assert not await master_runtime.master_available(worker.db, settings)
                 assert beat_file.exists()
                 from datafoundation.ai.runtime import catalog_available
 

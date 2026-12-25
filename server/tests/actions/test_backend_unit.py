@@ -18,11 +18,19 @@ from datafoundation.actions.runs import Caller, Outcome, Preview
 from datafoundation.config import Role, Secret, load_settings
 from datafoundation.connect.action_postgres import NativeResult
 from datafoundation.connect.http.action import HttpOutcome
+from datafoundation.connect.source_slots import SOURCE_SLOTS
 from datafoundation.policy.decision import ColumnRule, PolicyError
 from datafoundation.store import Database, Tx
 from tests.support.env import base_env
 
 TENANT, USER, ACTION, SOURCE, DATASET = (UUID(int=i) for i in range(1, 6))
+NATIVE = {
+    "driver": "postgresql",
+    "system_identifier": "123",
+    "database_oid": 1,
+    "relation_oid": 2,
+    "config_version": 1,
+}
 CALLER = Caller(TENANT, USER, "web", uuid4())
 SETTINGS = load_settings(base_env(), Role.SERVER)
 SCHEMA = {
@@ -34,13 +42,14 @@ SCHEMA = {
 
 class Memory:
     def __init__(self) -> None:
-        self.target = {"kind": "http", "write_endpoint": "send"}
+        self.target: dict[str, Any] = {"kind": "http", "write_endpoint": "send"}
         self.source = {
             "id": SOURCE,
             "type": "http_api",
             "config": "{}",
             "credential_version": 1,
             "config_version": 1,
+            "max_concurrency": 1,
             "allow_actions": True,
             "lifecycle": "enabled",
             "action_version": 1,
@@ -53,8 +62,12 @@ class Memory:
         self.stale = False
         self.metadata = True
         self.datasets: list[dict[str, Any]] = []
-        self.columns = [{"name": "id"}, {"name": "status"}]
-        self.decision = SimpleNamespace(allowed=True, rows=exp.true(), cols={})
+        self.columns = [
+            {"name": "id", "logical_type": "integer", "native_type": "integer"},
+            {"name": "status", "logical_type": "string", "native_type": "text"},
+        ]
+        self.registered_columns: list[dict[str, Any]] = []
+        self.decision = SimpleNamespace(allowed=True, rows=exp.true(), cols={}, relations=())
         self.snapshot = SimpleNamespace(principal=object(), grants=[], datasets=[])
 
     def action(self) -> dict[str, Any]:
@@ -73,14 +86,20 @@ class Memory:
         return datetime(2026, 12, 24, tzinfo=UTC)
 
     async def fetchrow(self, sql: str, *args: Any) -> Any:
-        if "FROM df.sources" in sql:
-            return self.source
-        if "FROM df.source_objects" in sql:
+        if "JOIN df.source_discoveries" in sql or "FROM df.source_objects" in sql:
             return (
-                {"id": DATASET, "primary_key": ["id"], "table_engine": "", "object_kind": "table"}
+                {
+                    "id": DATASET,
+                    "primary_key": ["id"],
+                    "table_engine": "",
+                    "object_kind": "table",
+                    "native_identity": json.dumps(NATIVE),
+                }
                 if self.metadata
                 else None
             )
+        if "FROM df.sources" in sql:
+            return self.source
         raise AssertionError(sql)
 
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
@@ -90,6 +109,10 @@ class Memory:
             return self.columns
         if "FROM df.datasets" in sql:
             return self.datasets
+        if "FROM df.source_discoveries" in sql:
+            return []
+        if "FROM df.dataset_columns" in sql:
+            return self.registered_columns
         raise AssertionError(sql)
 
 
@@ -147,6 +170,7 @@ async def test_concrete_http_backend_rechecks_current_source(
 ) -> None:
     backend, tx = setup
     action = tx.action()
+    await backend.validate_target(action, CALLER, cast(Tx, tx))
     assert await backend.preview(action, {"x": "fixture"}, CALLER, cast(Tx, tx)) == Preview(None)
     assert await backend.execute(action, {"x": "fixture"}, None, "key", CALLER) == Outcome(
         "succeeded", http_status=200
@@ -181,6 +205,7 @@ async def test_concrete_sql_metadata_and_preview_redaction(
         "target_table": "sales.orders",
         "statement": "UPDATE sales.orders SET status=:x WHERE id=1",
         "where_mode": "bounded",
+        "native_identity": NATIVE,
     }
     tx.source.update(
         type="postgresql",
@@ -198,17 +223,89 @@ async def test_concrete_sql_metadata_and_preview_redaction(
         "succeeded", 1, preview_rows=({"id": 1, "status": {"before": "old", "after": "fixture"}},)
     )
 
+    native_calls: list[str] = []
+
     async def native(*args: Any, **kwargs: Any) -> NativeResult:
+        native_calls.append("called")
+        # The recording substitute completes its lease exactly like a
+        # confirmed-close native adapter; no shared process capacity leaks.
+        kwargs["source_lease"].release()
         return result
 
     monkeypatch.setattr(module, "execute_postgres_action", native)
     action = tx.action()
+    await backend.validate_target(action, CALLER, cast(Tx, tx))
+    held = await SOURCE_SLOTS.acquire(CALLER.tenant, SOURCE, 1, timeout_s=0)
+    try:
+        with pytest.raises(ActionFailure, match="source_busy"):
+            await backend.preview(action, {"x": "fixture"}, CALLER, cast(Tx, tx))
+        assert not native_calls
+        assert SOURCE_SLOTS.active_weight(CALLER.tenant, SOURCE) == 1
+    finally:
+        held.release()
     p = await backend.preview(action, {"x": "fixture"}, CALLER, cast(Tx, tx))
     assert p.rows == ({"id": 1, "status": {"before": "old", "after": "***"}},)
     assert (await backend.execute(action, {"x": "fixture"}, 1, "key", CALLER)).status == "succeeded"
-    tx.datasets = [{"id": DATASET}]
-    assert (await backend.preview(action, {"x": "fixture"}, CALLER, cast(Tx, tx))).rows == ()
+    before = len(native_calls)
+    original_target = tx.target
+    tx.target = {k: v for k, v in original_target.items() if k != "native_identity"}
+    tx.source["target"] = json.dumps(tx.target)
+    with pytest.raises(ActionFailure, match="action_changed"):
+        await backend.preview(tx.action(), {"x": "fixture"}, CALLER, cast(Tx, tx))
+    assert len(native_calls) == before
+    tx.target = original_target
+    tx.source["target"] = json.dumps(tx.target)
+    tx.datasets = [
+        {
+            "id": DATASET,
+            "origin": "table",
+            "schema_drift": None,
+            "upstream_deleted": False,
+            "physical": json.dumps({"schema": "sales", "table": "orders"}),
+            "required_filters": [],
+        }
+    ]
+    before = len(native_calls)
+    with pytest.raises(ActionFailure, match="action_changed"):
+        await backend.preview(action, {"x": "fixture"}, CALLER, cast(Tx, tx))
+    assert len(native_calls) == before
+    tx.datasets[0]["physical"] = json.dumps(
+        {
+            "schema": "sales",
+            "table": "orders",
+            "config_version": 1,
+            "discovery_id": str(uuid4()),
+            "native_identity": NATIVE,
+        }
+    )
     cid, sid = uuid4(), uuid4()
+    tx.registered_columns = [
+        {
+            "id": cid,
+            "name": "id",
+            "source_column": "id",
+            "logical_type": "integer",
+            "engine_type": "INTEGER",
+            "sensitivity": "internal",
+            "removed_at": None,
+            "sensitivity_pending": False,
+            "suspected_credential": False,
+            "is_system": False,
+        },
+        {
+            "id": sid,
+            "name": "status",
+            "source_column": "status",
+            "logical_type": "string",
+            "engine_type": "VARCHAR",
+            "sensitivity": "masked",
+            "removed_at": None,
+            "sensitivity_pending": False,
+            "suspected_credential": False,
+            "is_system": False,
+        },
+    ]
+    assert (await backend.preview(action, {"x": "fixture"}, CALLER, cast(Tx, tx))).rows == ()
     tx.snapshot.datasets = [
         SimpleNamespace(
             id=DATASET,
@@ -222,6 +319,18 @@ async def test_concrete_sql_metadata_and_preview_redaction(
     assert (await backend.preview(action, {"x": "fixture"}, CALLER, cast(Tx, tx))).rows == (
         {"status": "***"},
     )
+    tx.registered_columns[1]["sensitivity_pending"] = True
+    assert (await backend.preview(action, {"x": "fixture"}, CALLER, cast(Tx, tx))).rows == ()
+    tx.registered_columns[1]["sensitivity_pending"] = False
+    tx.registered_columns.append(
+        {
+            **tx.registered_columns[1],
+            "id": uuid4(),
+            "removed_at": datetime(2026, 12, 24, tzinfo=UTC),
+        }
+    )
+    assert (await backend.preview(action, {"x": "fixture"}, CALLER, cast(Tx, tx))).rows == ()
+    tx.registered_columns.pop()
     tx.decision.rows = exp.false()
     assert (await backend.preview(action, {"x": "fixture"}, CALLER, cast(Tx, tx))).rows == ()
     tx.metadata = False

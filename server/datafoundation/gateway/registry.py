@@ -9,10 +9,23 @@ from datetime import datetime
 from types import MappingProxyType
 from uuid import UUID
 
+from datafoundation.connect.native_identity import BoundIdentity
+from datafoundation.connect.postgres_guard import guarded_relation
 from datafoundation.engine.file_views import FileBinding
 from datafoundation.engine.runtime import ServerSnapshotRuntime
 
 from .rewrite import CatalogEntry, GatewayError
+
+
+@dataclass(frozen=True)
+class PostgresBinding:
+    """Only non-secret current metadata, never a prepared source or credential."""
+
+    tenant: UUID
+    source: UUID
+    dataset: UUID
+    version: int
+    native_identity: BoundIdentity = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -21,6 +34,7 @@ class MountedDataset:
     dataset_updated_at: datetime
     source_version: int | None = None
     file: FileBinding | None = None
+    postgres: PostgresBinding | None = None
 
 
 @dataclass(frozen=True)
@@ -59,6 +73,22 @@ class TrustedCatalogRegistry:
             )
             or (
                 entry.file is not None and entry.entry.physical != ("temp", "main", entry.file.name)
+            )
+            or (
+                entry.postgres is not None
+                and (
+                    self.runtime.federated is None
+                    or entry.file is not None
+                    or entry.postgres.tenant != tenant
+                    or entry.postgres.dataset != entry.entry.dataset.id
+                    or entry.postgres.version != entry.source_version
+                    or entry.postgres.native_identity.config_version != entry.postgres.version
+                    or entry.entry.physical != guarded_relation(entry.entry.dataset.id)
+                )
+            )
+            or (
+                entry.entry.physical == guarded_relation(entry.entry.dataset.id)
+                and entry.postgres is None
             )
             for key, entry in copied.items()
         ):

@@ -4,6 +4,7 @@ import type { ReactElement } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { RequestError } from '../shared/RequestState';
 import { visiblePages } from './navigation';
+import { useWorkCounts } from '../features/tasks/useWorkCounts';
 import { SessionProvider, useSession } from './session';
 import { mainLink } from './sessionUrl';
 
@@ -12,6 +13,7 @@ function Shell(): ReactElement {
   const location = useLocation();
   const navigate = useNavigate();
   const [error, setError] = useState<unknown>(null);
+  const counts=useWorkCounts();
   const pages = visiblePages(me);
   const groups = [...new Set(pages.filter((p) => p.group !== '个人').map((p) => p.group))];
   const items = groups.map((g) => ({ type: 'group' as const, label: g, key: g, children: pages.filter((p) => p.group === g).map((p) => ({ key: p.path, label: p.title })) }));
@@ -24,6 +26,8 @@ function Shell(): ReactElement {
       <Space wrap>
         {me.features.includes('df.catalog.view') && <Input.Search aria-label="全局搜索" placeholder="搜索数据集" onSearch={(q) => { void navigate('/catalog?q='+encodeURIComponent(q)); }} style={{width:180}}/>}
         <Typography.Text>{me.tenant.name} · {me.user.name}</Typography.Text>
+        <Link to="/tasks">任务中心{counts.running!==null&&counts.running>0&&<Tag color="processing">{counts.running}</Tag>}</Link>
+        <Link to="/notifications">通知中心{counts.unread!==null&&counts.unread>0&&<Tag color="blue">{counts.unread}</Tag>}</Link>
         <Link to="/me/permissions">我的权限</Link>
         {main && <a href={main} rel="noopener noreferrer" target="_blank">回到主程序</a>}
         <Button aria-label="退出数据基座" onClick={() => { void logout().catch(setError); }}>退出</Button>

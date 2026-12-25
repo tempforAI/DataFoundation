@@ -35,6 +35,7 @@ from .repository import (
     require_verified_for_enable,
 )
 from .source import DatabaseSource, PostgresConfig, parse_database_config
+from .source_slots import SOURCE_SLOTS, SourceBusy, SourceCloseUnconfirmed
 
 
 @dataclass(frozen=True)
@@ -219,6 +220,33 @@ class SourceService:
             await self._audit(tx, principal, source, "source.create", key=spec.key, type=spec.kind)
             return await self._view(tx, principal, source)
 
+    async def _probe_registered(
+        self,
+        principal: Principal,
+        source: UUID,
+        expected: Row,
+        config: PostgresConfig,
+        password: Secret,
+        *,
+        allow_actions: bool,
+    ) -> ProbeResult:
+        try:
+            async with SOURCE_SLOTS.hold(principal.tenant_id, source, expected["max_concurrency"]):
+                # The bounded wait does not keep a metadata transaction or
+                # authorize a newer credential, capacity, config or session.
+                async with self.db.in_tenant(principal.tenant_id) as tx:
+                    await self._permission(tx, principal, source, manage=True)
+                    current = await _row(tx, source)
+                    if current != expected:
+                        raise SourceConflict("source_version_conflict")
+                return await probe_postgres(
+                    config, password, self.policy, allow_actions=allow_actions
+                )
+        except SourceBusy:
+            raise SourceConflict("source_busy") from None
+        except SourceCloseUnconfirmed:
+            raise SourceConflict("source_unreachable") from None
+
     async def test(self, principal: Principal, source: UUID) -> ProbeResult:
         async with self.db.in_tenant(principal.tenant_id) as tx:
             await self._permission(tx, principal, source, manage=True)
@@ -234,8 +262,8 @@ class SourceService:
                 tx, principal.tenant_id, source, row["credential_version"], self.master
             )
             fingerprint = _fingerprint(row)
-        outcome = await probe_postgres(
-            config, password, self.policy, allow_actions=row["allow_actions"]
+        outcome = await self._probe_registered(
+            principal, source, row, config, password, allow_actions=row["allow_actions"]
         )
         async with self.db.in_tenant(principal.tenant_id) as tx:
             await self._permission(tx, principal, source, manage=True)
@@ -267,8 +295,8 @@ class SourceService:
         if config is not None:
             if not isinstance(config, PostgresConfig) or password is None:
                 raise SourceConflict("source_test_failed")
-            outcome = await probe_postgres(
-                config, password, self.policy, allow_actions=row["allow_actions"]
+            outcome = await self._probe_registered(
+                principal, source, row, config, password, allow_actions=row["allow_actions"]
             )
             if not outcome.ok:
                 raise SourceConflict("source_test_failed")
@@ -416,8 +444,8 @@ class SourceService:
             if password is not None:
                 if not isinstance(spec.config, PostgresConfig):
                     raise SourceConflict("source_type_unsupported")
-                outcome = await probe_postgres(
-                    spec.config, password, self.policy, allow_actions=spec.allow_actions
+                outcome = await self._probe_registered(
+                    principal, source, row, spec.config, password, allow_actions=spec.allow_actions
                 )
                 if not outcome.ok:
                     raise SourceConflict("source_test_failed")

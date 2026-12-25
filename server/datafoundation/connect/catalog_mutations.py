@@ -22,6 +22,12 @@ from sqlglot import exp
 
 from datafoundation.audit.oplog import Actor, record
 from datafoundation.connect.catalog_read import CatalogRead, DatasetDetail, _current_features
+from datafoundation.connect.direct_generation import (
+    binding_identity,
+    invalid_originals,
+    original_discovery,
+)
+from datafoundation.connect.native_identity import parse_bound
 from datafoundation.connect.repository import SourceConflict
 from datafoundation.connect.service import _active
 from datafoundation.engine import file_views
@@ -317,12 +323,16 @@ class CatalogMutation:
                 raise SourceConflict("source_state_invalid") from None
             return
         if ds.kind == "federated" and row["origin"] == "table" and version is not None:
-            if set(physical) != {"schema", "table"} or any(
-                not isinstance(v, str) or not v for v in physical.values()
+            bound = binding_identity(physical, version)
+            original = original_discovery(physical, version)
+            if bound is None or original is None:
+                raise SourceConflict("source_state_invalid")
+            if await invalid_originals(
+                tx, principal.tenant_id, row["source_id"], version, {original}
             ):
                 raise SourceConflict("source_state_invalid")
             found = await tx.fetchrow(
-                """SELECT s.id FROM df.sources s
+                """SELECT s.id,o.native_identity::text FROM df.sources s
                 JOIN LATERAL (SELECT id,config_version,truncated FROM df.source_discoveries
                   WHERE source_id=s.id AND status='succeeded' ORDER BY seq DESC LIMIT 1) d ON true
                 JOIN df.source_objects o ON o.discovery_id=d.id AND o.tenant_id=s.tenant_id
@@ -344,7 +354,7 @@ class CatalogMutation:
                 physical["table"],
                 ds.id,
             )
-            if found is None:
+            if found is None or parse_bound(found["native_identity"], version) != bound:
                 raise SourceConflict("source_state_invalid")
             return
         raise SourceConflict("source_state_invalid")

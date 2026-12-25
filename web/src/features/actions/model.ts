@@ -1,7 +1,7 @@
-import type { components } from '../../api/schema';
+import type { components, paths } from '../../api/schema';
 export type Action = components['schemas']['ActionOut'];
 export type ActionInput = components['schemas']['Body'];
-export type Run = components['schemas']['RunOut'];
+export type Run = paths['/api/v1/action-runs']['get']['responses'][200]['content']['application/json']['items'][number];
 export type Preview = components['schemas']['PreviewOut'];
 export type Source = components['schemas']['SourcesOut']['items'][number];
 export const object = (value:unknown):Record<string,unknown> => value !== null && typeof value==='object' && !Array.isArray(value) ? value as Record<string,unknown> : {};

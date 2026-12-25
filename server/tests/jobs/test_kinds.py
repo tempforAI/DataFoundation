@@ -12,6 +12,7 @@ from datafoundation.jobs.kinds import ALL_KINDS, EMBEDDED_KINDS, embedded_may_cl
 REPO = Path(__file__).resolve().parents[3]
 DOC08 = REPO / "docs" / "08-存储计算与建模.md"
 BASELINE = REPO / "server" / "migrations" / "0001_tenancy.sql"
+LATEST = REPO / "server" / "migrations" / "0014_audit_export_kind.sql"
 
 # 08 §2.7 认领一行里三种维护任务写的是中文名,不是种类名。
 MAINTENANCE_NAMES = {"审计锚定": "audit_anchor", "审计每日校验": "audit_verify"}
@@ -49,7 +50,15 @@ def test_embedded_kinds_match_08_section_2_7_row() -> None:
 def test_all_kinds_match_the_baseline_check_constraint() -> None:
     sql = BASELINE.read_text(encoding="utf-8")
     block = sql.split("CONSTRAINT df_jobs_kind_check CHECK (kind IN (")[1].split("))")[0]
-    assert tuple(re.findall(r"'([a-z_]+)'", block)) == ALL_KINDS
+    assert tuple(re.findall(r"'([a-z_]+)'", block)) == tuple(
+        k for k in ALL_KINDS if k != "audit_export_run"
+    )
+    updated = (
+        LATEST.read_text(encoding="utf-8")
+        .split("CONSTRAINT df_jobs_kind_check CHECK (kind IN (")[1]
+        .split("))")[0]
+    )
+    assert tuple(re.findall(r"'([a-z_]+)'", updated)) == ALL_KINDS
 
 
 def test_embedded_kinds_are_known_except_the_phase_four_kind() -> None:

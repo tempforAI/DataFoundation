@@ -1,7 +1,8 @@
 """任务种类与「谁能认领什么」(08 §2.7、§8.9;05 §2.3 `df_jobs_kind_check`)。
 
-- `ALL_KINDS`:元数据库表约束 `df_jobs_kind_check` 允许的全部种类(期一基线 23 种;期四增量
-  `0010_enterprise.sql` 另加 4 种,届时在这里追加,表约束与本常量由 `tests/jobs` 对拍)。
+- `ALL_KINDS`:元数据库表约束 `df_jobs_kind_check` 允许的全部种类。
+  期一基线 23 种及0014前向新增 `audit_export_run`;期四 `0017_enterprise.sql` 另加 4 种,
+  届时在这里追加,表约束与本常量由 `tests/jobs` 对拍。
 - `EMBEDDED_KINDS`:档 1 未部署 `df-worker`(`DF_JOBS_EMBEDDED=true`)时,`df-server`
   内嵌执行器**只**认领
   这些种类——**不写数据文件**的任务。以 08 §2.7「认领任务」一行为准(08:S-10、14:14-21),
@@ -31,6 +32,7 @@ ALL_KINDS: Final[tuple[str, ...]] = (
     "action_execute",
     "credential_rewrap",
     "export_run",
+    "audit_export_run",
     "ai_catalog",
     "ai_api_spec",
     "ai_quality_suggest",
@@ -51,6 +53,7 @@ EMBEDDED_KINDS: Final[frozenset[str]] = frozenset(
         "action_execute",
         "credential_rewrap",
         "export_run",
+        "audit_export_run",
         "ai_catalog",
         "ai_api_spec",
         "ai_embed",

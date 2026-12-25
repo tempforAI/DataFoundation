@@ -31,7 +31,7 @@ DF_DEPLOY_MODE=single
 DF_TIER=1
 # 浏览器访问数据基座的地址:只写协议、主机与端口,不带路径;saas 必须 https;http 只限单租户内网试用,生产须 https。改它要重新配对(《14》§4.7)。
 DF_PUBLIC_URL=https://df.example.com
-# 主程序服务端回调数据基座的地址;缺省等于 DF_PUBLIC_URL。与主程序同机时写宿主机内网 IP,不要写 localhost。
+# 主程序服务端回调数据基座的地址;server/worker 同值并与已配对地址匹配;缺省等于 DF_PUBLIC_URL。与主程序同机时写宿主机内网 IP,不要写 localhost。
 # DF_CALLBACK_URL=http://10.0.0.8:8700
 # 本部署是否没有 df-worker(档 1 且不上传文件时设为 true,由 df-server 内嵌执行器跑不写文件的任务)。
 # DF_JOBS_EMBEDDED=false

@@ -77,6 +77,25 @@ async def _session_versions(tx: Tx, p: Principal) -> tuple[int, int]:
     return snapshot.principal.policy_version, snapshot.principal.authz_version
 
 
+async def _download_scope(tx: Tx, p: Principal, export_id: UUID) -> tuple[int, int, str]:
+    # Select kind from the actual requester/tenant row, never from the URL.
+    kind = await tx.fetchval(
+        "SELECT kind FROM df.exports WHERE tenant_id=$1 AND requested_by=$2 AND id=$3",
+        p.tenant_id,
+        p.user_id,
+        export_id,
+    )
+    if kind == "query":
+        policy, authz = await _session_versions(tx, p)
+    elif kind in {"audit_access", "audit_operations"} and p.has("df.audit.view"):
+        from datafoundation.audit.export_jobs import audit_scope
+
+        policy, authz = await audit_scope(tx, p.tenant_id, p.user_id, p.session_id)
+    else:
+        raise ExportNotFound()
+    return policy, authz, kind
+
+
 async def issue_download(
     db: Database,
     root: Path,
@@ -88,14 +107,14 @@ async def issue_download(
     digest = hashlib.sha256(token.encode("ascii")).digest()
     try:
         async with db.in_tenant(p.tenant_id) as tx:
-            policy, authz = await _session_versions(tx, p)
+            policy, authz, kind = await _download_scope(tx, p, export_id)
             row = await tx.fetchrow(
                 """UPDATE df.exports SET
                     download_token_hash=$7,
                     download_expires_at=LEAST(clock_timestamp()+interval '10 minutes',
                         finished_at+interval '24 hours')
                 WHERE tenant_id=$1 AND requested_by=$2 AND id=$3
-                  AND kind='query' AND format IN ('csv','xlsx') AND status='succeeded'
+                  AND kind=$8 AND format IN ('csv','xlsx') AND status='succeeded'
                   AND spec->>'session_id'=$4 AND spec->>'policy_version'=$5
                   AND spec->>'authz_version'=$6 AND downloaded_at IS NULL
                   AND file_deleted_at IS NULL AND finished_at>clock_timestamp()-interval '24 hours'
@@ -108,6 +127,7 @@ async def issue_download(
                 str(policy),
                 str(authz),
                 digest,
+                kind,
             )
             if row is None or not _format_matches(row["format"], row["file_path"]):
                 raise ExportNotFound()
@@ -115,6 +135,10 @@ async def issue_download(
             root, p.tenant_id, row["file_path"], row["byte_size"], row["file_sha256"]
         ):
             pass
+        if kind in {"audit_access", "audit_operations"}:
+            async with db.in_tenant(p.tenant_id) as tx:
+                if await _download_scope(tx, p, export_id) != (policy, authz, kind):
+                    raise ExportNotFound()
         return DownloadLink(token, row["download_expires_at"])
     except Exception:
         raise ExportNotFound() from None
@@ -166,12 +190,12 @@ async def consume_download_file(
             raise ExportNotFound()
         digest = hashlib.sha256(token.encode("ascii")).digest()
         async with db.in_tenant(p.tenant_id) as tx:
-            policy, authz = await _session_versions(tx, p)
+            policy, authz, kind = await _download_scope(tx, p, export_id)
             row = await tx.fetchrow(
                 """UPDATE df.exports SET downloaded_at=clock_timestamp(),
                     download_token_hash=NULL,download_expires_at=NULL
                 WHERE tenant_id=$1 AND requested_by=$2 AND id=$3
-                  AND kind='query' AND format IN ('csv','xlsx') AND status='succeeded'
+                  AND kind=$8 AND format IN ('csv','xlsx') AND status='succeeded'
                   AND spec->>'session_id'=$4 AND spec->>'policy_version'=$5
                   AND spec->>'authz_version'=$6 AND download_token_hash=$7
                   AND downloaded_at IS NULL AND download_expires_at>clock_timestamp()
@@ -185,6 +209,7 @@ async def consume_download_file(
                 str(policy),
                 str(authz),
                 digest,
+                kind,
             )
             if row is None or not _format_matches(row["format"], row["file_path"]):
                 raise ExportNotFound()
@@ -194,7 +219,7 @@ async def consume_download_file(
         try:
             # Policy and session can change while hashing a large artifact.
             async with db.in_tenant(p.tenant_id) as tx:
-                if await _session_versions(tx, p) != (policy, authz):
+                if await _download_scope(tx, p, export_id) != (policy, authz, kind):
                     raise ExportNotFound()
             return DownloadedFile(stream, row["format"])
         except BaseException:

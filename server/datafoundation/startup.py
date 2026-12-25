@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -38,8 +39,13 @@ from datafoundation.config import (
     zens_env_present,
     zens_url_is_db,
 )
-from datafoundation.store import Database, DatabaseUnavailable, Tx
-from datafoundation.store.migrate import MigrationError, migrate, verify, wait_until_current
+from datafoundation.store import Database, DatabaseUnavailable, StoreError, Tx
+from datafoundation.store.migrate import (
+    MigrationError,
+    migrate,
+    verify,
+    wait_until_current,
+)
 from datafoundation.store.sealing import MasterKeyMismatch, ensure_master_key_canary
 from datafoundation.store.selfcheck import SelfCheckFailed, check_connection
 
@@ -70,7 +76,10 @@ def selfcheck_failed(check: int, reason: str = "") -> StartupFailed:
     )
     return StartupFailed(
         EXIT_SELFCHECK,
-        [f"startup_selfcheck_failed check={check}", f"{SELFCHECK_VARIABLE[check]}: {code}"],
+        [
+            f"startup_selfcheck_failed check={check}",
+            f"{SELFCHECK_VARIABLE[check]}: {code}",
+        ],
     )
 
 
@@ -171,7 +180,10 @@ async def check_master_key(db: Database, settings: Settings, *, create: bool = T
     try:
         async with db.platform() as tx:
             created = await ensure_master_key_canary(
-                tx, settings.master_key, settings.master_key_previous, create_missing=create
+                tx,
+                settings.master_key,
+                settings.master_key_previous,
+                create_missing=create,
             )
     except MasterKeyMismatch:
         raise StartupFailed(EXIT_CONFIG, ["DF_MASTER_KEY: master_key_mismatch"]) from None
@@ -220,9 +232,12 @@ def check_data_dirs(root: Path, role: Role, *, uid: int | None = None) -> str | 
 def extension_platform() -> str:
     """DuckDB 的平台名(`linux_amd64`、`linux_arm64`)【假设:镜像只出这两种 Linux 平台】。"""
     machine = platform.machine().lower()
-    arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(
-        machine, machine
-    )
+    arch = {
+        "x86_64": "amd64",
+        "amd64": "amd64",
+        "aarch64": "arm64",
+        "arm64": "arm64",
+    }.get(machine, machine)
     system = "linux" if sys.platform.startswith("linux") else sys.platform
     return f"{system}_{arch}"
 
@@ -320,7 +335,10 @@ async def boot(
         await migrate_or_wait(settings, role, db)
         await check_master_key(db, settings)
         check_disk(
-            settings, role, Path(settings.data_dir) if data_root is None else data_root, ext_dir
+            settings,
+            role,
+            Path(settings.data_dir) if data_root is None else data_root,
+            ext_dir,
         )
     except BaseException:
         await db.close()
@@ -345,6 +363,7 @@ class Readiness:
     ext_dir: Path = EXTENSION_DIR
     migrations_ttl: float = 60.0
     _migrations: tuple[float, str] | None = field(default=None, init=False, repr=False)
+    _local_work: asyncio.Task[dict[str, str]] | None = field(default=None, init=False, repr=False)
 
     async def _database(self) -> str:
         try:
@@ -380,26 +399,56 @@ class Readiness:
             return "db_unreachable"
         return "ok"
 
-    async def checks(self) -> dict[str, str]:
-        database = await self._database()
-        if database != "ok":
-            return {name: database for name in ("database", "migrations", "master_key")} | {
-                "data_dirs": check_data_dirs(self.data_root, self.role) or "ok",
-                "extensions": check_extensions(self.ext_dir) or "ok",
-            }
+    def _check_local(self) -> dict[str, str]:
         return {
-            "database": database,
-            "migrations": await self._migrations_state(),
-            "master_key": await self._master_key(),
             "data_dirs": check_data_dirs(self.data_root, self.role) or "ok",
             "extensions": check_extensions(self.ext_dir) or "ok",
         }
 
+    async def _local_checks(self) -> dict[str, str]:
+        # Local filesystem checks include actual writes and SHA-256 hashing.
+        # Move them off the event loop and coalesce overlapping callers into
+        # a single owned task; a timed-out/canceled HTTP request must not free
+        # the slot while the worker thread is still running. Sequential checks
+        # remain fresh, with no cached healthy result.
+        task = self._local_work
+        if task is None or task.done():
+            task = asyncio.create_task(asyncio.to_thread(self._check_local))
+            self._local_work = task
+
+            def observe(done: asyncio.Task[dict[str, str]]) -> None:
+                if not done.cancelled():
+                    # Retrieve an exception even when every waiter disconnected.
+                    # Awaiters still see the same exception, without raw logging here.
+                    done.exception()
+
+            task.add_done_callback(observe)
+        return await asyncio.shield(task)
+
+    async def checks(self) -> dict[str, str]:
+        database = await self._database()
+        if database != "ok":
+            return {name: database for name in ("database", "migrations", "master_key")} | (
+                await self._local_checks()
+            )
+        return {
+            "database": database,
+            "migrations": await self._migrations_state(),
+            "master_key": await self._master_key(),
+        } | await self._local_checks()
+
     async def paired(self) -> bool:
         try:
             async with self.db.platform() as tx:
-                return bool(await tx.fetchval("SELECT EXISTS (SELECT 1 FROM df.list_tenants())"))
-        except DatabaseUnavailable:
+                # A SaaS platform may be paired before any tenant is installed;
+                # historical tenants can remain after reset/disable. Neither is
+                # evidence of the current local pairing state.
+                return bool(
+                    await tx.fetchval(
+                        "SELECT EXISTS(SELECT 1 FROM df.zens_link WHERE id=1 AND state='paired')"
+                    )
+                )
+        except StoreError:
             return False
 
     async def warnings(self) -> list[str]:
@@ -419,5 +468,5 @@ class Readiness:
                         float(WORKER_ALIVE_SECONDS),
                     )
                 )
-        except DatabaseUnavailable:
+        except StoreError:
             return False

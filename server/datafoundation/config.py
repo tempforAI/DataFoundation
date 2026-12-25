@@ -231,7 +231,7 @@ _SPECS: tuple[_Spec, ...] = (
     _spec("DF_DEPLOY_MODE", SWT, _choice("single", "saas"), required=True),
     _spec("DF_TIER", SWT, _choice("1", "2", "3"), required=True),
     _spec("DF_PUBLIC_URL", SW, _pattern(_URL_ORIGIN), required=True),
-    _spec("DF_CALLBACK_URL", S, _pattern(_URL_ORIGIN)),
+    _spec("DF_CALLBACK_URL", SW, _pattern(_URL_ORIGIN)),
     _spec("DF_JOBS_EMBEDDED", S, _bool, False),
     _spec("DF_DATA_DIR", SWT, _data_dir, DATA_DIR),
     _spec("DF_TRUST_PROXY", S, _bool, False),
@@ -357,6 +357,25 @@ class Settings:
     @property
     def zens_url(self) -> str:  # 只给 bridge 用(架构守卫 zens-client)
         return str(self.values["DF_ZENS_URL"])
+
+    def service_egress_denials(self) -> tuple[tuple[str, int], ...]:
+        """Own service host/port deny entries for unrelated outbound providers.
+
+        Interpret protected addresses only here. Callers get defensive deny
+        entries, never main-program client configuration or credentials.
+        """
+        endpoints: list[tuple[str, int]] = []
+        for name in ("DF_ZENS_URL", "DF_ZENS_WEB_URL", "DF_PUBLIC_URL", "DF_CALLBACK_URL"):
+            value = self.values.get(name)
+            if value is None:
+                continue
+            parts = urlsplit(str(value))
+            if not parts.hostname or parts.scheme not in ("http", "https"):
+                raise ValueError("invalid protected service")
+            endpoints.append(
+                (parts.hostname, parts.port or (443 if parts.scheme == "https" else 80))
+            )
+        return tuple(dict.fromkeys(endpoints))
 
 
 def _required_secret(values: Mapping[str, Any], name: str) -> Secret:

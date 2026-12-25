@@ -1,18 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 from typing import Any
+from uuid import UUID
 
 import asyncpg
 import pytest
 
 from datafoundation.actions.params import ActionFailure
-from datafoundation.actions.sql import TableShape, parse_action
+from datafoundation.actions.sql import Plan, TableShape, parse_action
 from datafoundation.config import Secret
 from datafoundation.connect import action_postgres as native
 from datafoundation.connect.egress import EgressDenied, EgressPolicy, PinnedTarget
+from datafoundation.connect.native_identity import DatabaseIdentity, RelationIdentity
 from datafoundation.connect.postgres import ProbeFailure
 from datafoundation.connect.source import PostgresConfig
+from datafoundation.connect.source_slots import SourceLease, SourceSlots
 
 CFG = PostgresConfig(host="fixture.test", database="orders", username="writer", sslmode="disable")
 POLICY = EgressPolicy("single")
@@ -25,6 +29,7 @@ PLAN = parse_action(
     {"properties": {"status": {"type": "string"}, "id": {"type": "integer"}}},
 )
 PARAMS = {"status": "new", "id": 1}
+IDENTITY = RelationIdentity(DatabaseIdentity("123", 1), 1).bind(1)
 
 
 class Tx:
@@ -54,23 +59,101 @@ class Conn:
         self.tx = Tx()
         self.closed = False
         self.terminated = False
+        self.close_unconfirmed = False
+        self.close_cancel = False
         self.count = 1
         self.trigger = False
+        self.inheritance = False
+        self.rules = False
+        self.cascade = False
         self.relkind = "r"
+        self.semantic_flag: str | None = None
+        self.unsafe_column: str | None = None
+        self.default_present = False
+        self.identity_column = ""
+        self.oid = 1
+        self.event_trigger = False
+        self.view_flag: str | None = None
         self.shape = True
         self.executed: list[str] = []
 
     def transaction(self) -> Tx:
         return self.tx
 
+    async def fetchval(self, sql: str, *args: Any) -> Any:
+        assert "pg_event_trigger" in sql
+        return self.event_trigger
+
     async def fetchrow(self, sql: str, *args: Any) -> Any:
-        return {"oid": 1, "relkind": self.relkind, "has_triggers": self.trigger}
+        if "pg_my_temp_schema" in sql:
+            evidence = {
+                "oid": 99,
+                "relkind": "v",
+                "relpersistence": "t",
+                "same_owner": True,
+                "reloptions": ["security_invoker=true"],
+                "updatable": True,
+                "rules": 1,
+                "returns": 1,
+                "triggers": 0,
+                "dependencies": [self.oid],
+                "columns": ["id", "status"],
+            }
+            if self.view_flag:
+                evidence[self.view_flag] = {
+                    "relkind": "r",
+                    "relpersistence": "p",
+                    "same_owner": False,
+                    "reloptions": [],
+                    "updatable": False,
+                    "rules": 2,
+                    "returns": 0,
+                    "triggers": 1,
+                    "dependencies": [999],
+                    "columns": ["id"],
+                }[self.view_flag]
+            return evidence
+        return {
+            "oid": self.oid,
+            "relkind": self.relkind,
+            "has_triggers": self.trigger,
+            "has_inheritance": self.inheritance,
+            "has_rules": self.rules,
+            "has_cascade": self.cascade,
+            "ordinary_heap": self.semantic_flag != "ordinary_heap",
+            "has_row_policy": self.semantic_flag == "has_row_policy",
+            "has_expression_constraint": self.semantic_flag == "has_expression_constraint",
+            "has_unsafe_index": self.semantic_flag == "has_unsafe_index",
+            "has_unsafe_fk": self.semantic_flag == "has_unsafe_fk",
+        }
 
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
         if "pg_attribute" in sql:
             if "pg_index" in sql:
                 return [{"attname": "id"}]
-            return [{"attname": "id"}, {"attname": "status"}] if self.shape else [{"attname": "id"}]
+            fields = []
+            for name, pg_type, oid in (("id", "int4", 23), ("status", "text", 25)):
+                if name != "id" and not self.shape:
+                    break
+                row = {
+                    "attname": name,
+                    "type_oid": oid,
+                    "typname": pg_type,
+                    "typtype": "b",
+                    "type_schema": "pg_catalog",
+                    "attgenerated": "",
+                    "attidentity": "",
+                    "atthasdef": False,
+                }
+                if name == "status":
+                    row["atthasdef"] = self.default_present
+                    row["attidentity"] = self.identity_column
+                    if self.unsafe_column:
+                        row[self.unsafe_column] = (
+                            16384 if self.unsafe_column == "type_oid" else "unsafe"
+                        )
+                fields.append(row)
+            return fields
         if "FOR UPDATE" in sql:
             return [{"id": 1, "status": "old"}]
         return [{"id": 1, "status": "new"}]
@@ -79,13 +162,23 @@ class Conn:
         self.executed.append(sql)
         if sql.startswith("UPDATE"):
             return f"UPDATE {self.count}"
+        if sql.startswith("INSERT"):
+            return f"INSERT 0 {self.count}"
+        if sql.startswith("DELETE"):
+            return f"DELETE {self.count}"
         return "OK"
 
     async def close(self, timeout: float = 1) -> None:
-        self.closed = True
+        if self.close_cancel:
+            raise asyncio.CancelledError
+        self.closed = not self.close_unconfirmed
+
+    def is_closed(self) -> bool:
+        return self.closed
 
     def terminate(self) -> None:
         self.terminated = True
+        self.closed = True
 
 
 @pytest.fixture
@@ -98,23 +191,34 @@ def setup(monkeypatch: pytest.MonkeyPatch) -> Conn:
     async def verified(*args: Any) -> None:
         pass
 
+    async def identity(*args: Any) -> DatabaseIdentity:
+        return IDENTITY.relation.database
+
+    monkeypatch.setattr(native, "read_database_identity", identity)
     monkeypatch.setattr(native, "_connect", open_)
     monkeypatch.setattr(native, "_deny_internal_database", verified)
     return conn
 
 
 async def call(
-    *, preview: bool, expected: int | None = None, max_rows: int = 2
+    *,
+    preview: bool,
+    expected: int | None = None,
+    max_rows: int = 2,
+    plan: Plan = PLAN,
+    lease: SourceLease | None = None,
 ) -> native.NativeResult:
     return await native.execute_postgres_action(
         CFG,
         Secret("fixture"),
         POLICY,
-        PLAN,
+        plan,
         PARAMS,
         preview=preview,
         expected=expected,
         max_rows=max_rows,
+        expected_identity=IDENTITY,
+        source_lease=lease,
     )
 
 
@@ -156,6 +260,31 @@ async def test_failure_and_ambiguous_commit(setup: Conn) -> None:
     setup.trigger = True
     assert (await call(preview=True)).code == "action_sql_forbidden"
     setup.trigger = False
+    setup.inheritance = True
+    before = len([sql for sql in setup.executed if sql.startswith("UPDATE")])
+    assert (await call(preview=True)).code == "action_sql_forbidden"
+    assert len([sql for sql in setup.executed if sql.startswith("UPDATE")]) == before
+    assert any("IN SHARE ROW EXCLUSIVE MODE" in sql for sql in setup.executed)
+    setup.inheritance = False
+    for attr in ("rules", "cascade"):
+        setattr(setup, attr, True)
+        assert (await call(preview=False, expected=1)).code == "action_sql_forbidden"
+        assert len([sql for sql in setup.executed if sql.startswith("UPDATE")]) == before
+        setattr(setup, attr, False)
+    for flag in (
+        "ordinary_heap",
+        "has_row_policy",
+        "has_expression_constraint",
+        "has_unsafe_index",
+        "has_unsafe_fk",
+    ):
+        setup.semantic_flag = flag
+        assert (await call(preview=True)).code == "action_sql_forbidden"
+    setup.semantic_flag = None
+    for column in ("type_schema", "type_oid", "typname", "typtype", "attgenerated", "attidentity"):
+        setup.unsafe_column = column
+        assert (await call(preview=True)).code == "action_sql_forbidden"
+    setup.unsafe_column = None
     setup.shape = False
     assert (await call(preview=True)).code == "action_sql_forbidden"
     setup.tx = Tx()
@@ -168,6 +297,107 @@ async def test_failure_and_ambiguous_commit(setup: Conn) -> None:
     with pytest.raises(ActionFailure):
         native._quote("unsafe;")
     assert await native._after(setup, PLAN, []) == []
+
+
+@pytest.mark.security
+@pytest.mark.req("06:C-32")
+@pytest.mark.asyncio
+async def test_native_identity_and_insert_default_boundaries(setup: Conn) -> None:
+    setup.oid = 2
+    assert (await call(preview=True)).code == "action_changed"
+    assert not any(sql.startswith("UPDATE") for sql in setup.executed)
+    setup.oid = 1
+    schema = {"properties": {"id": {"type": "integer"}, "status": {"type": "string"}}}
+    omitted = parse_action(
+        "INSERT INTO sales.orders (id) VALUES (:id)",
+        "postgresql",
+        "sales.orders",
+        SHAPE,
+        schema,
+    )
+    explicit = parse_action(
+        "INSERT INTO sales.orders (id,status) VALUES (:id,:status)",
+        "postgresql",
+        "sales.orders",
+        SHAPE,
+        schema,
+    )
+    setup.default_present = True
+    assert (await call(preview=True, plan=omitted)).code == "action_sql_forbidden"
+    assert not any(sql.startswith("INSERT") for sql in setup.executed)
+    assert (await call(preview=True, plan=explicit)).status == "succeeded"
+    assert (await call(preview=True)).status == "succeeded"
+    setup.default_present = False
+    setup.identity_column = "d"
+    assert (await call(preview=True, plan=omitted)).code == "action_sql_forbidden"
+    assert (await call(preview=True, plan=explicit)).status == "succeeded"
+    setup.identity_column = "a"
+    assert (await call(preview=True, plan=explicit)).code == "action_sql_forbidden"
+    setup.identity_column = ""
+    assert (await call(preview=True, plan=omitted)).status == "succeeded"
+
+
+@pytest.mark.security
+@pytest.mark.asyncio
+async def test_unbound_temp_view_and_event_trigger_never_dispatch(setup: Conn) -> None:
+    setup.event_trigger = True
+    denied = await call(preview=True)
+    assert denied.code == "action_sql_forbidden"
+    assert not any("CREATE TEMP VIEW" in sql or sql.startswith("UPDATE") for sql in setup.executed)
+    setup.event_trigger = False
+    for flag in (
+        "relkind",
+        "relpersistence",
+        "same_owner",
+        "reloptions",
+        "updatable",
+        "rules",
+        "returns",
+        "triggers",
+        "dependencies",
+        "columns",
+    ):
+        setup.view_flag = flag
+        result = await call(preview=False, expected=1)
+        assert result.code == "action_changed"
+        assert not any(sql.startswith("UPDATE") for sql in setup.executed)
+    setup.view_flag = None
+    assert (await call(preview=False, expected=1)).status == "succeeded"
+    statements = [sql for sql in setup.executed if sql.startswith("UPDATE")]
+    assert len(statements) == 1 and '"pg_temp"."' in statements[0]
+    assert "sales.orders" not in statements[0]
+    assert any('FROM ONLY "sales"."orders"' in sql for sql in setup.executed)
+
+
+@pytest.mark.security
+@pytest.mark.asyncio
+async def test_action_slot_confirmed_close_and_known_commit(setup: Conn) -> None:
+    slots = SourceSlots()
+    tenant, source = UUID(int=1), UUID(int=2)
+    lease = await slots.acquire(tenant, source, 1, timeout_s=0)
+    assert (await call(preview=False, expected=1, lease=lease)).status == "succeeded"
+    assert setup.tx.committed and setup.closed and slots.active_weight(tenant, source) == 0
+
+    setup.tx = Tx()
+    setup.close_unconfirmed = True
+    lease = await slots.acquire(tenant, source, 1, timeout_s=0)
+    result = await call(preview=False, expected=1, lease=lease)
+    assert result.status == "succeeded" and setup.tx.committed
+    assert not setup.closed and slots.active_weight(tenant, source) == 1
+    # This isolated recording pool is quarantined; no refund after unconfirmed close.
+    setup.close_unconfirmed = False
+    setup.close_cancel = True
+    setup.tx = Tx()
+    other = UUID(int=3)
+    lease = await slots.acquire(tenant, other, 1, timeout_s=0)
+    result = await call(preview=False, expected=1, lease=lease)
+    assert result.status == "succeeded" and setup.tx.committed and setup.terminated
+    assert slots.active_weight(tenant, other) == 0
+    setup.tx = Tx()
+    lease = await slots.acquire(tenant, other, 1, timeout_s=0)
+    with pytest.raises(asyncio.CancelledError):
+        await call(preview=True, lease=lease)
+    assert setup.tx.rolled and slots.active_weight(tenant, other) == 0
 
 
 @pytest.mark.req("06:C-32")
@@ -193,4 +423,8 @@ async def test_connect_pin_and_server_settings(monkeypatch: pytest.MonkeyPatch) 
         raise EgressDenied("egress_blocked", "fixture")
 
     monkeypatch.setattr(native, "_connect", blocked)
-    assert (await call(preview=True)).status == "failed"
+    slots = SourceSlots()
+    tenant, source = UUID(int=11), UUID(int=12)
+    lease = await slots.acquire(tenant, source, 1, timeout_s=0)
+    assert (await call(preview=True, lease=lease)).status == "failed"
+    assert slots.active_weight(tenant, source) == 0

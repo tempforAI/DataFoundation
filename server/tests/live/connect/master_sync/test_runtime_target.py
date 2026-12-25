@@ -30,11 +30,27 @@ from tests.support.metadb_fixtures import with_db
 pytestmark = [pytest.mark.live, pytest.mark.security]
 
 
+async def seed_current_pair(db: Database, s: Setup) -> None:
+    """Synthetic signed fixture must have real current DB authority as well."""
+    async with db.platform() as tx:
+        await tx.execute(
+            """INSERT INTO df.zens_link(id,state,zens_url,client_id,issuer,protocol_version,
+                   endpoints,timezone,scopes_allowed,manifest,base_url,web_origin,paired_at)
+               VALUES(1,'paired','https://zens.test',$1,'zens','1.0','{}','UTC',
+                   ARRAY['openid','ontology.read','records.write'],'{}',
+                   'https://df.test','https://df.test',clock_timestamp())
+               ON CONFLICT(id) DO UPDATE SET state='paired',client_id=EXCLUDED.client_id,
+                   scopes_allowed=EXCLUDED.scopes_allowed,paired_at=clock_timestamp()""",
+            UUID(s.client_id),
+        )
+
+
 def test_real_pg_runtime_target_signed_scope_and_job(migrated_db: MetaDb) -> None:
     async def body(db: Database) -> None:
         await seed(db)
         s = Setup()
         s.tenant, s.user = str(T), str(U)
+        await seed_current_pair(db, s)
         installation, account = UUID(s.install), UUID(s.account)
         async with db.in_tenant(T) as tx:
             await tx.execute(

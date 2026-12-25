@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -66,6 +67,9 @@ class MemoryTx:
                 "type": "postgresql",
                 "config": CONFIG.model_dump_json(),
                 "credential_version": 1,
+                # Match the actual source-slot admission and post-wait stamp projection.
+                "max_concurrency": 2,
+                "updated_at": datetime(2026, 12, 25, tzinfo=UTC),
             }
         if "SELECT id FROM df.sources" in sql:
             return {"id": SOURCE}

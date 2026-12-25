@@ -12,12 +12,16 @@ from uuid import UUID
 import pytest
 
 from datafoundation.connect import source_objects as o
+from datafoundation.connect.native_identity import BoundIdentity, DatabaseIdentity, RelationIdentity
 from datafoundation.policy.decision import ColumnSpec, DatasetSpec, PolicyPrincipal
 from datafoundation.policy.repository import Snapshot
 from datafoundation.store import Database, Tx
 from tests.connect.test_service_unit import NOW, PRINCIPAL, SOURCE, TENANT, USER
 
 OBJ, VIEW, BATCH, DATASET, SECOND, ID, PRIVATE = (UUID(int=i) for i in range(20, 27))
+
+BOUND = RelationIdentity(DatabaseIdentity("123", 42), 123).bind(1)
+OBSERVED: dict[tuple[str, str], BoundIdentity | None] = {("public", "orders"): BOUND}
 
 
 def snapshot() -> Snapshot:
@@ -74,6 +78,7 @@ class Memory:
                 "primary_key": ["id", "note"],
                 "comment": "example private note",
                 "hidden": False,
+                "native_identity": BOUND.json(),
             }
             for id, name, kind in ((OBJ, "orders", "table"), (VIEW, "view", "view"))
         ]
@@ -104,6 +109,8 @@ class Memory:
             return self.datasets
         if "df.dataset_columns" in sql:
             return self.dataset_columns
+        if "df.source_discoveries" in sql:
+            return []
         if "df.source_object_columns" in sql:
             self.column_args = args
             allowed = set(zip(args[3], args[4], strict=True))
@@ -123,6 +130,13 @@ class Memory:
                 "schema_name": "public",
                 "table_name": "orders",
                 "required_filters": [],
+                "physical": {
+                    "schema": "public",
+                    "table": "orders",
+                    "config_version": 1,
+                    "discovery_id": str(BATCH),
+                    "native_identity": BOUND.json(),
+                },
             }
         ]
         self.dataset_columns = [
@@ -236,29 +250,34 @@ async def test_registered_aliases_and_unknown_views_fail_closed(harness: Any) ->
     tx = cast(Tx, memory)
     snap = snapshot()
     key = ("public", "orders")
-    projection = (await o._projections(tx, PRINCIPAL, snap, SOURCE))[key]
+    projection = (await o._projections(tx, PRINCIPAL, snap, SOURCE, 1, OBSERVED))[key]
     assert projection is not None and projection.columns == frozenset({"id"})
+    legacy = memory.datasets[0]["physical"]
+    memory.datasets[0]["physical"] = {"schema": "public", "table": "orders"}
+    assert (await o._projections(tx, PRINCIPAL, snap, SOURCE, 1, OBSERVED))[key] is None
+    memory.datasets[0]["physical"] = legacy
+    assert (await o._projections(tx, PRINCIPAL, snap, SOURCE, 2, OBSERVED))[key] is None
     # Unknown registration identity, hidden alias or no matching current dataset
     # cannot be re-exposed by another visible alias.
     memory.datasets.append(dict(memory.datasets[0], id=SECOND))
-    assert (await o._projections(tx, PRINCIPAL, snap, SOURCE))[key] is None
+    assert (await o._projections(tx, PRINCIPAL, snap, SOURCE, 1, OBSERVED))[key] is None
     memory.datasets.reverse()
-    assert (await o._projections(tx, PRINCIPAL, snap, SOURCE))[key] is None
+    assert (await o._projections(tx, PRINCIPAL, snap, SOURCE, 1, OBSERVED))[key] is None
     memory.datasets = memory.datasets[1:]
     memory.datasets[0]["required_filters"] = ["id"]
-    projection = (await o._projections(tx, PRINCIPAL, snap, SOURCE))[key]
+    projection = (await o._projections(tx, PRINCIPAL, snap, SOURCE, 1, OBSERVED))[key]
     assert projection is not None and not projection.estimates
     memory.datasets[0]["origin"] = "view_sql"
     with pytest.raises(o.ObjectListFailure):
-        await o._projections(tx, PRINCIPAL, snap, SOURCE)
+        await o._projections(tx, PRINCIPAL, snap, SOURCE, 1, OBSERVED)
     memory.datasets[0]["origin"] = "table"
     memory.datasets[0]["schema_name"] = None
     with pytest.raises(o.ObjectListFailure):
-        await o._projections(tx, PRINCIPAL, snap, SOURCE)
+        await o._projections(tx, PRINCIPAL, snap, SOURCE, 1, OBSERVED)
     memory.datasets[0]["schema_name"] = "public"
     memory.dataset_columns *= 50001
     with pytest.raises(o.ObjectListFailure):
-        await o._projections(tx, PRINCIPAL, snap, SOURCE)
+        await o._projections(tx, PRINCIPAL, snap, SOURCE, 1, OBSERVED)
 
 
 @pytest.mark.security

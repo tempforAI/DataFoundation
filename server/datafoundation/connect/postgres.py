@@ -20,8 +20,11 @@ import asyncpg
 from datafoundation.clock import SYSTEM_CLOCK, Clock
 from datafoundation.config import Secret
 
+from . import postgres_tls
 from .egress import EgressDenied, EgressPolicy, pin_target
+from .native_identity import RelationIdentity, read_database_identity
 from .source import PostgresConfig
+from .source_slots import SourceCloseUnconfirmed
 
 _SIGNATURES = ("ext_installations", "agent_turns", "record_history")
 _SYSTEM = ("pg_catalog", "information_schema", "pg_toast")
@@ -63,6 +66,7 @@ class TableInfo:
     comment: str = ""
     row_estimate: int | None = None
     bytes_estimate: int | None = None
+    native_identity: RelationIdentity | None = None
 
 
 @dataclass(frozen=True)
@@ -96,6 +100,21 @@ async def _connect(
     target = await pin_target(policy, config.host, config.port)
     if policy.mode == "saas" and config.sslmode in ("disable", "allow", "prefer"):
         raise ProbeFailure("tls_failed")
+    if config.sslmode == "verify-full":
+        try:
+            return await postgres_tls.connect_verify_full(
+                config,
+                target,
+                password,
+                statement_timeout=statement_timeout,
+                server_settings={
+                    "default_transaction_read_only": "on",
+                    "statement_timeout": str(statement_timeout * 1000),
+                    "search_path": "pg_catalog",
+                },
+            )
+        except postgres_tls.TLSUnavailable:
+            raise ProbeFailure("tls_failed") from None
     tls = _tls(config, target.host, str(target.ip))
     try:
         return await asyncpg.connect(
@@ -125,6 +144,24 @@ async def _close(conn: Any) -> None:
         raise
     except Exception:
         conn.terminate()
+
+
+def _ensure_closed(conn: Any) -> None:
+    # Actual asyncpg connections expose synchronous transport state. An
+    # absent, failing or false observation cannot refund a source lease.
+    try:
+        if conn.is_closed() is True:
+            return
+    except Exception:
+        raise SourceCloseUnconfirmed("source connection closure unconfirmed") from None
+    raise SourceCloseUnconfirmed("source connection closure unconfirmed")
+
+
+async def _close_confirmed(conn: Any) -> None:
+    try:
+        await _close(conn)
+    finally:
+        _ensure_closed(conn)
 
 
 async def _deny_internal_database(conn: Any) -> None:
@@ -175,6 +212,7 @@ SELECT n.nspname AS schema,c.relname AS name,c.relkind::text AS kind,
 # by actual discovery, never by the enable/health probe.
 _DISCOVERY_TABLE_SQL = """
 SELECT n.nspname AS schema,c.relname AS name,c.relkind::text AS kind,
+       c.oid::bigint AS relation_oid,
        CASE WHEN c.relkind IN ('r','p','m') AND c.reltuples>=0
             THEN c.reltuples::bigint END AS row_estimate,
        CASE WHEN c.relkind IN ('r','m') THEN pg_catalog.pg_total_relation_size(c.oid)
@@ -249,7 +287,7 @@ async def probe_postgres(
         warnings = ()
     finally:
         if conn is not None:
-            await _close(conn)
+            await _close_confirmed(conn)
     return ProbeResult(
         category == "ok",
         category,
@@ -322,8 +360,9 @@ async def discover_postgres(
     try:
         async with asyncio.timeout(600):
             conn = await _connect(config, password, policy, statement_timeout=30)
-            async with conn.transaction(readonly=True):
+            async with conn.transaction(readonly=True, isolation="repeatable_read"):
                 await _deny_internal_database(conn)
+                database_identity = await read_database_identity(conn)
                 tables = await conn.fetch(_DISCOVERY_TABLE_SQL, list(config.schemas))
                 truncated = len(tables) > 5000
                 for row in tables[:5000]:
@@ -370,11 +409,12 @@ async def discover_postgres(
                             str(row.get("comment") or ""),
                             row.get("row_estimate"),
                             row.get("bytes_estimate"),
+                            RelationIdentity.parse(database_identity, row.get("relation_oid")),
                         )
                     )
     except Exception as exc:
         raise ProbeFailure(_category(exc)) from None
     finally:
         if conn is not None:
-            await _close(conn)
+            await _close_confirmed(conn)
     return Discovery(tuple(result), truncated)

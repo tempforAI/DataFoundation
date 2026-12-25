@@ -5,6 +5,7 @@ import secrets
 import socket
 from pathlib import Path
 
+from datafoundation.audit.export_jobs import register_audit_export
 from datafoundation.config import Role, Settings
 from datafoundation.engine.factory import EngineUnavailable
 from datafoundation.engine.runtime import WorkerSnapshotSettings
@@ -58,7 +59,8 @@ def register_shared_export_worker(
     if not 1 <= concurrency <= 16 or concurrency * worst_memory > worker.budget_mib:
         raise EngineUnavailable("export worker memory budget exceeded")
     register_export(registry, worker)
-    return f"{socket.gethostname()}:{os.getpid()}:export-{secrets.token_hex(4)}"
+    register_audit_export(registry, worker.data_dir)
+    return f"{socket.gethostname()}:{os.getpid()}:export-audit-{secrets.token_hex(4)}"
 
 
 def register_embedded_export_runtime(
@@ -77,4 +79,5 @@ def register_embedded_export_runtime(
     ):
         raise EngineUnavailable("embedded export configuration unsupported")
     register_embedded_export(registry, shared)
-    return f"{socket.gethostname()}:{os.getpid()}:embedded-export-{secrets.token_hex(4)}"
+    register_audit_export(registry, shared.registry.runtime.data_dir)
+    return f"{socket.gethostname()}:{os.getpid()}:embedded-export-audit-{secrets.token_hex(4)}"

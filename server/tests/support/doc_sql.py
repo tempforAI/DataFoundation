@@ -29,6 +29,9 @@ FORWARD_MIGRATIONS = (
     "0011_audit_anchor_order",
     "0012_master_sync_identity",
     "0013_ai_usage_reservations",
+    "0014_audit_export_kind",
+    "0015_source_object_identity",
+    "0016_agent_result_watermarks",
 )
 _SECTION = re.compile(r"^## [0-9A-Z]+\. (?:\d{4} .*?\(`(\d{4}_[a-z0-9_]+)\.sql`\)|.*)$")
 # §2.2 末的迁移版本表由执行器自己建(05 §1.7 第 1 步),不在基线文件里。

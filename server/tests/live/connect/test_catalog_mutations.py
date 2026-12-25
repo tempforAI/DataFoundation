@@ -347,13 +347,30 @@ def test_real_registered_dataset_mutation(
                     pgid,
                 )
                 assert len(discovered_columns) == 3
+                evidence = await tx.fetchrow(
+                    """SELECT d.id,o.native_identity::text FROM df.source_discoveries d
+                    JOIN df.source_objects o ON o.discovery_id=d.id
+                    WHERE d.source_id=$1 AND d.status='succeeded' AND o.object_name='orders'""",
+                    pgid,
+                )
+                assert evidence is not None and evidence["native_identity"] is not None
+                discovery_id = evidence["id"]
                 await tx.execute(
                     """INSERT INTO df.datasets(id,tenant_id,space,name,kind,origin,
                     source_id,physical,owner_id)
-                    VALUES($1,$2,'pg_customer_catalog','orders','federated','table',$3,'{"schema":"public","table":"orders"}',$4)""",
+                    VALUES($1,$2,'pg_customer_catalog','orders','federated','table',$3,$4::jsonb,$5)""",
                     direct,
                     tenant,
                     pgid,
+                    json.dumps(
+                        {
+                            "schema": "public",
+                            "table": "orders",
+                            "config_version": 1,
+                            "discovery_id": str(discovery_id),
+                            "native_identity": json.loads(evidence["native_identity"]),
+                        }
+                    ),
                     owner.user_id,
                 )
                 await tx.execute(

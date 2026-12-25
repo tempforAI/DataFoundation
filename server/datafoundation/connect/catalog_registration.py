@@ -16,6 +16,8 @@ from datafoundation.ai.catalog_rules import Column, Rule, classify
 from datafoundation.ai.context import scrub_text
 from datafoundation.audit.oplog import Actor, record
 from datafoundation.connect.catalog_read import CatalogRead, DatasetDetail, _current_features
+from datafoundation.connect.direct_types import engine_type as _engine
+from datafoundation.connect.native_identity import BoundIdentity, parse_bound
 from datafoundation.connect.repository import SourceConflict
 from datafoundation.connect.service import _active
 from datafoundation.jobs.queue import enqueue
@@ -32,19 +34,6 @@ from datafoundation.tenancy.principal import Principal
 
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 _SYSTEM = re.compile(r"^(?:_df_|df_|pg_)", re.I)
-_TYPES = {
-    "string": "VARCHAR",
-    "integer": "BIGINT",
-    "float": "DOUBLE",
-    "boolean": "BOOLEAN",
-    "date": "DATE",
-    "time": "TIME",
-    "timestamp": "TIMESTAMP",
-    "timestamptz": "TIMESTAMPTZ",
-    "json": "JSON",
-    "binary": "BLOB",
-    "uuid": "UUID",
-}
 _LIMIT = 2000
 
 
@@ -96,16 +85,6 @@ def _unique(base: str, used: set[str]) -> str:
         suffix = f"_{idx}"
         key = base[: 63 - len(suffix)].rstrip("_") + suffix
     raise SourceConflict("dataset_name_taken")
-
-
-def _engine(logical: str, native: str) -> str | None:
-    if logical == "integer":
-        return {"smallint": "SMALLINT", "integer": "INTEGER", "bigint": "BIGINT"}.get(
-            native.lower(), "BIGINT"
-        )
-    if re.fullmatch(r"decimal\((?:[1-9]|[12][0-9]|3[0-8]),(?:[0-9]|[12][0-9]|3[0-8])\)", logical):
-        return logical.upper()
-    return _TYPES.get(logical)
 
 
 def _columns(rows: list[Row], hidden: list[str]) -> list[RegisteredColumn]:
@@ -211,7 +190,8 @@ class CatalogRegistration:
             ):
                 raise SourceConflict("source_state_invalid")
             obj = await tx.fetchrow(
-                """SELECT id,schema_name,object_name,object_kind,hidden,primary_key,row_estimate
+                """SELECT id,schema_name,object_name,object_kind,hidden,primary_key,row_estimate,
+                native_identity::text
                 FROM df.source_objects WHERE id=$1 AND discovery_id=$2 FOR SHARE""",
                 body.object_id,
                 discovery["id"],
@@ -219,6 +199,9 @@ class CatalogRegistration:
             if obj is None or obj["hidden"]:
                 raise SourceConflict("source_object_not_found")
             if obj["object_kind"] != "table" or not obj["schema_name"] or not obj["object_name"]:
+                raise SourceConflict("source_state_invalid")
+            native_identity = parse_bound(obj["native_identity"], body.source_config_version)
+            if native_identity is None:
                 raise SourceConflict("source_state_invalid")
             # Prevent a second logical dataset bound to the same table from
             # escaping grants, masks or row constraints on its first binding.
@@ -298,7 +281,18 @@ class CatalogRegistration:
             ):
                 raise SourceConflict("validation_failed")
             await self._insert(
-                tx, principal, body, source, obj, discovery, dataset_id, name, primary, columns
+                tx,
+                principal,
+                body,
+                source,
+                obj,
+                discovery,
+                dataset_id,
+                name,
+                primary,
+                columns,
+                discovered,
+                native_identity,
             )
             # Reuse the actual catalog job type. Registration itself remains
             # available with local classification when no worker is mounted.
@@ -330,6 +324,8 @@ class CatalogRegistration:
         name: str,
         primary: list[str],
         columns: list[RegisteredColumn],
+        discovered: list[Row],
+        native_identity: BoundIdentity,
     ) -> None:
         row_estimate = obj["row_estimate"]
         if row_estimate is not None and row_estimate < 0:
@@ -344,7 +340,15 @@ class CatalogRegistration:
             source["key"],
             name,
             source["id"],
-            json.dumps({"schema": obj["schema_name"], "table": obj["object_name"]}),
+            json.dumps(
+                {
+                    "schema": obj["schema_name"],
+                    "table": obj["object_name"],
+                    "config_version": body.source_config_version,
+                    "discovery_id": str(discovery["id"]),
+                    "native_identity": native_identity.json(),
+                }
+            ),
             principal.user_id,
             primary,
             body.required_filters,
@@ -379,6 +383,32 @@ class CatalogRegistration:
                 for idx, c in enumerate(columns, 1)
             ],
         )
+        # Persist omissions as removed internal tombstones, so a later
+        # rediscovery cannot silently promote hidden/system/unknown columns.
+        active = {c.raw for c in columns}
+        excluded = [r for r in discovered if r["name"] not in active]
+        if excluded:
+            await tx.executemany(
+                """INSERT INTO df.dataset_columns(id,tenant_id,dataset_id,ordinal,name,
+                source_column,logical_type,engine_type,nullable,sensitivity,
+                sensitivity_pending,is_system,removed_at)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'secret',true,true,clock_timestamp())""",
+                [
+                    (
+                        cid,
+                        principal.tenant_id,
+                        dataset,
+                        ordinal,
+                        f"_df_excluded_{cid.hex}",
+                        row["name"],
+                        row["logical_type"],
+                        _engine(row["logical_type"], row["native_type"]) or "UNKNOWN",
+                        row["nullable"],
+                    )
+                    for ordinal, row in enumerate(excluded, len(columns) + 1)
+                    for cid in (uuid4(),)
+                ],
+            )
         await tx.execute(
             """INSERT INTO df.lineage_edges(tenant_id,from_type,from_id,to_type,to_id,
             via_type,via_id)

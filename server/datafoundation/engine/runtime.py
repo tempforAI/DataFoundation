@@ -16,6 +16,7 @@ from datafoundation.config import Role, Settings
 from .async_query import AsyncSnapshotEngine
 from .cache import CacheLimits, InstanceCache
 from .factory import EngineUnavailable, SnapshotSpec
+from .federated import FederatedRuntime
 
 
 def _budget(settings: Settings, container_limit_mib: int | None) -> int:
@@ -31,7 +32,7 @@ def _budget(settings: Settings, container_limit_mib: int | None) -> int:
     if (
         type(configured) is not int
         or configured < 1
-        or (container_limit_mib is not None and configured > container_limit_mib)
+        or (container_limit_mib is not None and configured > container_limit_mib * 80 // 100)
     ):
         raise EngineUnavailable("invalid engine memory budget")
     return configured
@@ -44,6 +45,7 @@ class ServerSnapshotRuntime:
     cache: InstanceCache
     engine: AsyncSnapshotEngine
     api_projection_reserved_mib: int = 0
+    federated: FederatedRuntime | None = None
 
     @classmethod
     def from_settings(
@@ -53,6 +55,7 @@ class ServerSnapshotRuntime:
         *,
         container_limit_mib: int | None = None,
         reserve_api_projection: bool = False,
+        reserve_federated: bool = False,
     ) -> ServerSnapshotRuntime:
         if settings.role is not Role.SERVER:
             raise EngineUnavailable("server snapshot role required")
@@ -60,9 +63,18 @@ class ServerSnapshotRuntime:
         # An API projection opens one isolated native 512 MiB snapshot.
         # Reserve that slot from, never add it to, the measured total.
         reserved = 512 if reserve_api_projection and budget >= 1024 else 0
+        max_instances = int(settings.engine_max_instances)
+        pg_reserved = (
+            512
+            if reserve_federated
+            and container_limit_mib is not None
+            and budget - reserved >= 1024
+            and max_instances >= 2
+            else 0
+        )
         limits = CacheLimits(
-            memory_budget_mib=budget - reserved,
-            max_instances=int(settings.engine_max_instances),
+            memory_budget_mib=budget - reserved - pg_reserved,
+            max_instances=max_instances - int(bool(pg_reserved)),
             tenant_concurrency=int(settings.engine_tenant_concurrency),
         )
         cache = InstanceCache(limits)
@@ -71,7 +83,9 @@ class ServerSnapshotRuntime:
             engine = AsyncSnapshotEngine(
                 cache, controller_threads=min(8, max_pending), max_pending=max_pending
             )
-            return cls(Path(settings.data_dir), extension_dir, cache, engine, reserved)
+            data_dir = Path(settings.data_dir)
+            federated = FederatedRuntime(data_dir, extension_dir) if pg_reserved else None
+            return cls(data_dir, extension_dir, cache, engine, reserved, federated)
         except Exception:
             cache.close()
             raise
@@ -84,7 +98,9 @@ class ServerSnapshotRuntime:
 
     def close(self, timeout_s: float = 5) -> bool:
         self.engine.close()
-        return self.cache.close(timeout_s)
+        local_closed = self.cache.close(timeout_s)
+        pg_closed = self.federated is None or self.federated.close(timeout_s)
+        return local_closed and pg_closed
 
 
 @dataclass(frozen=True)

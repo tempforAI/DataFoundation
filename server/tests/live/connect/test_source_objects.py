@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Callable
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
@@ -191,6 +191,51 @@ def test_real_source_objects_current_acl_hidden_columns_and_pagination(
                         str(dataset),
                     )
                     await tx.execute("UPDATE df.tenants SET policy_version=policy_version+1")
+                legacy = await client.get(path, headers=owner_h, params={"kind": "table"})
+                assert legacy.status_code == 200 and legacy.json()["total"] == 0
+                async with db.in_tenant(tenant) as tx:
+                    identity = json.loads(
+                        await tx.fetchval(
+                            "SELECT native_identity::text FROM df.source_objects WHERE id=$1",
+                            UUID(orders["id"]),
+                        )
+                    )
+                bound = {
+                    "schema": "public",
+                    "table": "orders",
+                    "config_version": 1,
+                    "discovery_id": payload["discovery"]["id"],
+                    "native_identity": identity,
+                }
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        "UPDATE df.datasets SET physical=$2::jsonb WHERE id=$1",
+                        dataset,
+                        json.dumps(dict(bound, config_version=2)),
+                    )
+                stale = await client.get(path, headers=owner_h, params={"kind": "table"})
+                assert stale.status_code == 200 and stale.json()["total"] == 0
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        "UPDATE df.datasets SET physical=$2::jsonb WHERE id=$1",
+                        dataset,
+                        json.dumps(
+                            dict(
+                                bound,
+                                native_identity=dict(
+                                    identity, relation_oid=identity["relation_oid"] + 1
+                                ),
+                            )
+                        ),
+                    )
+                mismatch = await client.get(path, headers=owner_h, params={"kind": "table"})
+                assert mismatch.status_code == 200 and mismatch.json()["total"] == 0
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        "UPDATE df.datasets SET physical=$2::jsonb WHERE id=$1",
+                        dataset,
+                        json.dumps(bound),
+                    )
                 projected = await client.get(
                     path, headers=visible_h, params={"include": "columns", "kind": "table"}
                 )
@@ -246,7 +291,10 @@ def test_real_source_objects_current_acl_hidden_columns_and_pagination(
                 await admin.execute("DROP TABLE public.wide")
                 await svc.discover(p, source.id)
                 assert (await complete())["truncated"] is False
-                assert (await client.get(path, headers=owner_h)).status_code == 200
+                latest = await client.get(path, headers=owner_h, params={"kind": "table"})
+                assert latest.status_code == 200 and latest.json()["total"] == 1
+                assert latest.json()["items"][0]["registered_dataset_id"] == str(dataset)
+                assert latest.json()["discovery"]["id"] != bound["discovery_id"]
                 async with db.in_tenant(tenant) as tx:
                     await tx.execute(
                         "UPDATE df.sources SET config_version=config_version+1 WHERE id=$1",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Sequence
@@ -129,17 +130,20 @@ async def register_result(
         "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
         f"agent_result:{tenant}:{user}:{turn}",
     )
-    used = await tx.fetch(
-        """SELECT code FROM df.agent_results WHERE tenant_id=$1 AND user_id=$2 AND turn_id=$3
-        ORDER BY code LIMIT 21""",
+    digest = hashlib.sha256(f"df.agent_result:v1:{tenant}:{user}:{turn}".encode()).digest()
+    highest = await tx.fetchval(
+        """SELECT highest_code FROM df.agent_result_watermarks
+        WHERE tenant_id=$1 AND turn_digest=$2""",
         tenant,
-        user,
-        turn,
+        digest,
     )
-    highest = max((int(row["code"][1:]) for row in used), default=0)
+    if highest is None:
+        highest = 0
     if highest >= 20:
         return None
     code = f"r{highest + 1}"
+    # The database trigger advances the durable watermark in this same
+    # transaction. Expiry/cleanup cannot make a prior code available again.
     await tx.execute(
         """WITH n AS (SELECT clock_timestamp() AS t)
         INSERT INTO df.agent_results(tenant_id,user_id,turn_id,code,tool,logical_sql,

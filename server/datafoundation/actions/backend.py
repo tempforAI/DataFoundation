@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
 from sqlglot import exp
 
@@ -21,8 +22,10 @@ from datafoundation.connect.action_postgres import execute_postgres_action
 from datafoundation.connect.egress import EgressPolicy, Rule, policy_from_settings
 from datafoundation.connect.file_http_source import _load_slots
 from datafoundation.connect.http.action import HttpAction
+from datafoundation.connect.native_identity import BoundIdentity, parse_bound
 from datafoundation.connect.repository import SourceConflict, load_password
 from datafoundation.connect.source import PostgresConfig, parse_database_config
+from datafoundation.connect.source_slots import SOURCE_SLOTS, SourceBusy
 from datafoundation.policy.decision import ColumnRule, PolicyError, decide, decide_resource
 from datafoundation.policy.repository import Snapshot, load_snapshot_tx
 from datafoundation.store import Database, Row, Tx
@@ -31,10 +34,12 @@ from datafoundation.store.sealing import DecryptError
 from .params import ActionFailure, masked
 from .runs import Caller, Outcome, Preview, _allowed
 from .sql import TableShape, parse_action
+from .target_guard import RegisteredTarget, current_target
 
 
 @dataclass(frozen=True)
 class Prepared:
+    tenant: UUID
     source: Row
     policy: EgressPolicy
     snapshot: Snapshot
@@ -70,7 +75,8 @@ class ProductionBackend:
                 raise ActionFailure("permission_denied") from None
             source = await tx.fetchrow(
                 """SELECT s.id,s.type,s.config::text,s.credential_version,s.config_version,
-                    s.allow_actions,s.lifecycle,a.version AS action_version,a.enabled,
+                    s.max_concurrency,s.allow_actions,s.lifecycle,
+                    a.version AS action_version,a.enabled,
                     a.agent_enabled,a.target::text AS target,a.params_schema::text AS params_schema
                   FROM df.sources s JOIN df.actions a
                     ON a.source_id=s.id AND a.tenant_id=s.tenant_id
@@ -106,39 +112,34 @@ class ProductionBackend:
                     Rule.parse(r["host"] or r["cidr"]) for r in rules if r["kind"] == "restrict"
                 ),
             )
-            yield Prepared(source, policy, snap, tx)
+            yield Prepared(caller.tenant, source, policy, snap, tx)
 
-    async def _shape(self, p: Prepared, target: dict[str, Any]) -> TableShape:
+    async def _shape(
+        self, p: Prepared, target: dict[str, Any]
+    ) -> tuple[TableShape, tuple[RegisteredTarget, ...], BoundIdentity]:
         name = target.get("target_table")
         if not isinstance(name, str) or name.count(".") != 1:
             raise ActionFailure("action_sql_forbidden")
         schema, table = name.split(".")
-        row = await p.tx.fetchrow(
-            """SELECT o.id,o.primary_key,o.table_engine,o.object_kind
-            FROM df.source_objects o JOIN df.source_discoveries d ON d.id=o.discovery_id
-                AND d.tenant_id=o.tenant_id
-            WHERE d.source_id=$1 AND d.config_version=$2 AND d.status='succeeded'
-                AND d.id=(SELECT id FROM df.source_discoveries
-                    WHERE source_id=$1 AND config_version=$2 AND status='succeeded'
-                    ORDER BY seq DESC LIMIT 1)
-                AND o.schema_name=$3 AND o.object_name=$4 LIMIT 1""",
-            p.source["id"],
-            p.source["config_version"],
-            schema,
-            table,
+        row, columns, registered, native_identity = await current_target(
+            p.tx, p.tenant, p.source["id"], p.source["config_version"], schema, table
         )
-        if row is None or row["object_kind"] != "table":
-            raise ActionFailure("action_sql_forbidden")
-        columns = await p.tx.fetch(
-            "SELECT name FROM df.source_object_columns WHERE object_id=$1", row["id"]
-        )
-        return TableShape(
-            schema,
-            table,
-            frozenset(c["name"] for c in columns),
-            tuple(row["primary_key"]),
-            True,
-            row["table_engine"],
+        if (
+            parse_bound(target.get("native_identity"), p.source["config_version"])
+            != native_identity
+        ):
+            raise ActionFailure("action_changed")
+        return (
+            TableShape(
+                schema,
+                table,
+                frozenset(c["name"] for c in columns),
+                tuple(row["primary_key"]),
+                True,
+                row["table_engine"],
+            ),
+            registered,
+            native_identity,
         )
 
     async def _sql(
@@ -154,7 +155,7 @@ class ProductionBackend:
         if p.source["type"] != "postgresql":
             raise ActionFailure("source_type_unsupported")
         target = json.loads(action["target"])
-        shape = await self._shape(p, target)
+        shape, registered, native_identity = await self._shape(p, target)
         plan = parse_action(
             target["statement"],
             "postgresql",
@@ -173,6 +174,14 @@ class ProductionBackend:
             p.source["credential_version"],
             self.settings.master_key,
         )
+        # The current metadata authorization transaction holds source/tenant
+        # locks. Never wait across them for a process-local native slot.
+        try:
+            lease = await SOURCE_SLOTS.acquire(
+                caller.tenant, p.source["id"], p.source["max_concurrency"], weight=1, timeout_s=0
+            )
+        except SourceBusy:
+            raise ActionFailure("source_busy") from None
         result = await execute_postgres_action(
             config,
             password,
@@ -183,13 +192,21 @@ class ProductionBackend:
             expected=expected,
             max_rows=action["max_affected_rows"],
             timeout=action["timeout_seconds"],
+            expected_identity=native_identity,
+            source_lease=lease,
         )
         if not preview:
             return result
         if result.status != "succeeded":
             raise ActionFailure(result.code)
         rows = await self._protect_preview(
-            p, caller, shape, result.preview_rows, json.loads(action["params_schema"]), params
+            p,
+            caller,
+            shape,
+            result.preview_rows,
+            json.loads(action["params_schema"]),
+            params,
+            registered,
         )
         return Preview(result.affected, rows)
 
@@ -201,35 +218,45 @@ class ProductionBackend:
         rows: tuple[dict[str, Any], ...],
         schema: dict[str, Any],
         params: dict[str, Any],
+        registered: tuple[RegisteredTarget, ...],
     ) -> tuple[dict[str, Any], ...]:
         # Apply a conservative intersection of any registered dataset column
         # rules for this physical target. Restricted row predicates cannot be
         # evaluated safely over the partial preview row: omit all row values.
-        ids = await p.tx.fetch(
-            """SELECT id FROM df.datasets WHERE source_id=$1 AND kind='federated'
-               AND physical->>'schema'=$2 AND physical->>'table'=$3""",
-            p.source["id"],
-            shape.schema,
-            shape.name,
-        )
         rules: dict[str, ColumnRule] = {name: ColumnRule.VISIBLE for name in shape.columns}
         now = await p.tx.fetchval("SELECT clock_timestamp()")
-        for item in ids:
+        for binding in registered:
+            item = binding.row
             ds = next((d for d in p.snapshot.datasets if d.id == item["id"]), None)
-            if ds is None:
+            if ds is None or item["required_filters"]:
                 return ()
             decision = decide(p.snapshot.principal, ds, "query", p.snapshot.grants, now)
             if (
                 not decision.allowed
                 or not isinstance(decision.rows, exp.Boolean)
                 or decision.rows.this is not True
+                or decision.relations
             ):
                 return ()
-            columns = {c.physical: c for c in ds.columns}
+            current: dict[str, ColumnRule] = {}
+            for col in binding.columns:
+                raw = col["source_column"] or col["name"]
+                chosen = decision.cols.get(col["id"], ColumnRule.HIDDEN)
+                # Old removed IDs and new pending identities are never
+                # silently collapsed into one visible raw source name.
+                if (
+                    col["removed_at"] is not None
+                    or col["is_system"]
+                    or col["sensitivity_pending"]
+                    or col["suspected_credential"]
+                    or col["sensitivity"] == "secret"
+                ):
+                    chosen = ColumnRule.HIDDEN
+                elif col["sensitivity"] == "masked":
+                    chosen = min(chosen, ColumnRule.MASK)
+                current[raw] = min(current.get(raw, ColumnRule.VISIBLE), chosen)
             for name in rules:
-                c = columns.get(name)
-                chosen = decision.cols.get(c.id, ColumnRule.HIDDEN) if c else ColumnRule.HIDDEN
-                rules[name] = min(rules[name], chosen)
+                rules[name] = min(rules[name], current.get(name, ColumnRule.HIDDEN))
         sensitive = [
             value for key, value in params.items() if masked(schema, params).get(key) == "***"
         ]
@@ -245,14 +272,15 @@ class ProductionBackend:
                 return value
             return str(value)[:200]
 
-        return tuple(
+        protected = [
             {
                 k: "***" if rules[k] == ColumnRule.MASK else clean(v)
                 for k, v in row.items()
                 if rules.get(k, ColumnRule.HIDDEN) != ColumnRule.HIDDEN
             }
             for row in rows[:20]
-        )
+        ]
+        return tuple(row for row in protected if row)
 
     async def _http(
         self,
@@ -293,6 +321,15 @@ class ProductionBackend:
             result.code,
             http_status=result.http_status,
         )
+
+    async def validate_target(self, action: Row, caller: Caller, tx: Tx) -> None:
+        # Revalidate metadata-only target proof at reused preview / confirmation
+        # boundaries as well as immediately before real dispatch.
+        target = json.loads(action["target"])
+        if target["kind"] != "sql":
+            return
+        async with self._prepare(action, caller, tx) as prepared:
+            await self._shape(prepared, target)
 
     async def preview(self, action: Row, params: dict[str, Any], caller: Caller, tx: Tx) -> Preview:
         try:

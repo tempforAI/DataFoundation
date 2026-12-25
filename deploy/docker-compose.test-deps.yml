@@ -37,6 +37,32 @@ services:
       POSTGRES_DB: df_test
     ports: ["127.0.0.1::5432"]
     tmpfs: [/var/lib/postgresql/data]
+    # Only this synthetic source container receives its per-run server pair.
+    # CA private keys never enter Docker, and the source key is copied as
+    # postgres-owned 0600 before the original image entrypoint drops root.
+    volumes:
+      - type: bind
+        source: ./.test-deps-tls/server.crt
+        target: /run/df-test-input/server.crt
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./.test-deps-tls/server.key
+        target: /run/df-test-input/server.key
+        read_only: true
+        bind: {create_host_path: false}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        umask 077
+        mkdir -p /run/df-test-tls
+        cp /run/df-test-input/server.crt /run/df-test-tls/server.crt
+        cp /run/df-test-input/server.key /run/df-test-tls/server.key
+        chown -R postgres:postgres /run/df-test-tls
+        chmod 700 /run/df-test-tls
+        chmod 600 /run/df-test-tls/server.crt /run/df-test-tls/server.key
+        exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/run/df-test-tls/server.crt -c ssl_key_file=/run/df-test-tls/server.key
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U df_test -d df_test"]
       interval: 2s

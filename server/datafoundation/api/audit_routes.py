@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request
@@ -12,7 +12,10 @@ from pydantic import BaseModel
 
 from datafoundation.api.errors import ApiError
 from datafoundation.api.routes import API_PREFIX, LOGIN, RouteSpec, current_principal, page_route
+from datafoundation.audit.export_jobs import AuditExportRequest, submit_audit_export
 from datafoundation.gateway.access import audit_sql
+from datafoundation.gateway.exports.routes import ExportResponse, _fetch, _root, _worker
+from datafoundation.gateway.rewrite import GatewayError
 from datafoundation.logs import redact_text
 from datafoundation.policy.decision import PolicyError, decide, decide_resource
 from datafoundation.policy.explain import dataset_for
@@ -481,3 +484,25 @@ async def integrity(request: Request) -> IntegrityView:
             first_bad_anchor_id=bad["first_bad_anchor_id"] if bad else None,
         ),
     )
+
+
+@page_route(
+    router,
+    "POST",
+    "/audit/exports",
+    spec=RouteSpec(feature="df.audit.view", mutating=True),
+    response_model=ExportResponse,
+    status_code=202,
+)
+async def export_audit(request: Request, body: AuditExportRequest) -> dict[str, Any]:
+    await _worker(request, audit=True)
+    _root(request)  # Existing proven artifact/download root must be available.
+    try:
+        eid = await submit_audit_export(
+            _db(request), current_principal(request), body, UUID(request.state.request_id)
+        )
+    except GatewayError as exc:
+        raise ApiError(exc.code) from None
+    except PolicyError:
+        raise ApiError("permission_denied") from None
+    return await _fetch(request, eid)

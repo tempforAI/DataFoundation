@@ -8,13 +8,14 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel
 from sqlglot import exp
 
 from datafoundation.api.error_codes import ERROR_STATUS
 from datafoundation.api.errors import ApiError
 from datafoundation.api.routes import RouteSpec, current_principal, page_route
+from datafoundation.connect.catalog_delete import CatalogDelete, DatasetDeleteBody, DatasetInUse
 from datafoundation.connect.catalog_mutations import (
     CatalogMutation,
     DatasetPatch,
@@ -27,6 +28,11 @@ from datafoundation.connect.catalog_mutations import ColumnOut as ColumnOut
 from datafoundation.connect.catalog_mutations import ColumnsBody as ColumnsBody
 from datafoundation.connect.catalog_mutations import ColumnsOut as ColumnsOut
 from datafoundation.connect.catalog_read import CatalogRead, DatasetDetail, safe_drift
+from datafoundation.connect.catalog_refresh import (
+    CatalogRefresh,
+    DirectRefreshBody,
+    DirectRefreshOut,
+)
 from datafoundation.connect.repository import SourceConflict
 from datafoundation.connect.service import _active
 from datafoundation.policy.decision import (
@@ -331,9 +337,21 @@ async def get_dataset(request: Request, id: UUID) -> DatasetDetail:
         raise _error(exc) from None
 
 
-@page_route(router, "POST", "/datasets/{id}/refresh", spec=_MANAGE, response_model=DatasetOut)
-async def refresh_dataset(request: Request, id: UUID) -> DatasetOut:
+@page_route(
+    router,
+    "POST",
+    "/datasets/{id}/refresh",
+    spec=_MANAGE,
+    response_model=DatasetOut | DirectRefreshOut,
+)
+async def refresh_dataset(
+    request: Request, id: UUID, body: DirectRefreshBody | None = None
+) -> DatasetOut | DirectRefreshOut:
     try:
+        if body is not None:
+            return await CatalogRefresh(request.app.state.db).refresh(
+                current_principal(request), id, body
+            )
         return await DatasetReview(request.app.state.db).refresh(current_principal(request), id)
     except (SourceConflict, PolicyError) as exc:
         raise _error(exc) from None
@@ -347,6 +365,21 @@ async def patch_dataset(request: Request, id: UUID, body: DatasetPatch) -> Datas
         ).patch(current_principal(request), id, body)
     except (SourceConflict, PolicyError) as exc:
         raise _error(exc) from None
+
+
+@page_route(
+    router, "DELETE", "/datasets/{id}", spec=_MANAGE, status_code=204, response_class=Response
+)
+async def delete_dataset(request: Request, id: UUID, body: DatasetDeleteBody) -> Response:
+    try:
+        await CatalogDelete(request.app.state.db).delete(
+            current_principal(request), id, body, request_id=UUID(request.state.request_id)
+        )
+    except DatasetInUse as exc:
+        raise ApiError("dataset_in_use", details=exc.details) from None
+    except (SourceConflict, PolicyError) as exc:
+        raise _error(exc) from None
+    return Response(status_code=204)
 
 
 @page_route(

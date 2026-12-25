@@ -16,7 +16,7 @@ export const PAGES: readonly Page[] = [
   { path: '/metrics', title: '指标', group: '分析', tier: 2, phase: 'semantic', available: false },
   { path: '/ask', title: '问数', group: '分析', feature: 'df.ask.use', tier: 2, phase: 'ask', available: false },
   { path: '/actions', title: '动作', group: '写回与开放', feature: 'df.action.manage', available: true },
-  { path: '/master-sync', title: '主数据同步', group: '写回与开放', feature: 'df.master_sync.manage', available: false },
+  { path: '/master-sync', title: '主数据同步', group: '写回与开放', feature: 'df.master_sync.manage', available: true },
   { path: '/data-apis', title: '数据接口', group: '写回与开放', feature: 'df.api.manage', tier: 2, phase: 'data_api', available: false },
   { path: '/policy/grants', title: '授权', group: '权限与审计', feature: 'df.policy.manage', available: true },
   { path: '/policy/features', title: '功能点授予', group: '权限与审计', feature: 'df.policy.manage', available: true },
@@ -25,6 +25,8 @@ export const PAGES: readonly Page[] = [
   { path: '/audit/access', title: '访问审计', group: '权限与审计', feature: 'df.audit.view', available: true },
   { path: '/audit/operations', title: '操作审计', group: '权限与审计', feature: 'df.audit.view', available: true },
   { path: '/settings/general', title: '基本设置与限额', group: '设置', feature: 'df.settings.manage', available: true },
+  { path: '/settings/ai', title: 'AI 设置与用量', group: '设置', feature: 'df.settings.manage', available: true },
+  { path: '/settings/connection', title: '对接状态', group: '设置', feature: 'df.settings.manage', available: true },
   { path: '/me/permissions', title: '我的权限', group: '个人', available: true },
 ];
 export type Access = 'allowed' | 'tier' | 'notFound' | 'forbidden';

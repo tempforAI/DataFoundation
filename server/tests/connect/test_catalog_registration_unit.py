@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -16,6 +17,7 @@ from datafoundation.api.errors import ApiError
 from datafoundation.connect import catalog_read as read
 from datafoundation.connect import catalog_registration as reg
 from datafoundation.connect import catalog_routes as routes
+from datafoundation.connect.direct_types import engine_type
 from datafoundation.connect.repository import SourceConflict
 from datafoundation.policy.decision import Grant, PolicyPrincipal
 from datafoundation.policy.repository import Snapshot
@@ -31,6 +33,13 @@ OWNER = Snapshot(
     PolicyPrincipal(TENANT, "member", "web", user_id=USER, account_role="owner"), (), ()
 )
 MEMBER = PolicyPrincipal(TENANT, "member", "web", user_id=USER)
+NATIVE = {
+    "driver": "postgresql",
+    "system_identifier": "123",
+    "database_oid": 1,
+    "relation_oid": 2,
+    "config_version": 1,
+}
 BASE: dict[str, Any] = {
     "source_id": SOURCE,
     "source_config_version": 1,
@@ -69,6 +78,7 @@ class Recording:
             "hidden": False,
             "primary_key": ["id"],
             "row_estimate": -1,
+            "native_identity": json.dumps(NATIVE),
         }
         self.cols = [
             col("id", "integer", "integer"),
@@ -185,9 +195,9 @@ def test_normalize_types_and_secret_guards() -> None:
     assert reg._unique("table", {"table", "table_2"}) == "table_3"
     with pytest.raises(SourceConflict, match="dataset_name_taken"):
         reg._unique("t", {"t", *(f"t_{i}" for i in range(2, 2002))})
-    assert reg._engine("integer", "smallint") == "SMALLINT"
-    assert reg._engine("decimal(38,10)", "numeric") == "DECIMAL(38,10)"
-    assert reg._engine("unknown", "inet") is None
+    assert engine_type("integer", "smallint") == "SMALLINT"
+    assert engine_type("decimal(38,10)", "numeric") == "DECIMAL(38,10)"
+    assert engine_type("unknown", "inet") is None
     result = reg._columns(
         [col("a"), col("A"), col(literal), col("_df_hidden"), col("invalid", "unknown")], []
     )

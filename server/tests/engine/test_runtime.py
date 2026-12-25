@@ -76,6 +76,15 @@ def test_invalid_role_and_budget_fail_closed(tmp_path: Path) -> None:
         ServerSnapshotRuntime.from_settings(
             _settings(tmp_path, Role.SERVER, 1024), tmp_path, container_limit_mib=512
         )
+    # A budget below the physical limit can still violate the 80% maximum.
+    with pytest.raises(EngineUnavailable, match="invalid engine memory budget"):
+        ServerSnapshotRuntime.from_settings(
+            _settings(tmp_path, Role.SERVER, 801), tmp_path, container_limit_mib=1000
+        )
+    with pytest.raises(EngineUnavailable, match="invalid engine memory budget"):
+        WorkerSnapshotSettings.from_settings(
+            _settings(tmp_path, Role.WORKER, 801), tmp_path, container_limit_mib=1000
+        )
     with pytest.raises(EngineUnavailable):
         WorkerSnapshotSettings.from_settings(_settings(tmp_path, Role.SERVER, 512), tmp_path)
     with pytest.raises(EngineUnavailable):
@@ -89,12 +98,57 @@ def test_api_projection_reservation_is_inside_total_budget(
     runtime = ServerSnapshotRuntime.from_settings(
         _settings(tmp_path, Role.SERVER, total),
         tmp_path,
-        container_limit_mib=total,
+        # The configured engine budget is inside the actual container's
+        # documented maximum 80%; retain the exact tested reserve totals.
+        container_limit_mib=(total * 5 + 3) // 4,
         reserve_api_projection=True,
     )
     try:
         assert runtime.api_projection_reserved_mib == reserved
         assert runtime.cache.limits.memory_budget_mib + reserved == total
         assert runtime.cache.limits.memory_budget_mib >= 512
+    finally:
+        assert runtime.close()
+
+
+@pytest.mark.parametrize(
+    ("total", "enabled"), [(512, False), (1024, False), (1535, False), (1536, True), (2048, True)]
+)
+def test_federated_reserve_with_api_preserves_main_budget(
+    tmp_path: Path, total: int, enabled: bool
+) -> None:
+    runtime = ServerSnapshotRuntime.from_settings(
+        _settings(tmp_path, Role.SERVER, total),
+        tmp_path,
+        # The configured engine budget is inside the actual container's
+        # documented maximum 80%; retain the exact tested reserve totals.
+        container_limit_mib=(total * 5 + 3) // 4,
+        reserve_api_projection=True,
+        reserve_federated=True,
+    )
+    try:
+        assert (runtime.federated is not None) is enabled
+        assert (
+            runtime.cache.limits.memory_budget_mib
+            + runtime.api_projection_reserved_mib
+            + 512 * enabled
+            == total
+        )
+        assert runtime.cache.limits.memory_budget_mib >= 512
+        assert runtime.cache.limits.max_instances == 2 - enabled
+    finally:
+        assert runtime.close()
+
+
+def test_federated_requires_measured_container_limit(tmp_path: Path) -> None:
+    runtime = ServerSnapshotRuntime.from_settings(
+        _settings(tmp_path, Role.SERVER, 2048),
+        tmp_path,
+        reserve_api_projection=True,
+        reserve_federated=True,
+    )
+    try:
+        assert runtime.federated is None
+        assert runtime.cache.limits.memory_budget_mib == 1536
     finally:
         assert runtime.close()

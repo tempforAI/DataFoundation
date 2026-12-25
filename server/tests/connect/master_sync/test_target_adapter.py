@@ -49,3 +49,39 @@ async def test_bound_target_error_translation() -> None:
         await client.upsert("item", "$identity", ({"x": 1},))
     with pytest.raises(UpstreamError, match="permission_denied"):
         await get(uuid4())
+
+
+@pytest.mark.asyncio
+async def test_managed_worker_target_translation_and_close() -> None:
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager
+
+    from datafoundation.connect.master_sync.target import managed_target_factory
+
+    tenant = uuid4()
+    bound = Bound()
+    closed = []
+
+    @asynccontextmanager
+    async def open_target(t: UUID) -> AsyncIterator[MasterRecordClient]:
+        if t != tenant:
+            raise BridgeError("permission_denied", 403)
+        try:
+            yield cast(MasterRecordClient, bound)
+        finally:
+            closed.append(t)
+
+    factory = managed_target_factory(open_target)
+    async with factory(tenant) as target:
+        assert await target.ontology() == {"seq": 1}
+        assert not closed
+    assert closed == [tenant]
+    bound.fail = True
+    with pytest.raises(UpstreamError, match="permission_denied"):
+        async with factory(tenant) as target:
+            await target.upsert("item", "$identity", ({"x": 1},))
+    assert closed == [tenant, tenant]
+    with pytest.raises(UpstreamError, match="permission_denied"):
+        async with factory(uuid4()):
+            raise AssertionError("unreachable")
+    assert closed == [tenant, tenant]

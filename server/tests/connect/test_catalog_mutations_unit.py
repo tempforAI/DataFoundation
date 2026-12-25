@@ -49,6 +49,13 @@ OWNER = Snapshot(
 MEMBER = Snapshot(
     PolicyPrincipal(TENANT, "member", "web", user_id=USER, policy_version=3), (), (D,)
 )
+NATIVE = {
+    "driver": "postgresql",
+    "system_identifier": "123",
+    "database_oid": 1,
+    "relation_oid": 2,
+    "config_version": 1,
+}
 STAMP: dict[str, Any] = {"if_updated_at": NOW, "policy_version": 3}
 
 
@@ -80,7 +87,10 @@ class Recording:
             "row_meaning": "",
         }
         self.file_row: dict[str, Any] | None = {"id": FILE, "source_id": SOURCE}
-        self.direct_row: dict[str, Any] | None = {"id": SOURCE}
+        self.direct_row: dict[str, Any] | None = {
+            "id": SOURCE,
+            "native_identity": json.dumps(NATIVE),
+        }
         self.features = True
         self.calls: list[str] = []
         self.columns = [
@@ -110,6 +120,8 @@ class Recording:
         return self.row
 
     async def fetch(self, sql: str, *args: Any) -> Any:
+        if "FROM df.source_discoveries" in sql:
+            return []
         if "feature_grants" in sql:
             return (
                 [{"role_key": "member", "features": ["df.catalog.view", "df.dataset.manage"]}]
@@ -246,7 +258,15 @@ async def test_binding_and_permission_guards(
         "storage": None,
         "origin": "table",
         "source_id": SOURCE,
-        "physical": '{"schema":"public","table":"fixture"}',
+        "physical": json.dumps(
+            {
+                "schema": "public",
+                "table": "fixture",
+                "config_version": 1,
+                "discovery_id": str(FILE),
+                "native_identity": NATIVE,
+            }
+        ),
     }
     await m._binding(actual, P, DIRECT, direct, 1)
     with pytest.raises(SourceConflict, match="source_state_invalid"):

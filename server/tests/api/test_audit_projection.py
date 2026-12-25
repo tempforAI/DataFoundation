@@ -27,13 +27,14 @@ def test_audit_projection_and_contract() -> None:
     }
     assert _metadata("[]") is None
     app = build_app([router])
-    assert validate_registry(app) == 4
+    assert validate_registry(app) == 5
     schema = page_schema(app)
     assert set(schema["paths"]) == {
         "/api/v1/audit/access",
         "/api/v1/audit/access/{id}",
         "/api/v1/audit/operations",
         "/api/v1/audit/integrity",
+        "/api/v1/audit/exports",
     }
     detail = schema["components"]["schemas"]["AccessDetail"]["properties"]
     assert "sql_text" in detail and "tool_arguments" not in detail and "rewritten_sql" not in detail

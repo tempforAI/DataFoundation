@@ -324,7 +324,8 @@ async def test_runtime_preserves_operator_suspension_and_org_scope(
         events.append("provision")
         return ProvisionResult(tenant, False)
 
-    async def resume(db: Database, tenant: UUID) -> None:
+    async def resume(db: Database, tenant: UUID, *, automatic: bool = False) -> None:
+        assert automatic is True  # runtime may not override an operator suspension
         events.append("resume")
 
     monkeypatch.setattr(runtime, "provision_tenant", provision)

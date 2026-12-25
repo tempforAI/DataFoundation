@@ -14,10 +14,13 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
 import duckdb
+
+if TYPE_CHECKING:
+    from datafoundation.connect.postgres_attach import PreparedPostgres
 
 Role = Literal["server", "worker"]
 _BUILTIN_EXTENSIONS = frozenset({"core_functions", "icu", "json", "parquet"})
@@ -32,6 +35,10 @@ _APPROVED_EXTENSIONS = {
 
 class EngineUnavailable(RuntimeError):
     """Do not expose native exceptions, configuration, or paths to callers."""
+
+
+class EngineCleanupFailed(EngineUnavailable):
+    """Native cleanup failed; capacity owner must quarantine the reservation."""
 
 
 @dataclass(frozen=True)
@@ -162,12 +169,14 @@ def _verify(
             raise EngineUnavailable("engine configuration self-check failed")
 
 
-def open_locked_snapshot(spec: SnapshotSpec) -> duckdb.DuckDBPyConnection:
+def open_locked_snapshot(
+    spec: SnapshotSpec, *, postgres_mount: PreparedPostgres | None = None
+) -> duckdb.DuckDBPyConnection:
     """Create a unique phase-one snapshot instance, or fail closed.
 
-    No secret or attach mechanisms: P1-11/P2-01 must implement typed and
-    tenant-bound attachment before that feature can be enabled. No arbitrary
-    SQL initialization callback is accepted. Every instance is independent.
+    Optional one-use typed PostgreSQL proof; never a general SQL callback.
+    No production registry or cached secret is installed here. Every instance
+    is independently verified and locked before it is returned.
     """
     con: duckdb.DuckDBPyConnection | None = None
     try:
@@ -217,14 +226,23 @@ def open_locked_snapshot(spec: SnapshotSpec) -> duckdb.DuckDBPyConnection:
         # in connect(config=...) in 2.0.1, but can be set here before locking.
         con.execute("SET TimeZone = 'UTC'")
         con.execute(f"SET allowed_directories = [{', '.join(map(_literal, directories))}]")
+        if postgres_mount is not None:
+            if "postgres" not in spec.preload:
+                raise EngineUnavailable("verified postgres preload required")
+            from datafoundation.connect.postgres_attach import attach_prepared
+
+            attach_prepared(con, spec.tenant_id, postgres_mount)
         con.execute("SET enable_external_access = false")
         con.execute("SET lock_configuration = true")
         _verify(con, spec, directories, spill)
         return con
     except Exception:
+        if postgres_mount is not None:
+            postgres_mount.discard()
         if con is not None:
             try:
                 con.close()
             except Exception:
                 logging.getLogger(__name__).error("engine cleanup failed")
+                raise EngineCleanupFailed("engine cleanup failed") from None
         raise EngineUnavailable("engine instance could not be created") from None

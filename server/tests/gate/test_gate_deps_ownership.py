@@ -81,6 +81,8 @@ set -eu
 [[ "$DF_TEST_SRC_PG12_URL" == postgresql://df_test:*@127.0.0.1:35432/df_test ]]
 [[ "$DF_TEST_SRC_MYSQL_URL" == mysql://df_test:*@127.0.0.1:13306/df_test ]]
 [[ "$DF_TEST_SRC_MSSQL_URL" == mssql://sa:*@127.0.0.1:11433/master ]]
+[[ -f "$DF_TEST_TLS_CA" && -f "$DF_TEST_TLS_WRONG_CA" ]]
+[[ "$DF_TEST_TLS_CA" != "$DF_TEST_TLS_WRONG_CA" ]]
 printf 'pytest\n' >>"$MOCK_LOG"
 echo 'DF-PYTEST-SUMMARY passed=1 failed=0 skipped=0 errors=0 xfailed=0 xpassed=0 gate=1'
 """
@@ -117,7 +119,10 @@ class TestGateDepsOwnership(unittest.TestCase):
         fake.chmod(0o700)
         venv = self.root / "server" / ".venv" / "bin"
         venv.mkdir(parents=True)
-        for name, body in (("python", "#!/usr/bin/env bash\nexit 0\n"), ("pytest", FAKE_PYTEST)):
+        for name, body in (
+            ("python", "#!/usr/bin/env bash\nexit 0\n"),
+            ("pytest", FAKE_PYTEST),
+        ):
             file = venv / name
             file.write_text(body, encoding="utf-8")
             file.chmod(0o700)

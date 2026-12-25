@@ -12,8 +12,13 @@ from uuid import UUID
 from pydantic import BaseModel
 from sqlglot import exp
 
+from datafoundation.config import Settings
+from datafoundation.connect.catalog_retire_guard import can_retire
+from datafoundation.connect.direct_generation import binding_identity
 from datafoundation.connect.repository import SourceConflict
 from datafoundation.connect.service import _active
+from datafoundation.gateway.pg_publisher import collect_postgres_entries
+from datafoundation.gateway.rewrite import GatewayError
 from datafoundation.policy.decision import (
     ColumnRule,
     DatasetSpec,
@@ -187,7 +192,7 @@ d.created_at,d.updated_at,d.physical::text,
 ARRAY(SELECT c.name FROM df.dataset_columns c WHERE c.tenant_id=d.tenant_id
     AND c.dataset_id=d.id AND c.removed_at IS NULL AND NOT c.is_system) AS active_catalog_columns,
 s.name AS source_name,s.key AS source_key,s.lifecycle AS source_lifecycle,s.config_version,
-s.connectivity_config_version,m.name AS owner_name,v.status AS file_status
+s.connectivity_config_version,s.discovery_status,m.name AS owner_name,v.status AS file_status
 FROM df.datasets d
 LEFT JOIN df.sources s ON s.tenant_id=d.tenant_id AND s.id=d.source_id
 LEFT JOIN df.org_members m ON m.tenant_id=d.tenant_id AND m.id=d.owner_id
@@ -283,9 +288,16 @@ def _read(
             or row["config_version"] != row["connectivity_config_version"]
         )
     )
-    if row["kind"] == "api":
+    if row["kind"] in ("api", "federated"):
         physical = json.loads(row["physical"])
         if physical.get("config_version") != row["config_version"]:
+            stale = True
+        if row["kind"] == "federated" and (
+            row["discovery_status"] != "succeeded"
+            or row["schema_drift"] is not None
+            or row["config_version"] is None
+            or binding_identity(physical, row["config_version"]) is None
+        ):
             stale = True
     # Metadata statistics can otherwise reveal unauthorized rows.
     estimate = (
@@ -405,11 +417,22 @@ class CatalogRead:
                         my_rule="visible" if rule == ColumnRule.VISIBLE else "mask",
                     )
                 )
+            retire = await can_retire(
+                tx,
+                snapshot,
+                row,
+                decisions["discover"],
+                decisions["manage"],
+                feature_granted="df.dataset.manage"
+                in await _current_features(tx, snapshot, principal),
+            )
+            if retire:
+                item.my_actions.append("retire")
             return DatasetDetail(
                 **item.model_dump(),
                 columns=visible,
                 policy_version=snapshot.principal.policy_version
-                if decisions["manage"].allowed
+                if decisions["manage"].allowed or retire
                 else None,
                 source_config_version=(
                     row["config_version"]
@@ -457,10 +480,25 @@ class CatalogRead:
             )
             return DatasetList(items=items[offset : offset + limit], total=len(items))
 
-    async def tree(self, principal: Principal) -> TreeOut:
+    async def tree(
+        self, principal: Principal, *, postgres_settings: Settings | None = None
+    ) -> TreeOut:
         async with self.db.in_tenant(principal.tenant_id) as tx:
             snapshot = await _snapshot(tx, principal, feature=True)
             rows = await self._datasets(tx, snapshot, principal)
+            mounted_postgres: frozenset[str] = frozenset()
+            if postgres_settings is not None:
+                # The caller has a real live reserved runtime. This checks only
+                # current trusted metadata, not source reachability or permission
+                # to send an arbitrary query; execution rechecks before release.
+                try:
+                    candidates, _ = await collect_postgres_entries(
+                        tx, principal.tenant_id, snapshot, postgres_settings
+                    )
+                    mounted_postgres = frozenset(candidates)
+                except GatewayError:
+                    # Never turn a budget/catalog failure into a true capability.
+                    pass
             spaces: dict[str, SpaceNode] = {}
             for row, _ds, decisions, item in sorted(rows, key=lambda pair: pair[3].full_name):
                 node = spaces.setdefault(
@@ -474,12 +512,18 @@ class CatalogRead:
                 )
                 # Present actual currently supported SQL surface, not merely a
                 # policy grant to an unimplemented attach/pull path.
-                queryable = (
-                    decisions["query"].allowed
-                    and row["kind"] == "lake"
-                    and row["storage"] == "file_snapshot"
-                    and row["file_status"] == "ready"
-                    and bool(json.loads(row["physical"]).get("path"))
+                queryable = decisions["query"].allowed and (
+                    (
+                        row["kind"] == "lake"
+                        and row["storage"] == "file_snapshot"
+                        and row["file_status"] == "ready"
+                        and bool(json.loads(row["physical"]).get("path"))
+                    )
+                    or (
+                        row["kind"] == "federated"
+                        and not item.freshness.stale
+                        and item.full_name in mounted_postgres
+                    )
                 )
                 node.datasets.append(
                     TreeDataset(

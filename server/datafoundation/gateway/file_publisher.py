@@ -1,6 +1,6 @@
-"""Publish only immutable P112 file_snapshot datasets from tenant metadata.
+"""Publish immutable files and opt-in non-secret guarded PG metadata.
 
-No remote attach, arbitrary data path, driver or user SQL is accepted here.
+No remote attach, arbitrary path, credential or user SQL is accepted here.
 """
 
 from __future__ import annotations
@@ -13,12 +13,14 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from datafoundation.config import Settings
 from datafoundation.engine.factory import EngineUnavailable
 from datafoundation.engine.file_views import FileBinding, FileIdentity, inspect_file, relative_file
 from datafoundation.policy.decision import DatasetSpec
 from datafoundation.policy.repository import Snapshot
 from datafoundation.store import Tx
 
+from .pg_publisher import collect_postgres_entries
 from .registry import MountedDataset, TrustedCatalogRegistry
 from .rewrite import CatalogEntry, GatewayError
 
@@ -115,8 +117,9 @@ async def collect_file_entries(
 class FileCatalogPublisher:
     """Tenant generation derived from trusted metadata plus immutable file identity."""
 
-    def __init__(self, registry: TrustedCatalogRegistry) -> None:
+    def __init__(self, registry: TrustedCatalogRegistry, settings: Settings | None = None) -> None:
         self.registry = registry
+        self.settings = settings
         self._lock = threading.Lock()
         self._published: dict[UUID, _Published] = {}
         self._identities: dict[UUID, dict[str, FileIdentity]] = {}
@@ -126,6 +129,14 @@ class FileCatalogPublisher:
             raise GatewayError("engine_unavailable", "invalid publisher tenant")
         root = self.registry.runtime.data_dir
         entries, fingerprints, sources = await collect_file_entries(tx, tenant, snapshot, root)
+        if self.registry.runtime.federated is not None and self.settings is not None:
+            remote, remote_fingerprints = await collect_postgres_entries(
+                tx, tenant, snapshot, self.settings
+            )
+            if entries.keys() & remote.keys():
+                raise GatewayError("engine_unavailable", "ambiguous catalog binding")
+            entries.update(remote)
+            fingerprints.extend(remote_fingerprints)
         policy_version = snapshot.principal.policy_version
         digest = hashlib.sha256(
             json.dumps(

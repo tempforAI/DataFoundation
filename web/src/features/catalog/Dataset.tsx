@@ -1,13 +1,15 @@
 import { Alert, Button, Descriptions, Input, Modal, Space, Table, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import type { ReactElement } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { request } from '../../api/client';
 import type { components, paths } from '../../api/schema';
 import { useSession } from '../../app/session';
 import { SensitivityTag } from '../../shared/format';
 import { Loading, RequestError } from '../../shared/RequestState';
 import { useRequest } from '../../shared/useRequest';
+import { DatasetRefresh } from './DatasetRefresh';
+import { DatasetRetire } from './DatasetRetire';
 
 type DatasetOut=paths['/api/v1/datasets/{id}']['get']['responses'][200]['content']['application/json'];
 type Column=components['schemas']['CatalogColumn'];
@@ -23,7 +25,7 @@ function registeredStamp(ds:DatasetOut):Stamp|null{
   return null;
 }
 export function Dataset():ReactElement{
-  const {id=''}=useParams();const {me}=useSession();
+  const {id=''}=useParams();const {me}=useSession();const navigate=useNavigate();
   const result=useRequest<DatasetOut>('/datasets/'+encodeURIComponent(id));
   const [approval,setApproval]=useState<Approval|null>(null);
   const [edit,setEdit]=useState<Edit|null>(null);
@@ -75,6 +77,8 @@ export function Dataset():ReactElement{
       {ds.schema_drift&&<Alert type="warning" message="检测到结构变更，部分数据可能需要刷新或重新确认。"/>}
       {catalogJob&&<Alert type="success" message="编目任务已提交" description={'任务编号：'+catalogJob}/>}
       {manages&&<Space wrap>{canEdit&&<Button onClick={()=>{setError(null);setEdit({basis:ds,label:ds.label,description:ds.description,row_meaning:ds.row_meaning});}}>编辑说明</Button>}<Button loading={busy} onClick={()=>{void catalog();}}>生成编目建议</Button><Link to="/catalog/suggestions">查看建议</Link></Space>}
+      <DatasetRefresh key={ds.id} dataset={ds} manages={manages} onChanged={result.retry}/>
+      <DatasetRetire key={'retire-'+ds.id} dataset={ds} feature={me.features.includes('df.dataset.manage')} disabled={busy||approval!==null||edit!==null} onRefresh={result.retry} onRetired={()=>{void navigate('/catalog',{replace:true});}}/>
       <Table<Column> size="small" rowKey="id" dataSource={ds.columns} pagination={{pageSize:20}}
         columns={[
           {title:'字段',dataIndex:'name',key:'name'},

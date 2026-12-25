@@ -21,9 +21,11 @@ from datafoundation.store.sealing import DecryptError
 
 from .drift import mark_drift
 from .egress import EgressDenied, Rule, policy_from_settings
+from .native_identity import BoundIdentity, parse_bound
 from .postgres import Discovery, ProbeFailure, discover_postgres
 from .repository import SourceConflict, load_password
 from .source import PostgresConfig, SourceValidationError, parse_database_config
+from .source_slots import SOURCE_SLOTS, SourceBusy, SourceCloseUnconfirmed
 
 MAX_TABLES = 5000
 MAX_COLUMNS = 100_000
@@ -34,6 +36,7 @@ MAX_PER_TABLE = 1000
 class Shape:
     columns: tuple[tuple[str, str], ...]
     primary_key: tuple[str, ...] = ()
+    native_identity: BoundIdentity | None = None
 
 
 def metadata_diff(
@@ -51,7 +54,17 @@ def metadata_diff(
         remove = [] if partial else sorted(before.keys() - after.keys())
         types = sorted(name for name in before.keys() & after.keys() if before[name] != after[name])
         pk_changed = previous[key].primary_key != current[key].primary_key and not partial
-        if add or remove or types or pk_changed:
+        before_identity, after_identity = (
+            previous[key].native_identity,
+            current[key].native_identity,
+        )
+        identity_changed = (
+            not partial
+            and before_identity is not None
+            and after_identity is not None
+            and before_identity != after_identity
+        )
+        if add or remove or types or pk_changed or identity_changed:
             changed.append(
                 {
                     "schema": key[0],
@@ -60,6 +73,7 @@ def metadata_diff(
                     "columns_removed": remove,
                     "types_changed": types,
                     **({"primary_key_changed": True} if pk_changed else {}),
+                    **({"native_identity_changed": True} if identity_changed else {}),
                 }
             )
     return {
@@ -98,7 +112,8 @@ async def _previous(
     if batch is None:
         return {}, False
     rows = await tx.fetch(
-        """SELECT o.schema_name,o.object_name,o.primary_key,c.name,c.logical_type
+        """SELECT o.schema_name,o.object_name,o.primary_key,o.native_identity::text,
+        c.name,c.logical_type
         FROM df.source_objects o
         LEFT JOIN df.source_object_columns c ON c.tenant_id=o.tenant_id AND c.object_id=o.id
         WHERE o.tenant_id=$1 AND o.discovery_id=$2 ORDER BY o.schema_name,o.object_name,c.ordinal
@@ -110,15 +125,17 @@ async def _previous(
         raise JobFailed("discovery_snapshot_limit")
     data: dict[tuple[str, str], list[tuple[str, str]]] = {}
     keys: dict[tuple[str, str], tuple[str, ...]] = {}
+    identities: dict[tuple[str, str], BoundIdentity | None] = {}
     for row in rows:
         key = (row["schema_name"], row["object_name"])
         columns = data.setdefault(key, [])
         keys[key] = tuple(row.get("primary_key") or ())
+        identities[key] = parse_bound(row.get("native_identity"))
         if row["name"] is not None:
             columns.append((row["name"], row["logical_type"]))
-    return {key: Shape(tuple(value), keys[key]) for key, value in data.items()}, bool(
-        batch["truncated"]
-    )
+    return {
+        key: Shape(tuple(value), keys[key], identities[key]) for key, value in data.items()
+    }, bool(batch["truncated"])
 
 
 async def _locked_batch(
@@ -196,13 +213,18 @@ async def persist_snapshot(
             for estimate in (table.row_estimate, table.bytes_estimate)
         ):
             raise JobFailed("invalid_discovery_shape")
-        current[key] = Shape(tuple((c.name, c.logical_type) for c in columns), primary_key)
+        identity = (
+            table.native_identity.bind(version) if table.native_identity is not None else None
+        )
+        current[key] = Shape(
+            tuple((c.name, c.logical_type) for c in columns), primary_key, identity
+        )
         oid = uuid4()
         kind = "view" if table.kind in ("v", "m") else "table"
         await tx.execute(
             """INSERT INTO df.source_objects(id,tenant_id,discovery_id,schema_name,
-                object_name,object_kind,primary_key,comment,row_estimate,bytes_estimate)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
+                object_name,object_kind,primary_key,comment,row_estimate,bytes_estimate,native_identity)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)""",
             oid,
             ctx.job.tenant_id,
             discovery,
@@ -213,6 +235,7 @@ async def persist_snapshot(
             table.comment[:1000],
             table.row_estimate,
             table.bytes_estimate,
+            json.dumps(identity.json()) if identity is not None else None,
         )
         if columns:
             await tx.executemany(
@@ -251,6 +274,9 @@ async def persist_snapshot(
             else {
                 key: frozenset(name for name, _ in shape.columns) for key, shape in current.items()
             }
+        ),
+        current_identity=(
+            None if truncated else {key: shape.native_identity for key, shape in current.items()}
         ),
     )
     await _lease(tx, ctx)
@@ -338,7 +364,8 @@ def register_discovery(registry: Registry, settings: Settings) -> None:
             async with ctx.tenant() as tx:
                 await _locked_batch(tx, ctx, source, discovery, version)
                 row = await tx.fetchrow(
-                    "SELECT type,config::text,credential_version FROM df.sources WHERE id=$1",
+                    "SELECT type,config::text,credential_version,max_concurrency,updated_at "
+                    "FROM df.sources WHERE id=$1",
                     source,
                 )
                 if row is None or row["type"] != "postgresql":
@@ -366,7 +393,25 @@ def register_discovery(registry: Registry, settings: Settings) -> None:
                         Rule.parse(r["host"] or r["cidr"]) for r in rules if r["kind"] == "restrict"
                     ),
                 )
-            result = await discover_postgres(config, password, policy)
+            async with SOURCE_SLOTS.hold(ctx.job.tenant_id, source, row["max_concurrency"]):
+                # Recheck the actual running job and exact source/egress after
+                # waiting; no metastore transaction spans the source call.
+                ctx.ensure_lease()
+                async with ctx.tenant() as tx:
+                    await _locked_batch(tx, ctx, source, discovery, version)
+                    await _lease(tx, ctx)
+                    fresh = await tx.fetchrow(
+                        "SELECT type,config::text,credential_version,max_concurrency,updated_at "
+                        "FROM df.sources WHERE id=$1",
+                        source,
+                    )
+                    fresh_rules = await tx.fetch(
+                        "SELECT kind,host,cidr::text FROM df.tenant_egress_rules "
+                        "WHERE expires_at IS NULL OR expires_at>clock_timestamp() ORDER BY id"
+                    )
+                    if fresh != row or fresh_rules != rules:
+                        raise JobNotNeeded("discovery_configuration_changed")
+                result = await discover_postgres(config, password, policy)
             async with ctx.tenant() as tx:
                 count, columns, truncated = await persist_snapshot(
                     tx, ctx, source, discovery, version, result
@@ -382,10 +427,16 @@ def register_discovery(registry: Registry, settings: Settings) -> None:
             SourceValidationError,
             DecryptError,
             JobFailed,
+            SourceBusy,
+            SourceCloseUnconfirmed,
         ) as exc:
             category = (
                 exc.category
                 if isinstance(exc, (ProbeFailure, EgressDenied))
+                else "source_busy"
+                if isinstance(exc, SourceBusy)
+                else "source_unreachable"
+                if isinstance(exc, SourceCloseUnconfirmed)
                 else "discovery_failed"
             )
             async with ctx.tenant() as tx:
