@@ -203,8 +203,43 @@ def test_full_durable_http_backend_synthetic(
                 assert created.status_code == 201, created.text
                 draft = created.json()["id"]
                 assert created.json()["enabled"] is False
+                assert created.json()["my_actions"] == ["discover", "manage", "write"]
+                assert created.json()["enable_ready"] is False
                 draft_path = f"{path}/{draft}"
                 assert (await api.get(draft_path, headers=outsider_headers)).status_code == 404
+                member = await new_member(db, tenant)
+                member_headers = {
+                    "cookie": f"__Host-df_session={member.token}; __Host-df_csrf=csrf",
+                    "x-csrf-token": "csrf",
+                }
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        """INSERT INTO df.grants(tenant_id,subject_type,subject_ref,
+                       resource_type,resource_ref,actions)
+                       VALUES($1,'member',$2,'action',$3,ARRAY['discover'])""",
+                        tenant,
+                        str(member.user_id),
+                        draft,
+                    )
+                view = await api.get(draft_path, headers=member_headers)
+                assert (
+                    view.json()["my_actions"] == ["discover"]
+                    and view.json()["enable_ready"] is None
+                )
+                assert (
+                    await api.post(
+                        f"{draft_path}/preview",
+                        json={"params": {"order": "test"}, "author_trial": True},
+                        headers=member_headers,
+                    )
+                ).status_code == 403
+                assert (
+                    await api.post(
+                        f"{draft_path}/preview",
+                        json={"params": {"order": "test"}, "author_trial": "true"},
+                        headers=headers,
+                    )
+                ).status_code == 422
                 update = {**doc, "enabled": True}
                 assert (await api.put(draft_path, json=update, headers=headers)).status_code == 409
                 preflight = await api.post(
@@ -229,8 +264,66 @@ def test_full_durable_http_backend_synthetic(
                         run_path + "/execute", json={"confirm_irreversible": True}, headers=headers
                     )
                 ).status_code == 409
-                enabled = await api.put(draft_path, json=update, headers=headers)
+                assert (await api.get(draft_path, headers=headers)).json()["enable_ready"] is True
+                enabled = await api.put(
+                    draft_path, json={**update, "expected_version": 1}, headers=headers
+                )
                 assert enabled.status_code == 200 and enabled.json()["enabled"], enabled.text
+                # An explicitly requested author trial remains trial even when owner has write.
+                explicit = await api.post(
+                    f"{draft_path}/preview",
+                    json={"params": {"order": "explicit"}, "author_trial": True},
+                    headers=headers,
+                )
+                assert explicit.status_code == 201, explicit.text
+                explicit_run = f"/api/v1/action-runs/{explicit.json()['action_run_id']}"
+                assert (await api.get(explicit_run, headers=headers)).json()["trial"] is True
+                assert (
+                    await api.post(
+                        explicit_run + "/execute",
+                        json={"confirm_irreversible": True},
+                        headers=headers,
+                    )
+                ).status_code == 409
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        "UPDATE df.grants SET actions=ARRAY['discover','write'] "
+                        "WHERE subject_ref=$1 AND resource_ref=$2",
+                        str(member.user_id),
+                        draft,
+                    )
+                ordinary = await api.post(
+                    f"{draft_path}/preview",
+                    json={"params": {"order": "ordinary"}},
+                    headers=member_headers,
+                )
+                assert ordinary.status_code == 201, ordinary.text
+                regular_run = f"/api/v1/action-runs/{ordinary.json()['action_run_id']}"
+                assert (await api.get(regular_run, headers=member_headers)).json()["trial"] is False
+                assert (await api.get(draft_path, headers=member_headers)).json()["my_actions"] == [
+                    "discover",
+                    "write",
+                ]
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        "UPDATE df.grants SET actions=ARRAY['discover'] "
+                        "WHERE subject_ref=$1 AND resource_ref=$2",
+                        str(member.user_id),
+                        draft,
+                    )
+                assert (
+                    await api.post(
+                        regular_run + "/execute",
+                        json={"confirm_irreversible": True},
+                        headers=member_headers,
+                    )
+                ).status_code == 403
+                assert (await api.get(regular_run, headers=member_headers)).json()[
+                    "status"
+                ] == "rejected"
+                assert (await api.get(draft_path, headers=member_headers)).json()["my_actions"] == [
+                    "discover"
+                ]
                 changed = await api.put(
                     draft_path,
                     json={**update, "confirm_template": "Changed {{params.order}}"},
@@ -249,6 +342,14 @@ def test_full_durable_http_backend_synthetic(
                 assert disabled.status_code == 200 and disabled.json()["version"] == 2, (
                     disabled.text
                 )
+                assert disabled.json()["enable_ready"] is False
+                assert (
+                    await api.put(
+                        draft_path,
+                        json={**update, "enabled": False, "expected_version": 1},
+                        headers=headers,
+                    )
+                ).status_code == 409
                 assert (
                     await api.put(
                         draft_path,

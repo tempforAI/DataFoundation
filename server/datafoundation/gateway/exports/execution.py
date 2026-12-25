@@ -10,7 +10,8 @@ from __future__ import annotations
 import math
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
@@ -40,6 +41,38 @@ from datafoundation.gateway.rewrite import Rewritten
 
 from .files import MAX_BYTES, MAX_ROWS, Artifact, ExportFileError, discard_artifact, write_csv
 from .xlsx import write_xlsx
+
+
+def _write_cursor(
+    cursor: duckdb.DuckDBPyConnection,
+    root: Path,
+    tenant: UUID,
+    plan: Rewritten,
+    check: Callable[[], None],
+    max_bytes: int,
+    format: Literal["csv", "xlsx"],
+) -> Artifact:
+    """Stream authorized dedicated-cursor rows to private export artifact."""
+    cursor.execute(plan.sql, dict(plan.parameters))
+    columns = tuple(item[0] for item in cursor.description)
+
+    def rows() -> Iterator[tuple[object, ...]]:
+        while True:
+            check()
+            item = cursor.fetchone()
+            if item is None:
+                break
+            yield tuple(encode_cell(cell) for cell in item)
+
+    writer = write_xlsx if format == "xlsx" else write_csv
+    return writer(
+        root,
+        tenant,
+        columns,
+        rows(),
+        max_rows=plan.max_rows,
+        max_bytes=max_bytes,
+    )
 
 
 def stream_worker_csv(
@@ -106,25 +139,14 @@ def stream_worker_csv(
                 install_visible(cursor, visible, created, aborted)
                 install_file_views(cursor, tenant, files, file_views, aborted)
                 check()
-                cursor.execute(plan.sql, dict(plan.parameters))
-                columns = tuple(item[0] for item in cursor.description)
-
-                def rows() -> Iterator[tuple[object, ...]]:
-                    while True:
-                        check()
-                        item = cursor.fetchone()
-                        if item is None:
-                            break
-                        yield tuple(encode_cell(cell) for cell in item)
-
-                writer = write_xlsx if format == "xlsx" else write_csv
-                artifact = writer(
+                artifact = _write_cursor(
+                    cursor,
                     spec.data_dir,
                     tenant,
-                    columns,
-                    rows(),
-                    max_rows=plan.max_rows,
-                    max_bytes=max_bytes,
+                    plan,
+                    check,
+                    max_bytes,
+                    format,
                 )
                 check()
                 if artifact.truncated:

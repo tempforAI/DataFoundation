@@ -363,3 +363,61 @@ async def test_service_update_requires_verified_current_candidate(harness: Any) 
     tx.exists_name = False
     assert not (await svc.update(PRINCIPAL, SOURCE, tx.row["config_version"], SPEC)).needs_retest
     assert calls.count("source.update") == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.security
+@pytest.mark.req("06:C-07")
+async def test_manual_discovery_verified_generation_and_permission(
+    harness: tuple[service.SourceService, MemoryTx, list[str], dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datafoundation.connect.discovery_enqueue import DiscoveryTicket
+
+    svc, tx, calls, _ = harness
+    assert tx.row is not None
+    ticket = DiscoveryTicket(UUID(int=31), UUID(int=32))
+
+    async def schedule(*args: Any) -> DiscoveryTicket:
+        assert args[1:] == (TENANT, SOURCE, 1, USER)
+        calls.append("schedule")
+        return ticket
+
+    monkeypatch.setattr(service, "schedule_discovery", schedule)
+    with pytest.raises(SourceConflict, match="source_not_verified"):
+        await svc.discover(PRINCIPAL, SOURCE)
+    tx.row["connectivity_status"] = "ok"
+    tx.row["connectivity_config_version"] = 1
+    tx.missing_credential = True
+    with pytest.raises(SourceConflict, match="credential_missing"):
+        await svc.discover(PRINCIPAL, SOURCE)
+    tx.missing_credential = False
+    tx.manage = False
+    with pytest.raises(SourceConflict, match="permission_denied"):
+        await svc.discover(PRINCIPAL, SOURCE)
+    tx.manage = True
+    tx.row["type"] = "mysql"
+    with pytest.raises(SourceConflict, match="source_type_unsupported"):
+        await svc.discover(PRINCIPAL, SOURCE)
+    tx.row["type"] = "postgresql"
+    assert await svc.discover(PRINCIPAL, SOURCE) == ticket
+    assert calls[-2:] == ["schedule", "source.discover"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.security
+@pytest.mark.req("06:C-04")
+async def test_source_update_rejects_stale_metadata_stamp(harness: Any) -> None:
+    from dataclasses import replace
+    from datetime import timedelta
+
+    svc, tx, calls, _ = harness
+    changed = replace(SPEC, name="New metadata")
+    with pytest.raises(SourceConflict, match="source_version_conflict"):
+        await svc.update(
+            PRINCIPAL, SOURCE, 1, changed, expected_updated_at=NOW - timedelta(seconds=1)
+        )
+    assert not any("UPDATE df.sources" in sql for sql in tx.calls)
+    assert "source.update" not in calls
+    result = await svc.update(PRINCIPAL, SOURCE, 1, changed, expected_updated_at=NOW)
+    assert result.config_version == 1 and result.name == "New metadata"

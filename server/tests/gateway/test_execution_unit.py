@@ -376,7 +376,12 @@ async def test_route_internal_failure_and_success(
     svc, _, _ = harness
     app = FastAPI()
     scope = {"type": "http", "app": app, "state": {"principal": P, "request_id": str(uuid4())}}
-    req = Request(scope)
+
+    async def receive() -> dict[str, Any]:
+        await asyncio.Future()
+        raise AssertionError("synthetic receive is pending")
+
+    req = Request(scope, receive)
     body = QueryInput(sql="SELECT id FROM raw.orders", context="console")
     with pytest.raises(ApiError, match="engine_unavailable"):
         await execute_query(req, body)
@@ -440,3 +445,66 @@ async def test_session_or_feature_revoked_after_native_execution(
     assert len(tx.audit) == 1
     assert expected in tx.audit[0]
     assert "denied" in tx.audit[0]
+
+
+@pytest.mark.security
+@pytest.mark.req("08:S-06")
+def test_query_id_replay_expiry_and_capacity() -> None:
+    from datafoundation.gateway.admission import QueryReplayWindow
+
+    window = QueryReplayWindow(capacity=2)
+    first, second, third = ((TENANT, uuid4()) for _ in range(3))
+    window.reserve(first, 0, 10)
+    window.reserve(second, 0, 20)
+    with pytest.raises(GatewayError, match="engine_busy"):
+        window.reserve(first, 1, 20)
+    with pytest.raises(GatewayError, match="engine_busy"):
+        window.reserve(third, 1, 30)
+    window.reserve(third, 10, 30)
+    with pytest.raises(GatewayError, match="engine_busy"):
+        window.reserve(second, 10, 30)
+    window.reserve(first, 20, 30)
+
+
+@pytest.mark.asyncio
+@pytest.mark.security
+@pytest.mark.req("08:S-06")
+async def test_cancel_session_and_native_timeout_linearization(
+    harness: tuple[QueryService, MemoryTx, TrustedCatalogRegistry],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    svc, tx, registry = harness
+    query = uuid4()
+    active = await svc._admit(P, query)
+    assert not await svc.cancel(replace(P, session_id=uuid4()), query)
+    tx.active = False
+    assert not await svc.cancel(P, query)
+    tx.active = True
+    active.native_started = True
+
+    async def timeout_won(*args: object) -> bool:
+        return False
+
+    monkeypatch.setattr(registry.runtime.engine, "cancel", timeout_won)
+    assert not await svc.cancel(P, query)
+    assert not active.canceled
+
+
+@pytest.mark.asyncio
+@pytest.mark.security
+@pytest.mark.req("08:S-06")
+async def test_disconnect_before_native_admission_is_audited(
+    harness: tuple[QueryService, MemoryTx, TrustedCatalogRegistry],
+) -> None:
+    svc, tx, registry = harness
+    disconnected = asyncio.Event()
+    disconnected.set()
+    query = uuid4()
+    with pytest.raises(GatewayError, match="query_canceled"):
+        await svc.execute(P, "SELECT 1", uuid4(), query_id=query, disconnected=disconnected)
+    assert tx.audit[-1][12] == "cancelled"
+    assert registry.runtime.engine.active_queries == 0
+    assert not svc._active
+    with pytest.raises(GatewayError, match="engine_busy"):
+        await svc.execute(P, "SELECT 1", uuid4(), query_id=query)
+    assert tx.audit[-1][5] != query

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -90,20 +91,57 @@ class Definitions:
     def __init__(self, db: Database) -> None:
         self.db = db
 
+    @staticmethod
+    async def _has_feature(tx: Tx, principal: Principal) -> bool:
+        return bool(
+            await tx.fetchval(
+                """SELECT EXISTS(SELECT 1 FROM df.org_members m WHERE m.id=$1 AND m.status='active'
+               AND (m.identity='owner' OR EXISTS(SELECT 1 FROM df.feature_grants f
+               WHERE 'df.action.manage'=ANY(f.features) AND (f.role_key=m.identity
+               OR f.role_key IN (SELECT role_key FROM df.org_member_roles
+                 WHERE user_id=m.id)))))""",
+                principal.user_id,
+            )
+        )
+
+    async def _capabilities(
+        self, tx: Tx, row: Row, snap: Snapshot, now: datetime, has_feature: bool
+    ) -> dict[str, Any]:
+        result = _view(row)
+        my_actions = [
+            action
+            for action in ("discover", "manage", "write")
+            if decide_resource(snap.principal, "action", str(row["id"]), action, snap.grants, now)
+        ]
+        result["my_actions"] = my_actions
+        result["enable_ready"] = None
+        if has_feature and "manage" in my_actions:
+            # The same exact source/version proof used by mutation. Only report
+            # the boolean, never an audit receipt or another member's params.
+            try:
+                await self._proof(
+                    tx,
+                    row["id"],
+                    {
+                        "version": row["version"],
+                        "config_version": row["source_config_version"],
+                        "lifecycle": row["source_lifecycle"],
+                        "allow_actions": row["source_allow_actions"],
+                    },
+                )
+            except ActionFailure:
+                result["enable_ready"] = False
+            else:
+                result["enable_ready"] = True
+        return result
+
     async def _permission(self, tx: Tx, principal: Principal, id: UUID | None = None) -> Snapshot:
         try:
             await _active(tx, principal)
             await tx.fetchval(
                 "SELECT id FROM df.tenants WHERE id=$1 FOR UPDATE", principal.tenant_id
             )
-            feature = await tx.fetchval(
-                """SELECT EXISTS(SELECT 1 FROM df.org_members m WHERE m.id=$1 AND m.status='active'
-                   AND (m.identity='owner' OR EXISTS(SELECT 1 FROM df.feature_grants f
-                   WHERE 'df.action.manage'=ANY(f.features) AND (f.role_key=m.identity
-                   OR f.role_key IN (SELECT role_key FROM df.org_member_roles
-                     WHERE user_id=m.id)))))""",
-                principal.user_id,
-            )
+            feature = await self._has_feature(tx, principal)
             if not principal.has("df.action.manage") or not feature:
                 raise ActionFailure("permission_denied")
             snap = await load_snapshot_tx(tx, principal.tenant_id, principal.user_id, "web")
@@ -353,7 +391,10 @@ class Definitions:
                 raise ActionFailure("action_not_found") from None
             row = await tx.fetchrow(
                 """SELECT a.*,a.target::text,a.params_schema::text,s.key AS source_key,
-                    s.name AS source_name,m.name AS owner_name FROM df.actions a
+                    s.name AS source_name,m.name AS owner_name,
+                    s.config_version AS source_config_version,
+                    s.lifecycle AS source_lifecycle,s.allow_actions AS source_allow_actions
+                    FROM df.actions a
                     JOIN df.sources s ON s.id=a.source_id AND s.tenant_id=a.tenant_id
                     LEFT JOIN df.org_members m ON m.id=a.owner_id AND m.tenant_id=a.tenant_id
                     WHERE a.id=$1""",
@@ -361,7 +402,8 @@ class Definitions:
             )
             if row is None:
                 raise ActionFailure("action_not_found")
-            return _view(row)
+            feature = principal.has("df.action.manage") and await self._has_feature(tx, principal)
+            return await self._capabilities(tx, row, snap, now, feature)
 
     async def list(
         self,
@@ -384,7 +426,10 @@ class Definitions:
                 raise ActionFailure("permission_denied") from None
             rows = await tx.fetch(
                 """SELECT a.*,a.target::text,a.params_schema::text,s.key AS source_key,
-                    s.name AS source_name,m.name AS owner_name FROM df.actions a
+                    s.name AS source_name,m.name AS owner_name,
+                    s.config_version AS source_config_version,
+                    s.lifecycle AS source_lifecycle,s.allow_actions AS source_allow_actions
+                    FROM df.actions a
                     JOIN df.sources s ON s.id=a.source_id AND s.tenant_id=a.tenant_id
                     LEFT JOIN df.org_members m ON m.id=a.owner_id AND m.tenant_id=a.tenant_id
                     WHERE ($1::uuid IS NULL OR a.source_id=$1)
@@ -396,13 +441,17 @@ class Definitions:
                 agent_enabled,
             )
             visible = [
-                _view(row)
+                row
                 for row in rows
                 if decide_resource(
                     snap.principal, "action", str(row["id"]), "discover", snap.grants, now
                 )
             ]
-            return visible[offset : offset + limit], len(visible)
+            feature = principal.has("df.action.manage") and await self._has_feature(tx, principal)
+            return [
+                await self._capabilities(tx, row, snap, now, feature)
+                for row in visible[offset : offset + limit]
+            ], len(visible)
 
 
 def _view(row: Row) -> dict[str, Any]:

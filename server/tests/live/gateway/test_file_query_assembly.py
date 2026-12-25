@@ -22,7 +22,10 @@ from datafoundation.connect.files.task import register
 from datafoundation.gateway.assembly import create_query_assembly
 from datafoundation.gateway.exports import routes as export_routes
 from datafoundation.gateway.exports.jobs import submit_query_csv
-from datafoundation.gateway.exports.runtime import register_shared_export_worker
+from datafoundation.gateway.exports.runtime import (
+    register_embedded_export_runtime,
+    register_shared_export_worker,
+)
 from datafoundation.jobs.errors import JobFailed
 from datafoundation.jobs.queue import claim, finish
 from datafoundation.jobs.registry import JobContext, Registry
@@ -438,6 +441,112 @@ def test_real_file_routes_worker_publication_and_query_audit(
                             "SELECT status FROM df.access_log WHERE export_id=$1", stale.id
                         )
                         == "denied"
+                    )
+                # Tier 1 truly has no worker now: use the already live server
+                # cache, actual embedded executor slot/heartbeat and same ACL.
+                await runtime._remove_beat()
+                async with db.platform() as tx:
+                    await tx.execute(
+                        "DELETE FROM df.df_worker_heartbeats WHERE worker_id='fixture-worker'"
+                    )
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        "UPDATE df.grants SET actions=ARRAY['discover','query','export'] "
+                        "WHERE subject_ref=$1 AND resource_ref=$2",
+                        str(member.user_id),
+                        str(dataset["id"]),
+                    )
+                    await tx.execute("UPDATE df.tenants SET policy_version=policy_version+1")
+                assert (await query(member.token)).status_code == 200
+                before_generation = assembly.service.registry.snapshot(tenant).generation
+                before_memory = assembly.runtime.cache.live_memory_mib
+                assert before_memory >= 512
+                spill = root / "tmp" / "worker" / str(tenant)
+                before_spill = set(spill.iterdir())
+                embedded_loaded = load_settings(
+                    base_env(
+                        db_url=migrated_db.app_dsn,
+                        admin_url=migrated_db.owner_dsn,
+                        DF_ENGINE_MEMORY_BUDGET="1GiB",
+                        DF_JOBS_EMBEDDED="true",
+                    ),
+                    Role.SERVER,
+                )
+                embedded_settings = Settings(
+                    embedded_loaded.role, {**embedded_loaded.values, "DF_DATA_DIR": str(root)}
+                )
+                embedded_app = create_app(
+                    embedded_settings,
+                    db,
+                    StaticReadiness(),
+                    routers=(*PAGE_ROUTERS, export_routes.router),
+                    query_service=assembly.service,
+                )
+                generic = Runtime(
+                    db,
+                    embedded_settings,
+                    SYSTEM_CLOCK,
+                    role="embedded",
+                    registry=Registry(),
+                    worker_id="fixture:1:generic",
+                )
+                await generic._beat()
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=embedded_app), base_url="https://df.test"
+                ) as embedded_client:
+                    no_cap = await embedded_client.post(
+                        "/api/v1/exports", headers=headers(member.token), json=export_body
+                    )
+                    assert no_cap.status_code == 409
+                    embedded_registry = Registry()
+                    embedded_id = register_embedded_export_runtime(
+                        embedded_registry, embedded_settings, assembly.service
+                    )
+                    embedded_runtime = Runtime(
+                        db,
+                        embedded_settings,
+                        SYSTEM_CLOCK,
+                        role="embedded",
+                        registry=embedded_registry,
+                        worker_id=embedded_id,
+                    )
+                    await embedded_runtime._beat()
+                    created = await embedded_client.post(
+                        "/api/v1/exports", headers=headers(member.token), json=export_body
+                    )
+                    assert created.status_code == 202, created.text
+                    embedded_eid = UUID(created.json()["id"])
+                    await embedded_runtime.executor.run_until_idle()
+                    embedded_detail = await embedded_client.get(
+                        f"/api/v1/exports/{embedded_eid}", headers=headers(member.token)
+                    )
+                    assert embedded_detail.json()["status"] == "succeeded"
+                    assert embedded_detail.json()["row_count"] == 1
+                    embedded_link = await embedded_client.post(
+                        f"/api/v1/exports/{embedded_eid}/download-link",
+                        headers=headers(member.token),
+                    )
+                    assert embedded_link.status_code == 200
+                    embedded_file = await embedded_client.get(
+                        embedded_link.json()["url"], headers=headers(member.token)
+                    )
+                    assert embedded_file.content == b"\xef\xbb\xbfid,phone\r\n1,138****1111\r\n"
+                    assert (
+                        await embedded_client.get(
+                            embedded_link.json()["url"], headers=headers(member.token)
+                        )
+                    ).status_code == 404
+                    await embedded_runtime._remove_beat()
+                await generic._remove_beat()
+                assert assembly.service.registry.snapshot(tenant).generation == before_generation
+                assert 512 <= assembly.runtime.cache.live_memory_mib <= before_memory
+                assert set(spill.iterdir()) == before_spill
+                async with db.in_tenant(tenant) as tx:
+                    assert (
+                        await tx.fetchval(
+                            "SELECT status FROM df.access_log WHERE export_id=$1", embedded_eid
+                        )
+                        == "ok"
                     )
                 # Actual stored query is audited; no filesystem path/Parquet data in audit values.
                 async with db.in_tenant(tenant) as tx:

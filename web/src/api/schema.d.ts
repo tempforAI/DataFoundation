@@ -1,4 +1,4 @@
-// 由 gen-api 生成,勿手改。输入 src/api/openapi.json 的 SHA-256:559bcf3d28ddcd7439b2cc660154d5ca1833558c1b495c5a2e6e4935c764cb07
+// 由 gen-api 生成,勿手改。输入 src/api/openapi.json 的 SHA-256:37a768600efb90db251b889f94647da7705aa1dc6334c5c469c234865b20a4a7
 export interface paths {
     "/api/v1/action-runs": {
         parameters: {
@@ -122,6 +122,262 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai/connect/api-spec": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Api Draft */
+        post: operations["create_api_draft_api_v1_ai_connect_api_spec_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/connect/api-spec/try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Try Api Draft */
+        post: operations["try_api_draft_api_v1_ai_connect_api_spec_try_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/drafts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Draft */
+        get: operations["get_draft_api_v1_ai_drafts__id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Access List */
+        get: operations["access_list_api_v1_audit_access_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit/access/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Access Detail */
+        get: operations["access_detail_api_v1_audit_access__id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit/integrity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Integrity */
+        get: operations["integrity_api_v1_audit_integrity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit/operations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Operation List */
+        get: operations["operation_list_api_v1_audit_operations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalog/datasets/{name}/ai-describe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enqueue Catalog */
+        post: operations["enqueue_catalog_api_v1_catalog_datasets__name__ai_describe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalog/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search Catalog */
+        get: operations["search_catalog_api_v1_catalog_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalog/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Suggestions */
+        get: operations["list_suggestions_api_v1_catalog_suggestions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalog/suggestions/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide Batch */
+        post: operations["decide_batch_api_v1_catalog_suggestions_decide_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalog/suggestions/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept Suggestion */
+        post: operations["accept_suggestion_api_v1_catalog_suggestions__id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalog/suggestions/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject Suggestion */
+        post: operations["reject_suggestion_api_v1_catalog_suggestions__id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalog/tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Catalog Tree */
+        get: operations["catalog_tree_api_v1_catalog_tree_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/datasets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Datasets */
+        get: operations["list_datasets_api_v1_datasets_get"];
+        put?: never;
+        /** Register Dataset */
+        post: operations["register_dataset_api_v1_datasets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/datasets/{id}": {
         parameters: {
             query?: never;
@@ -136,7 +392,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** Patch Dataset */
+        patch: operations["patch_dataset_api_v1_datasets__id__patch"];
         trace?: never;
     };
     "/api/v1/datasets/{id}/columns": {
@@ -500,6 +757,128 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sources */
+        get: operations["list_sources_api_v1_sources_get"];
+        put?: never;
+        /** Create Source */
+        post: operations["create_source_api_v1_sources_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Source Summary */
+        get: operations["source_summary_api_v1_sources_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test Draft Source */
+        post: operations["test_draft_source_api_v1_sources_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Source */
+        get: operations["get_source_api_v1_sources__id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Source */
+        delete: operations["delete_source_api_v1_sources__id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Source */
+        patch: operations["patch_source_api_v1_sources__id__patch"];
+        trace?: never;
+    };
+    "/api/v1/sources/{id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Disable Source */
+        post: operations["disable_source_api_v1_sources__id__disable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/{id}/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discover Source */
+        post: operations["discover_source_api_v1_sources__id__discover_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/{id}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enable Source */
+        post: operations["enable_source_api_v1_sources__id__enable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sources/{id}/files": {
         parameters: {
             query?: never;
@@ -511,6 +890,74 @@ export interface paths {
         put?: never;
         /** Upload */
         post: operations["upload_api_v1_sources__id__files_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/{id}/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Source Impact */
+        get: operations["source_impact_api_v1_sources__id__impact_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/{id}/objects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Objects */
+        get: operations["objects_api_v1_sources__id__objects_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/{id}/objects/{object_id}/sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sample */
+        get: operations["sample_api_v1_sources__id__objects__object_id__sample_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test Saved Source */
+        post: operations["test_saved_source_api_v1_sources__id__test_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -609,6 +1056,140 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AcceptBody */
+        AcceptBody: {
+            /** Value */
+            value?: unknown;
+        };
+        /** AccessDetail */
+        AccessDetail: {
+            /** Agent Key */
+            agent_key: string;
+            /** Agent Tool */
+            agent_tool: string;
+            /** Agent Trial */
+            agent_trial: boolean | null;
+            /** Agent Turn Id */
+            agent_turn_id: string | null;
+            /** Agent Version */
+            agent_version: number | null;
+            /** Authz Version */
+            authz_version: number | null;
+            /** Cache Hit */
+            cache_hit: boolean;
+            /** Channel */
+            channel: string;
+            /** Client Ip */
+            client_ip: string | null;
+            /** Columns */
+            columns: {
+                [key: string]: string;
+            }[];
+            /** Datasets */
+            datasets: {
+                [key: string]: string;
+            }[];
+            /** Duration Ms */
+            duration_ms: number;
+            /** Error Code */
+            error_code: string;
+            /** Grants */
+            grants: string[];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Inherit */
+            inherit: {
+                [key: string]: string | number;
+            }[];
+            /** Metrics */
+            metrics: string[];
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Origin */
+            origin: string;
+            /** Policy Version */
+            policy_version: number | null;
+            principal: components["schemas"]["ActorView"];
+            /** Purpose */
+            purpose: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Result Refs */
+            result_refs: string[];
+            /** Rewritten Hash */
+            rewritten_hash: string;
+            /** Row Filters */
+            row_filters: {
+                [key: string]: string;
+            }[];
+            /** Rows Returned */
+            rows_returned: number;
+            /** Sql Hash */
+            sql_hash: string;
+            /** Sql Text */
+            sql_text: string;
+            /** Status */
+            status: string;
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** AccessLogEntry */
+        AccessLogEntry: {
+            /** Agent Turn Id */
+            agent_turn_id: string | null;
+            /** Channel */
+            channel: string;
+            /** Datasets */
+            datasets: {
+                [key: string]: string;
+            }[];
+            /** Duration Ms */
+            duration_ms: number;
+            /** Error Code */
+            error_code: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Origin */
+            origin: string;
+            principal: components["schemas"]["ActorView"];
+            /** Purpose */
+            purpose: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Rows Returned */
+            rows_returned: number;
+            /** Status */
+            status: string;
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** AccessPage */
+        AccessPage: {
+            /** Items */
+            items: components["schemas"]["AccessLogEntry"][];
+            /** Total */
+            total: number;
+        };
         /** ActionOut */
         ActionOut: {
             /** Agent Enabled */
@@ -622,6 +1203,8 @@ export interface components {
             created_at: string;
             /** Description */
             description: string;
+            /** Enable Ready */
+            enable_ready: boolean | null;
             /** Enabled */
             enabled: boolean;
             /**
@@ -637,6 +1220,8 @@ export interface components {
             key: string;
             /** Max Affected Rows */
             max_affected_rows: number | null;
+            /** My Actions */
+            my_actions: ("discover" | "manage" | "write")[];
             /** Name */
             name: string;
             owner: components["schemas"]["Member"];
@@ -681,6 +1266,23 @@ export interface components {
             items: components["schemas"]["ActionOut"][];
             /** Total */
             total: number;
+        };
+        /** ActorView */
+        ActorView: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+        };
+        /** AiMeta */
+        AiMeta: {
+            degraded?: components["schemas"]["Degraded"] | null;
+            /** Model */
+            model: string;
+            /** Provider */
+            provider: string;
         };
         /** AppliedDataset */
         AppliedDataset: {
@@ -749,6 +1351,18 @@ export interface components {
             /** Value Type */
             value_type?: string | null;
         };
+        /** BatchBody */
+        BatchBody: {
+            /** Decisions */
+            decisions: components["schemas"]["DecisionBody"][];
+        };
+        /** BatchOut */
+        BatchOut: {
+            /** Applied */
+            applied: string[];
+            /** Failed */
+            failed: components["schemas"]["Failed"][];
+        };
         /** Body */
         Body: {
             /**
@@ -796,6 +1410,85 @@ export interface components {
              * @default 10
              */
             timeout_seconds: number;
+        };
+        /** CatalogColumn */
+        CatalogColumn: {
+            /** Deprecated */
+            deprecated: boolean;
+            /** Description */
+            description: string;
+            /** Engine Type */
+            engine_type: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Is System */
+            is_system: boolean;
+            /** Label */
+            label: string;
+            /** Logical Type */
+            logical_type: string;
+            /** Mask Fn */
+            mask_fn: string | null;
+            /**
+             * My Rule
+             * @enum {string}
+             */
+            my_rule: "visible" | "mask";
+            /** Name */
+            name: string;
+            /** Nullable */
+            nullable: boolean;
+            /** Removed */
+            removed: boolean;
+            /** Semantic Type */
+            semantic_type: string | null;
+            /**
+             * Sensitivity
+             * @enum {string}
+             */
+            sensitivity: "public" | "internal" | "masked" | "secret";
+            /** Sensitivity Auto Raised */
+            sensitivity_auto_raised: boolean;
+            /** Sensitivity Pending */
+            sensitivity_pending: boolean;
+            /** Suspected Credential */
+            suspected_credential: boolean;
+        };
+        /** CatalogFreshness */
+        CatalogFreshness: {
+            /** Last Loaded At */
+            last_loaded_at: string | null;
+            /** Last Snapshot Id */
+            last_snapshot_id: number | null;
+            /** Stale */
+            stale: boolean;
+        };
+        /** CatalogMember */
+        CatalogMember: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** CatalogSource */
+        CatalogSource: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /** Lifecycle */
+            lifecycle: string;
+            /** Name */
+            name: string;
         };
         /** ColumnChange */
         ColumnChange: {
@@ -877,6 +1570,109 @@ export interface components {
             /** Source Config Version */
             source_config_version: number;
         };
+        /** Connectivity */
+        Connectivity: {
+            /** Category */
+            category: string;
+            /** Checked At */
+            checked_at: string | null;
+            /** Config Version Tested */
+            config_version_tested: number | null;
+            /** Needs Retest */
+            needs_retest: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "unknown" | "ok" | "failed";
+        };
+        /** CredentialOut */
+        CredentialOut: {
+            /** Set */
+            set: boolean;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Updated By */
+            updated_by?: string | null;
+        };
+        /** DatasetDetail */
+        DatasetDetail: {
+            /** Api Only */
+            api_only: boolean;
+            /** Columns */
+            columns: components["schemas"]["CatalogColumn"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string;
+            freshness: components["schemas"]["CatalogFreshness"];
+            /** Full Name */
+            full_name: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "federated" | "lake" | "api";
+            /** Label */
+            label: string;
+            /** Large Table */
+            large_table: boolean;
+            /** My Actions */
+            my_actions: string[];
+            /** Name */
+            name: string;
+            /** Origin */
+            origin: string;
+            owner: components["schemas"]["CatalogMember"];
+            /** Policy Version */
+            policy_version?: number | null;
+            /** Primary Key */
+            primary_key: string[];
+            /**
+             * Quality Status
+             * @enum {string}
+             */
+            quality_status: "ok" | "warn" | "failed" | "unknown";
+            /** Required Filters */
+            required_filters: string[];
+            /** Row Estimate */
+            row_estimate: number | null;
+            /** Row Meaning */
+            row_meaning: string;
+            /** Schema Drift */
+            schema_drift: {
+                [key: string]: unknown;
+            } | null;
+            source: components["schemas"]["CatalogSource"] | null;
+            /** Source Config Version */
+            source_config_version?: number | null;
+            /** Space */
+            space: string;
+            /** Storage */
+            storage: ("ducklake" | "file_snapshot") | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Upstream Deleted */
+            upstream_deleted: boolean;
+        };
+        /** DatasetList */
+        DatasetList: {
+            /** Items */
+            items: components["schemas"]["DatasetRead"][];
+            /** Total */
+            total: number;
+        };
         /** DatasetOut */
         DatasetOut: {
             /** Api Only */
@@ -934,7 +1730,7 @@ export interface components {
             schema_drift: {
                 [key: string]: unknown;
             } | null;
-            source: components["schemas"]["SourceOut"];
+            source: components["schemas"]["datafoundation__connect__http__dataset_routes__SourceOut"] | null;
             /** Source Config Version */
             source_config_version: number;
             /** Space */
@@ -948,6 +1744,342 @@ export interface components {
             updated_at: string;
             /** Upstream Deleted */
             upstream_deleted: boolean;
+        };
+        /** DatasetPatch */
+        DatasetPatch: {
+            /** Description */
+            description?: string | null;
+            /**
+             * If Updated At
+             * Format: date-time
+             */
+            if_updated_at: string;
+            /** Label */
+            label?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Owner Id */
+            owner_id?: string | null;
+            /** Policy Version */
+            policy_version: number;
+            /** Primary Key */
+            primary_key?: string[] | null;
+            /** Required Filters */
+            required_filters?: string[] | null;
+            /** Row Meaning */
+            row_meaning?: string | null;
+            /** Source Config Version */
+            source_config_version?: number | null;
+        };
+        /** DatasetRead */
+        DatasetRead: {
+            /** Api Only */
+            api_only: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string;
+            freshness: components["schemas"]["CatalogFreshness"];
+            /** Full Name */
+            full_name: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "federated" | "lake" | "api";
+            /** Label */
+            label: string;
+            /** Large Table */
+            large_table: boolean;
+            /** My Actions */
+            my_actions: string[];
+            /** Name */
+            name: string;
+            /** Origin */
+            origin: string;
+            owner: components["schemas"]["CatalogMember"];
+            /** Primary Key */
+            primary_key: string[];
+            /**
+             * Quality Status
+             * @enum {string}
+             */
+            quality_status: "ok" | "warn" | "failed" | "unknown";
+            /** Required Filters */
+            required_filters: string[];
+            /** Row Estimate */
+            row_estimate: number | null;
+            /** Row Meaning */
+            row_meaning: string;
+            /** Schema Drift */
+            schema_drift: {
+                [key: string]: unknown;
+            } | null;
+            source: components["schemas"]["CatalogSource"] | null;
+            /** Space */
+            space: string;
+            /** Storage */
+            storage: ("ducklake" | "file_snapshot") | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Upstream Deleted */
+            upstream_deleted: boolean;
+        };
+        /** DatasetRef */
+        DatasetRef: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** DatasetRegistration */
+        DatasetRegistration: {
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Endpoint */
+            endpoint?: string | null;
+            /** Hidden Columns */
+            hidden_columns?: string[];
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "table" | "view_sql" | "endpoint";
+            /** Name */
+            name?: string | null;
+            /** Object Id */
+            object_id?: string | null;
+            /** Primary Key */
+            primary_key?: string[] | null;
+            /** Required Filters */
+            required_filters?: string[];
+            /** Source Config Version */
+            source_config_version: number;
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            /** View Sql */
+            view_sql?: string | null;
+        };
+        /** DecisionBody */
+        DecisionBody: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "accept" | "reject";
+            /** Value */
+            value?: unknown;
+        };
+        /** Degraded */
+        Degraded: {
+            /** Reason */
+            reason: string;
+        };
+        /** DeleteConfirm */
+        DeleteConfirm: {
+            /**
+             * Cascade Datasets
+             * @constant
+             */
+            cascade_datasets: true;
+            /**
+             * Delete Data
+             * @default false
+             */
+            delete_data: boolean;
+            /** Impact Digest */
+            impact_digest: string;
+        };
+        /** Discovery */
+        Discovery: {
+            /** Discovered At */
+            discovered_at: string | null;
+            /** Last Seq */
+            last_seq: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "never" | "running" | "succeeded" | "failed" | "stale";
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** DiscoveryAccepted */
+        DiscoveryAccepted: {
+            /**
+             * Discovery Id
+             * Format: uuid
+             */
+            discovery_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+        };
+        /** DiscoveryInfo */
+        DiscoveryInfo: {
+            /** Diff */
+            diff: {
+                [key: string]: unknown;
+            };
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Seq */
+            seq: number;
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** DraftBody */
+        DraftBody: {
+            /** Auth Name */
+            auth_name?: string | null;
+            /**
+             * Auth Type
+             * @default auto
+             * @enum {string}
+             */
+            auth_type: "auto" | "none" | "bearer" | "basic" | "api_key_header" | "api_key_query" | "oauth2_client_credentials";
+            /** Base Url */
+            base_url: string;
+            /**
+             * Client Id
+             * @default
+             */
+            client_id: string;
+            /**
+             * Doc Format
+             * @default auto
+             * @enum {string}
+             */
+            doc_format: "auto" | "openapi" | "text";
+            /** Document */
+            document: string;
+            /**
+             * Hint
+             * @default
+             */
+            hint: string;
+            /** Token Url */
+            token_url?: string | null;
+            /**
+             * Username
+             * @default
+             */
+            username: string;
+        };
+        /** DraftOut */
+        DraftOut: {
+            ai: components["schemas"]["AiMeta"];
+            /** Checks */
+            checks: {
+                [key: string]: unknown;
+            };
+            /** Content */
+            content: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
+        };
+        /** DraftTest */
+        DraftTest: {
+            /**
+             * Allow Actions
+             * @default false
+             */
+            allow_actions: boolean;
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /** Credentials */
+            credentials?: {
+                [key: string]: string;
+            };
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Key */
+            key: string;
+            /** Max Concurrency */
+            max_concurrency?: number | null;
+            /** Name */
+            name: string;
+            /** Network */
+            network?: {
+                [key: string]: unknown;
+            } | null;
+            /** Owner Id */
+            owner_id?: string | null;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Query Timeout Seconds
+             * @default 30
+             */
+            query_timeout_seconds: number;
+            /** Type */
+            type: string;
         };
         /** ExecuteBody */
         ExecuteBody: {
@@ -1037,6 +2169,16 @@ export interface components {
             status: string;
             /** Truncated */
             truncated: boolean;
+        };
+        /** Failed */
+        Failed: {
+            /** Code */
+            code: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
         };
         /** FeatureInput */
         FeatureInput: {
@@ -1169,6 +2311,71 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** ImpactConfirm */
+        ImpactConfirm: {
+            /** Impact Digest */
+            impact_digest: string;
+        };
+        /** ImpactItem */
+        ImpactItem: {
+            /**
+             * Depth
+             * @default 1
+             */
+            depth: number;
+            /** Effect */
+            effect: string;
+            /** Id */
+            id: string | null;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string | null;
+        };
+        /** ImpactOut */
+        ImpactOut: {
+            /** Blocked */
+            blocked: boolean;
+            /** Impact Digest */
+            impact_digest: string;
+            /** Items */
+            items: components["schemas"]["ImpactItem"][];
+            /** Total */
+            total: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+        };
+        /** IntegrityCheck */
+        IntegrityCheck: {
+            /** Anchors Checked */
+            anchors_checked: number;
+            /** Checked At */
+            checked_at: string | null;
+            /** First Bad Anchor Id */
+            first_bad_anchor_id?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "mismatch" | "error" | "unverified";
+        };
+        /** IntegrityView */
+        IntegrityView: {
+            /** Last Anchor At */
+            last_anchor_at: string | null;
+            latest_check: components["schemas"]["IntegrityCheck"] | null;
+        };
+        /** JobOut */
+        JobOut: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+        };
         /** JobResponse */
         JobResponse: {
             /**
@@ -1187,6 +2394,15 @@ export interface components {
              * @enum {string}
              */
             write_mode: "replace" | "append";
+        };
+        /** LifecycleCounts */
+        LifecycleCounts: {
+            /** Disabled */
+            disabled: number;
+            /** Draft */
+            draft: number;
+            /** Enabled */
+            enabled: number;
         };
         /** LimitsInput */
         LimitsInput: {
@@ -1375,6 +2591,65 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** ObjectColumn */
+        ObjectColumn: {
+            /** Comment */
+            comment: string;
+            /** Inferred */
+            inferred: boolean;
+            /** Logical Type */
+            logical_type: string;
+            /** Name */
+            name: string;
+            /** Native Type */
+            native_type: string;
+            /** Nullable */
+            nullable: boolean;
+            /** Ordinal */
+            ordinal: number;
+        };
+        /** OperationLogEntry */
+        OperationLogEntry: {
+            /** Action */
+            action: string;
+            actor: components["schemas"]["ActorView"];
+            /** After */
+            after: {
+                [key: string]: string | number | boolean | null;
+            } | null;
+            /** Before */
+            before: {
+                [key: string]: string | number | boolean | null;
+            } | null;
+            /** Detail */
+            detail: {
+                [key: string]: string | number | boolean | null;
+            } | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Outcome */
+            outcome: string;
+            /** Request Id */
+            request_id: string | null;
+            target: components["schemas"]["TargetView"];
+            /** Turn Id */
+            turn_id: string | null;
+        };
+        /** OperationPage */
+        OperationPage: {
+            /** Items */
+            items: components["schemas"]["OperationLogEntry"][];
+            /** Total */
+            total: number;
+        };
         /** Options */
         Options: {
             /** Column Overrides */
@@ -1415,6 +2690,11 @@ export interface components {
         };
         /** PreviewBody */
         PreviewBody: {
+            /**
+             * Author Trial
+             * @default false
+             */
+            author_trial: boolean;
             /** Params */
             params: {
                 [key: string]: unknown;
@@ -1466,6 +2746,8 @@ export interface components {
              */
             context: "console" | "dataset_sample";
             limits?: components["schemas"]["LimitsInput"];
+            /** Query Id */
+            query_id?: string | null;
             /** Sql */
             sql: string;
         };
@@ -1496,6 +2778,107 @@ export interface components {
             ref?: string | null;
             /** Type */
             type: string;
+        };
+        /** RegisteredColumnsBody */
+        RegisteredColumnsBody: {
+            /** Columns */
+            columns: components["schemas"]["ColumnChange"][];
+            /**
+             * If Updated At
+             * Format: date-time
+             */
+            if_updated_at: string;
+            /** Policy Version */
+            policy_version: number;
+            /** Source Config Version */
+            source_config_version?: number | null;
+        };
+        /** RegisteredColumnsOut */
+        RegisteredColumnsOut: {
+            /** Columns */
+            columns: components["schemas"]["ColumnOut"][];
+            /** Policy Version */
+            policy_version: number | null;
+            /** Source Config Version */
+            source_config_version: number | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** RegisteredDataset */
+        RegisteredDataset: {
+            /** Api Only */
+            api_only: boolean;
+            /** Catalog Job Id */
+            catalog_job_id?: string | null;
+            /** Columns */
+            columns: components["schemas"]["CatalogColumn"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string;
+            freshness: components["schemas"]["CatalogFreshness"];
+            /** Full Name */
+            full_name: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "federated" | "lake" | "api";
+            /** Label */
+            label: string;
+            /** Large Table */
+            large_table: boolean;
+            /** My Actions */
+            my_actions: string[];
+            /** Name */
+            name: string;
+            /** Origin */
+            origin: string;
+            owner: components["schemas"]["CatalogMember"];
+            /** Policy Version */
+            policy_version?: number | null;
+            /** Primary Key */
+            primary_key: string[];
+            /**
+             * Quality Status
+             * @enum {string}
+             */
+            quality_status: "ok" | "warn" | "failed" | "unknown";
+            /** Required Filters */
+            required_filters: string[];
+            /** Row Estimate */
+            row_estimate: number | null;
+            /** Row Meaning */
+            row_meaning: string;
+            /** Schema Drift */
+            schema_drift: {
+                [key: string]: unknown;
+            } | null;
+            source: components["schemas"]["CatalogSource"] | null;
+            /** Source Config Version */
+            source_config_version?: number | null;
+            /** Space */
+            space: string;
+            /** Storage */
+            storage: ("ducklake" | "file_snapshot") | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Upstream Deleted */
+            upstream_deleted: boolean;
         };
         /** ReparseBody */
         ReparseBody: {
@@ -1577,6 +2960,57 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** SampleColumnOut */
+        SampleColumnOut: {
+            /** Logical Type */
+            logical_type: string;
+            /** Name */
+            name: string;
+        };
+        /** SampleOut */
+        SampleOut: {
+            /** Columns */
+            columns: components["schemas"]["SampleColumnOut"][];
+            /** Rows */
+            rows: (string | null)[][];
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** SavedTest */
+        SavedTest: {
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            };
+        };
+        /** SearchItem */
+        SearchItem: {
+            /** Description */
+            description: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "dataset" | "action";
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /** Score */
+            score: number;
+        };
+        /** SearchOut */
+        SearchOut: {
+            /** Items */
+            items: components["schemas"]["SearchItem"][];
+            /** Total */
+            total: number;
+        };
         /** SelfExplainInput */
         SelfExplainInput: {
             /**
@@ -1598,19 +3032,124 @@ export interface components {
             /** Table Name */
             table_name: string;
         };
-        /** SourceOut */
-        SourceOut: {
+        /** SourceIn */
+        SourceIn: {
+            /**
+             * Allow Actions
+             * @default false
+             */
+            allow_actions: boolean;
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /** Credentials */
+            credentials?: {
+                [key: string]: string;
+            };
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Key */
+            key: string;
+            /** Max Concurrency */
+            max_concurrency?: number | null;
+            /** Name */
+            name: string;
+            /** Network */
+            network?: {
+                [key: string]: unknown;
+            } | null;
+            /** Owner Id */
+            owner_id?: string | null;
+            /**
+             * Query Timeout Seconds
+             * @default 30
+             */
+            query_timeout_seconds: number;
+            /** Type */
+            type: string;
+        };
+        /** SourceObject */
+        SourceObject: {
+            /** Bytes Estimate */
+            bytes_estimate?: number | null;
+            /** Columns */
+            columns?: components["schemas"]["ObjectColumn"][] | null;
+            /** Comment */
+            comment: string;
+            /** Hidden */
+            hidden: boolean;
             /**
              * Id
              * Format: uuid
              */
             id: string;
+            /** Object Kind */
+            object_kind: string;
+            /** Object Name */
+            object_name: string;
+            /** Primary Key */
+            primary_key: string[];
+            /** Registered Dataset Id */
+            registered_dataset_id?: string | null;
+            /** Row Estimate */
+            row_estimate?: number | null;
+            /** Schema Name */
+            schema_name: string;
+        };
+        /** SourceObjects */
+        SourceObjects: {
+            discovery: components["schemas"]["DiscoveryInfo"];
+            /** Items */
+            items: components["schemas"]["SourceObject"][];
+            /** Total */
+            total: number;
+        };
+        /** SourcePatch */
+        SourcePatch: {
+            /** Allow Actions */
+            allow_actions?: boolean | null;
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            } | null;
+            /** Config Version */
+            config_version: number;
+            /** Credentials */
+            credentials?: {
+                [key: string]: string;
+            } | null;
+            /** Description */
+            description?: string | null;
+            /** If Updated At */
+            if_updated_at?: string | null;
+            /** Max Concurrency */
+            max_concurrency?: number | null;
+            /** Name */
+            name?: string | null;
+            /** Query Timeout Seconds */
+            query_timeout_seconds?: number | null;
+        };
+        /** SourcesOut */
+        SourcesOut: {
+            /** Items */
+            items: components["schemas"]["datafoundation__connect__source_projection__SourceOut"][];
+            /** Total */
+            total: number;
+        };
+        /** SpaceNode */
+        SpaceNode: {
+            /** Datasets */
+            datasets: components["schemas"]["TreeDataset"][];
             /** Key */
             key: string;
-            /** Lifecycle */
-            lifecycle: string;
-            /** Name */
-            name: string;
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
         };
         /** SubjectInput */
         SubjectInput: {
@@ -1621,6 +3160,156 @@ export interface components {
             id: string;
             /** Type */
             type: string;
+        };
+        /** SuggestionOut */
+        SuggestionOut: {
+            /** Column Name */
+            column_name: string | null;
+            /** Confidence */
+            confidence: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Current Value */
+            current_value: unknown;
+            dataset: components["schemas"]["DatasetRef"];
+            /** Evidence */
+            evidence: string;
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "label" | "description" | "row_meaning" | "semantic_type" | "sensitivity";
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "rule" | "model";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "accepted" | "rejected" | "superseded";
+            /** Suggested Value */
+            suggested_value: unknown;
+        };
+        /** Suggestions */
+        Suggestions: {
+            /** Items */
+            items: components["schemas"]["SuggestionOut"][];
+            /** Total */
+            total: number;
+        };
+        /** SummaryOut */
+        SummaryOut: {
+            by_lifecycle: components["schemas"]["LifecycleCounts"];
+            /** Connectivity Failed */
+            connectivity_failed: number;
+            /** Discovery Stale */
+            discovery_stale: number;
+            /** Total */
+            total: number;
+        };
+        /** TargetView */
+        TargetView: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+        };
+        /** TestOut */
+        TestOut: {
+            /** Category */
+            category: string;
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /** Latency Ms */
+            latency_ms: number;
+            /** Message */
+            message: string;
+            /** Ok */
+            ok: boolean;
+            /** Server Version */
+            server_version: string;
+            /** Warnings */
+            warnings: string[];
+        };
+        /** TreeDataset */
+        TreeDataset: {
+            /** Api Only */
+            api_only: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /** Queryable */
+            queryable: boolean;
+        };
+        /** TreeOut */
+        TreeOut: {
+            /** Spaces */
+            spaces: components["schemas"]["SpaceNode"][];
+        };
+        /** TrialBody */
+        TrialBody: {
+            /** Credentials */
+            credentials?: {
+                [key: string]: string;
+            };
+            /** Endpoints */
+            endpoints: string[];
+            /** Params */
+            params?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Spec */
+            spec: {
+                [key: string]: unknown;
+            };
+        };
+        /** TrialError */
+        TrialError: {
+            /** Code */
+            code: string;
+        };
+        /** TrialOut */
+        TrialOut: {
+            /** Endpoint */
+            endpoint: string;
+            error?: components["schemas"]["TrialError"] | null;
+            /** Ok */
+            ok: boolean;
+            /** Sample Fields */
+            sample_fields: {
+                [key: string]: string;
+            }[];
+        };
+        /** TrialResponse */
+        TrialResponse: {
+            ai: components["schemas"]["AiMeta"];
+            /** Results */
+            results: components["schemas"]["TrialOut"][];
         };
         /** Update */
         Update: {
@@ -1635,6 +3324,8 @@ export interface components {
             description: string;
             /** Enabled */
             enabled: boolean;
+            /** Expected Version */
+            expected_version?: number | null;
             /**
              * Idempotency Key Template
              * @default
@@ -1702,6 +3393,85 @@ export interface components {
         ValuesInput: {
             /** Value List */
             value_list: unknown[];
+        };
+        /** SourceOut */
+        datafoundation__connect__http__dataset_routes__SourceOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /** Lifecycle */
+            lifecycle: string;
+            /** Name */
+            name: string;
+        };
+        /** SourceOut */
+        datafoundation__connect__source_projection__SourceOut: {
+            /** Allow Actions */
+            allow_actions: boolean;
+            /** Circuit */
+            circuit?: {
+                [key: string]: unknown;
+            } | null;
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /**
+             * Config Redacted
+             * @default false
+             */
+            config_redacted: boolean;
+            /** Config Version */
+            config_version: number;
+            connectivity: components["schemas"]["Connectivity"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Credentials */
+            credentials: {
+                [key: string]: components["schemas"]["CredentialOut"];
+            };
+            /** Description */
+            description: string;
+            discovery: components["schemas"]["Discovery"];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /**
+             * Lifecycle
+             * @enum {string}
+             */
+            lifecycle: "draft" | "enabled" | "disabled";
+            /** Max Concurrency */
+            max_concurrency: number;
+            /** My Actions */
+            my_actions?: ("discover" | "manage")[];
+            /** Name */
+            name: string;
+            /** Network */
+            network: {
+                [key: string]: unknown;
+            };
+            owner: components["schemas"]["Member"];
+            /** Query Timeout Seconds */
+            query_timeout_seconds: number;
+            /** Type */
+            type: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
     };
     responses: never;
@@ -2045,6 +3815,536 @@ export interface operations {
             };
         };
     };
+    create_api_draft_api_v1_ai_connect_api_spec_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    try_api_draft_api_v1_ai_connect_api_spec_try_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrialBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrialResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_draft_api_v1_ai_drafts__id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    access_list_api_v1_audit_access_get: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                principal_kind?: string | null;
+                principal_id?: string | null;
+                channel?: string | null;
+                origin?: string | null;
+                dataset_id?: string | null;
+                status?: string | null;
+                error_code?: string | null;
+                turn_id?: string | null;
+                request_id?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    access_detail_api_v1_audit_access__id__get: {
+        parameters: {
+            query?: {
+                at?: string | null;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    integrity_api_v1_audit_integrity_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrityView"];
+                };
+            };
+        };
+    };
+    operation_list_api_v1_audit_operations_get: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                actor_id?: string | null;
+                action?: string | null;
+                target?: string | null;
+                outcome?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enqueue_catalog_api_v1_catalog_datasets__name__ai_describe_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_catalog_api_v1_catalog_search_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                kinds?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_suggestions_api_v1_catalog_suggestions_get: {
+        parameters: {
+            query?: {
+                dataset_id?: string | null;
+                status?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Suggestions"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_batch_api_v1_catalog_suggestions_decide_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_suggestion_api_v1_catalog_suggestions__id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AcceptBody"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_suggestion_api_v1_catalog_suggestions__id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    catalog_tree_api_v1_catalog_tree_get: {
+        parameters: {
+            query?: {
+                purpose?: "query";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TreeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_datasets_api_v1_datasets_get: {
+        parameters: {
+            query?: {
+                space?: string | null;
+                kind?: ("federated" | "lake" | "api") | null;
+                q?: string;
+                quality_status?: ("ok" | "warn" | "failed" | "unknown") | null;
+                owner_id?: string | null;
+                limit?: number;
+                offset?: number;
+                sort?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_dataset_api_v1_datasets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatasetRegistration"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisteredDataset"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_dataset_api_v1_datasets__id__get: {
         parameters: {
             query?: never;
@@ -2062,7 +4362,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DatasetOut"];
+                    "application/json": components["schemas"]["DatasetDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_dataset_api_v1_datasets__id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatasetPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetDetail"];
                 };
             };
             /** @description Validation Error */
@@ -2087,7 +4422,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ColumnsBody"];
+                "application/json": components["schemas"]["ColumnsBody"] | components["schemas"]["RegisteredColumnsBody"];
             };
         };
         responses: {
@@ -2097,7 +4432,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ColumnsOut"];
+                    "application/json": components["schemas"]["ColumnsOut"] | components["schemas"]["RegisteredColumnsOut"];
                 };
             };
             /** @description Validation Error */
@@ -2878,6 +5213,324 @@ export interface operations {
             };
         };
     };
+    list_sources_api_v1_sources_get: {
+        parameters: {
+            query?: {
+                lifecycle?: ("draft" | "enabled" | "disabled") | null;
+                type?: string | null;
+                q?: string;
+                limit?: number;
+                offset?: number;
+                sort?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourcesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_source_api_v1_sources_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["datafoundation__connect__source_projection__SourceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    source_summary_api_v1_sources_summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryOut"];
+                };
+            };
+        };
+    };
+    test_draft_source_api_v1_sources_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftTest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_source_api_v1_sources__id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["datafoundation__connect__source_projection__SourceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_source_api_v1_sources__id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteConfirm"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_source_api_v1_sources__id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourcePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["datafoundation__connect__source_projection__SourceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disable_source_api_v1_sources__id__disable_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImpactConfirm"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["datafoundation__connect__source_projection__SourceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discover_source_api_v1_sources__id__discover_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveryAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enable_source_api_v1_sources__id__enable_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["datafoundation__connect__source_projection__SourceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     upload_api_v1_sources__id__files_post: {
         parameters: {
             query?: never;
@@ -2905,6 +5558,143 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UploadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    source_impact_api_v1_sources__id__impact_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImpactOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    objects_api_v1_sources__id__objects_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                kind?: ("table" | "view" | "endpoint" | "sheet" | "csv") | null;
+                include?: "columns" | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceObjects"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sample_api_v1_sources__id__objects__object_id__sample_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+                object_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SampleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_saved_source_api_v1_sources__id__test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SavedTest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestOut"];
                 };
             };
             /** @description Validation Error */

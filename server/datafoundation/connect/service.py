@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from datafoundation.audit.oplog import Actor, record
@@ -21,6 +22,7 @@ from datafoundation.store import Database, Tx
 from datafoundation.store.db import Row
 from datafoundation.tenancy.principal import Principal
 
+from .discovery_enqueue import DiscoveryTicket, schedule_discovery
 from .egress import EgressDenied, EgressPolicy, pin_target
 from .postgres import ProbeResult, probe_postgres
 from .repository import (
@@ -294,6 +296,43 @@ class SourceService:
             )
             return await self._view(tx, principal, source)
 
+    async def discover(
+        self,
+        principal: Principal,
+        source: UUID,
+        *,
+        request_id: UUID | None = None,
+    ) -> DiscoveryTicket:
+        """Manual discovery of the current verified database source generation."""
+        async with self.db.in_tenant(principal.tenant_id) as tx:
+            await self._permission(tx, principal, source, manage=True)
+            row = await _row(tx, source, locked=True)
+            if row["type"] != "postgresql":
+                raise SourceConflict("source_type_unsupported")
+            version = row["config_version"]
+            if row["connectivity_status"] != "ok" or row["connectivity_config_version"] != version:
+                raise SourceConflict("source_not_verified")
+            if not (await credential_status(tx, principal.tenant_id, source)).set:
+                raise SourceConflict("credential_missing")
+            ticket = await schedule_discovery(
+                tx, principal.tenant_id, source, version, principal.user_id
+            )
+            await record(
+                tx,
+                tenant_id=principal.tenant_id,
+                actor=Actor("member", str(principal.user_id), principal.name),
+                action="source.discover",
+                target_type="source",
+                target_id=str(source),
+                detail={
+                    "job_id": str(ticket.job_id),
+                    "discovery_id": str(ticket.discovery_id),
+                    "config_version": version,
+                },
+                request_id=request_id,
+            )
+            return ticket
+
     async def enable(self, principal: Principal, source: UUID) -> SourceView:
         async with self.db.in_tenant(principal.tenant_id) as tx:
             await self._permission(tx, principal, source, manage=True)
@@ -341,12 +380,15 @@ class SourceService:
         source: UUID,
         expected_version: int,
         spec: DatabaseSource,
+        *,
+        expected_updated_at: datetime | None = None,
     ) -> SourceView:
         async with self.db.in_tenant(principal.tenant_id) as tx:
             await self._permission(tx, principal, source, manage=True)
             row = await _row(tx, source)
             if (
                 row["config_version"] != expected_version
+                or (expected_updated_at is not None and row["updated_at"] != expected_updated_at)
                 or row["key"] != spec.key
                 or row["type"] != spec.kind
             ):

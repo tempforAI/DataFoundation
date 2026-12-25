@@ -301,3 +301,78 @@ async def test_worker_format_metadata_changed_discards_native_artifact(
         await entry.handler(ctx)
     assert "denied" in tx.audit[-1]
     assert not list(config.data_dir.glob("incoming/*/exports/*.xlsx"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.security
+@pytest.mark.req("08:S-09")
+async def test_embedded_job_sees_real_server_registry_and_final_generation(
+    harness: tuple[QueryService, MemoryTx, TrustedCatalogRegistry],
+    context: tuple[JobTx, JobContext, WorkerSnapshotSettings],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datafoundation.gateway.file_publisher import FileCatalogPublisher
+    from tests.gateway.test_execution_unit import DS, GRANT
+
+    service, _, registry = harness
+    tx, ctx, _ = context
+    service.db = ctx.db
+    assert tx.export is not None
+    tx.export["spec"] = json.dumps(
+        {"sql": "SELECT id FROM raw.orders", "session_id": str(P.session_id)}
+    )
+    with pytest.raises(GatewayError, match="engine_unavailable"):
+        jobs.register_embedded_export(Registry(), service)
+    publisher = FileCatalogPublisher(registry)
+
+    async def refresh(*args: Any) -> None:
+        # Real immutable-file publication itself is exercised in the PG gate.
+        # This fixture already owns its true synthetic server cache relation.
+        return None
+
+    monkeypatch.setattr(publisher, "refresh", refresh)
+    service.publisher = publisher
+
+    async def policy(*args: Any) -> Snapshot:
+        return Snapshot(
+            PolicyPrincipal(TENANT, "member", "sql", USER, authz_version=1, policy_version=1),
+            (replace(GRANT, actions=frozenset({"discover", "query", "export"})),),
+            (DS,),
+        )
+
+    monkeypatch.setattr(jobs, "load_snapshot_tx", policy)
+    jobs_registry = Registry()
+    jobs.register_embedded_export(jobs_registry, service)
+    entry = jobs_registry.get("export_run")
+    assert entry is not None
+    result = await entry.handler(ctx)
+    assert result is not None and result["rows"] == 1
+    assert registry.runtime.cache.live_memory_mib == 512
+    assert "ok" in tx.audit[-1]
+    assert not (registry.runtime.data_dir / "tmp").exists()
+    # Real embedded native output must be discarded if the active generation
+    # changes before its final audited publication transaction.
+    original = jobs._run_embedded_owned
+
+    async def change_generation(*args: Any) -> Any:
+        artifact = await original(*args)
+        registry.publish(TENANT, 2, registry.snapshot(TENANT).entries)
+        return artifact
+
+    monkeypatch.setattr(jobs, "_run_embedded_owned", change_generation)
+    before = len(list(registry.runtime.data_dir.glob("incoming/*/exports/*.csv")))
+    with pytest.raises(JobFailed, match="permission_denied"):
+        await entry.handler(ctx)
+    assert len(list(registry.runtime.data_dir.glob("incoming/*/exports/*.csv"))) == before
+    assert "denied" in tx.audit[-1]
+    prepared = await jobs._prepare(
+        cast(Tx, tx),
+        ctx,
+        registry.runtime.data_dir,
+        USER,
+        P.session_id,
+        "SELECT id FROM raw.orders",
+        shared=service,
+    )
+    with pytest.raises(GatewayError, match="engine_unavailable"):
+        await jobs._run_embedded_owned(ctx, service, replace(prepared, generation=None))

@@ -79,8 +79,11 @@ def test_product_worker_shared_export_budget_heartbeat(
                     await asyncio.sleep(0.025)
                 else:
                     raise AssertionError("actual worker heartbeat timed out")
-                assert re.fullmatch(r"[^:]+:\d+:export-[0-9a-f]{8}", marker)
+                assert re.fullmatch(r"[^:]+:\d+:export-catalog-[0-9a-f]{8}", marker)
                 assert beat_file.exists()
+                from datafoundation.ai.runtime import catalog_available
+
+                assert await catalog_available(worker.db, settings)
             finally:
                 stop.set()
                 await asyncio.wait_for(task, timeout=15)

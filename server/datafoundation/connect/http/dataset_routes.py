@@ -4,19 +4,39 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel
+from sqlglot import exp
 
 from datafoundation.api.error_codes import ERROR_STATUS
 from datafoundation.api.errors import ApiError
 from datafoundation.api.routes import RouteSpec, current_principal, page_route
-from datafoundation.audit.oplog import Actor, record
+from datafoundation.connect.catalog_mutations import (
+    CatalogMutation,
+    DatasetPatch,
+    RegisteredColumnsBody,
+    RegisteredColumnsOut,
+    apply_columns,
+)
+from datafoundation.connect.catalog_mutations import ColumnChange as ColumnChange
+from datafoundation.connect.catalog_mutations import ColumnOut as ColumnOut
+from datafoundation.connect.catalog_mutations import ColumnsBody as ColumnsBody
+from datafoundation.connect.catalog_mutations import ColumnsOut as ColumnsOut
+from datafoundation.connect.catalog_read import CatalogRead, DatasetDetail, safe_drift
 from datafoundation.connect.repository import SourceConflict
 from datafoundation.connect.service import _active
-from datafoundation.policy.decision import ColumnRule, DatasetSpec, Decision, PolicyError, decide
+from datafoundation.policy.decision import (
+    ColumnRule,
+    DatasetSpec,
+    Decision,
+    PolicyError,
+    decide,
+    decide_resource,
+)
 from datafoundation.policy.repository import Snapshot, load_snapshot_tx
 from datafoundation.store import Database, Row, Tx
 from datafoundation.tenancy.features import expand_features
@@ -28,84 +48,6 @@ from .spec import validate_spec
 router = APIRouter(prefix="/api/v1")
 _MANAGE = RouteSpec(feature="df.dataset.manage", resource=("dataset", "manage"), mutating=True)
 _READ = RouteSpec(resource=("dataset", "discover"), mutating=False)
-_SENSITIVITY = {"public": 0, "internal": 1, "masked": 2, "secret": 3}
-Sensitivity = Literal["public", "internal", "masked", "secret"]
-Semantic = Literal[
-    "money",
-    "quantity",
-    "percent",
-    "duration",
-    "time",
-    "level",
-    "category",
-    "person",
-    "org",
-    "place",
-    "code",
-    "name",
-    "phone",
-    "email",
-    "id_card",
-    "bank",
-    "text",
-    "file",
-]
-Mask = Literal[
-    "mask_phone",
-    "mask_email",
-    "mask_id",
-    "mask_bank",
-    "mask_name",
-    "mask_address",
-    "mask_money_band",
-    "mask_year",
-    "mask_text",
-    "mask_null",
-]
-
-
-class ColumnChange(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    name: str = Field(min_length=1, max_length=63)
-    label: str | None = Field(default=None, max_length=50)
-    description: str | None = Field(default=None, max_length=500)
-    semantic_type: Semantic | None = None
-    sensitivity: Sensitivity | None = None
-    mask_fn: Mask | None = None
-    confirm_sensitivity: StrictBool = False
-
-
-class ColumnsBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    columns: list[ColumnChange] = Field(min_length=1, max_length=500)
-    # A displayed version is required for a classification approval. Without it,
-    # a stale confirmation could approve a freshly replaced endpoint instead.
-    source_config_version: StrictInt = Field(ge=1)
-
-
-class ColumnOut(BaseModel):
-    id: UUID
-    name: str
-    label: str
-    logical_type: str
-    engine_type: str
-    nullable: bool
-    semantic_type: Semantic | None
-    sensitivity: Sensitivity
-    sensitivity_pending: bool
-    sensitivity_auto_raised: bool
-    mask_fn: Mask | None
-    description: str
-    is_system: bool
-    suspected_credential: bool
-    deprecated: bool
-    removed: bool
-    my_rule: Literal["visible", "mask"]
-
-
-class ColumnsOut(BaseModel):
-    columns: list[ColumnOut]
-    source_config_version: int
 
 
 class MemberOut(BaseModel):
@@ -135,7 +77,7 @@ class DatasetOut(ColumnsOut):
     kind: Literal["api"]
     storage: None = None
     origin: Literal["endpoint"]
-    source: SourceOut
+    source: SourceOut | None
     primary_key: list[str]
     required_filters: list[str]
     api_only: bool
@@ -262,6 +204,17 @@ async def _view(tx: Tx, principal: Principal, id: UUID) -> DatasetOut:
         or row["connectivity_config_version"] != row["config_version"]
         or json.loads(row["physical"]).get("config_version") != row["config_version"]
     )
+    visible = await _columns(tx, id, decision)
+    names = {c.name for c in visible}
+    query = decide(snapshot.principal, ds, "query", snapshot.grants, now)
+    estimate = (
+        row["row_estimate"]
+        if query.allowed and isinstance(query.rows, exp.Boolean) and query.rows.this is True
+        else None
+    )
+    source_allowed = decide_resource(
+        snapshot.principal, "source", str(row["sid"]), "discover", snapshot.grants, now
+    )
     return DatasetOut(
         **{
             k: row[k]
@@ -275,9 +228,6 @@ async def _view(tx: Tx, principal: Principal, id: UUID) -> DatasetOut:
                 "kind",
                 "storage",
                 "origin",
-                "primary_key",
-                "required_filters",
-                "row_estimate",
                 "quality_status",
                 "upstream_deleted",
                 "created_at",
@@ -285,20 +235,31 @@ async def _view(tx: Tx, principal: Principal, id: UUID) -> DatasetOut:
             )
         },
         full_name=f"{row['space']}.{row['name']}",
-        source=SourceOut(
-            id=row["sid"], key=row["skey"], name=row["sname"], lifecycle=row["lifecycle"]
+        primary_key=[k for k in row["primary_key"] if k in names],
+        required_filters=[k for k in row["required_filters"] if k in names],
+        row_estimate=estimate,
+        source=(
+            SourceOut(id=row["sid"], key=row["skey"], name=row["sname"], lifecycle=row["lifecycle"])
+            if source_allowed
+            else None
         ),
-        api_only=row["api_has_required_params"],
+        api_only=True,
         owner=MemberOut(id=row["owner_id"], name=row["owner_name"] or ""),
-        large_table=(row["row_estimate"] or 0) > 5_000_000,
+        large_table=(estimate or 0) > 5_000_000,
         freshness=Freshness(
             last_loaded_at=row["last_loaded_at"],
             last_snapshot_id=row["last_snapshot_id"],
             stale=stale,
         ),
-        schema_drift=json.loads(row["schema_drift"]) if row["schema_drift"] else None,
+        schema_drift=safe_drift(
+            row["schema_drift"],
+            ds,
+            decision,
+            decide(snapshot.principal, ds, "manage", snapshot.grants, now),
+            active_names=names,
+        ),
         my_actions=actions,
-        columns=await _columns(tx, id, decision),
+        columns=visible,
         source_config_version=row["config_version"],
     )
 
@@ -340,82 +301,16 @@ class DatasetReview:
                 != endpoint_binding(spec, row["config_version"], endpoint)
             ):
                 raise SourceConflict("source_state_invalid")
-            if len({c.name for c in body.columns}) != len(body.columns):
-                raise SourceConflict("validation_failed")
-            columns = await tx.fetch(
-                "SELECT * FROM df.dataset_columns WHERE dataset_id=$1 FOR UPDATE", id
-            )
-            current = {
-                c["name"]: c for c in columns if c["removed_at"] is None and not c["is_system"]
-            }
-            now = await tx.fetchval("SELECT clock_timestamp()")
-            own_query = decide(snapshot.principal, ds, "query", snapshot.grants, now)
-            for patch in body.columns:
-                c = current.get(patch.name)
-                # No hidden column names, or metadata mutation beyond own manage grant.
-                if c is None or decision.cols.get(c["id"], ColumnRule.HIDDEN) == ColumnRule.HIDDEN:
-                    raise SourceConflict("validation_failed")
-                changes = patch.model_dump(
-                    exclude_unset=True, exclude={"name", "confirm_sensitivity"}
-                )
-                if any(
-                    changes.get(k) is None
-                    for k in ("label", "description", "sensitivity")
-                    if k in changes
-                ):
-                    raise SourceConflict("validation_failed")
-                sensitivity = str(changes.get("sensitivity", c["sensitivity"]))
-                semantic = changes.get("semantic_type", c["semantic_type"])
-                mask = changes.get("mask_fn", c["mask_fn"])
-                if semantic in ("id_card", "bank") and sensitivity != "secret":
-                    raise SourceConflict("validation_failed")
-                lowering = _SENSITIVITY[sensitivity] < _SENSITIVITY[c["sensitivity"]]
-                approval_widens = (
-                    patch.confirm_sensitivity
-                    and c["sensitivity_pending"]
-                    and sensitivity in ("public", "internal")
-                )
-                if (lowering or approval_widens or mask != c["mask_fn"]) and (
-                    "df.policy.manage" not in features
-                    or not principal.has("df.policy.manage")
-                    or own_query.cols.get(c["id"]) != ColumnRule.VISIBLE
-                ):
-                    raise SourceConflict("grant_exceeds_own")
-                # A pending field must be affirmatively approved in the current version.
-                if c["suspected_credential"] and (
-                    patch.confirm_sensitivity and sensitivity != "secret"
-                ):
-                    raise SourceConflict("grant_exceeds_own")
-                pending = c["sensitivity_pending"] and not patch.confirm_sensitivity
-                await tx.execute(
-                    """UPDATE df.dataset_columns SET label=$2,description=$3,semantic_type=$4,
-                       sensitivity=$5,mask_fn=$6,sensitivity_pending=$7,updated_at=clock_timestamp()
-                       WHERE id=$1""",
-                    c["id"],
-                    changes.get("label", c["label"]),
-                    changes.get("description", c["description"]),
-                    semantic,
-                    sensitivity,
-                    mask,
-                    pending,
-                )
-                await record(
-                    tx,
-                    tenant_id=principal.tenant_id,
-                    actor=Actor("member", str(principal.user_id), principal.name),
-                    action="dataset.column.update",
-                    target_type="dataset",
-                    target_id=str(id),
-                    detail={
-                        "column_id": str(c["id"]),
-                        "config_version": body.source_config_version,
-                        "sensitivity": sensitivity,
-                        "pending": pending,
-                    },
-                )
-            await tx.execute(
-                "UPDATE df.tenants SET policy_version=policy_version+1 WHERE id=$1",
-                principal.tenant_id,
+            await apply_columns(
+                tx,
+                principal,
+                id,
+                snapshot,
+                ds,
+                decision,
+                features,
+                body.columns,
+                body.source_config_version,
             )
             result = await _view(tx, principal, id)
             return ColumnsOut(
@@ -428,10 +323,10 @@ def _error(exc: SourceConflict | PolicyError) -> ApiError:
     return ApiError(code if code in ERROR_STATUS else "permission_denied")
 
 
-@page_route(router, "GET", "/datasets/{id}", spec=_READ, response_model=DatasetOut)
-async def get_dataset(request: Request, id: UUID) -> DatasetOut:
+@page_route(router, "GET", "/datasets/{id}", spec=_READ, response_model=DatasetDetail)
+async def get_dataset(request: Request, id: UUID) -> DatasetDetail:
     try:
-        return await DatasetReview(request.app.state.db).view(current_principal(request), id)
+        return await CatalogRead(request.app.state.db).detail(current_principal(request), id)
     except (SourceConflict, PolicyError) as exc:
         raise _error(exc) from None
 
@@ -444,9 +339,31 @@ async def refresh_dataset(request: Request, id: UUID) -> DatasetOut:
         raise _error(exc) from None
 
 
-@page_route(router, "PATCH", "/datasets/{id}/columns", spec=_MANAGE, response_model=ColumnsOut)
-async def update_columns(request: Request, id: UUID, body: ColumnsBody) -> ColumnsOut:
+@page_route(router, "PATCH", "/datasets/{id}", spec=_MANAGE, response_model=DatasetDetail)
+async def patch_dataset(request: Request, id: UUID, body: DatasetPatch) -> DatasetDetail:
     try:
+        return await CatalogMutation(
+            request.app.state.db, Path(request.app.state.settings.data_dir)
+        ).patch(current_principal(request), id, body)
+    except (SourceConflict, PolicyError) as exc:
+        raise _error(exc) from None
+
+
+@page_route(
+    router,
+    "PATCH",
+    "/datasets/{id}/columns",
+    spec=_MANAGE,
+    response_model=ColumnsOut | RegisteredColumnsOut,
+)
+async def update_columns(
+    request: Request, id: UUID, body: ColumnsBody | RegisteredColumnsBody
+) -> ColumnsOut | RegisteredColumnsOut:
+    try:
+        if isinstance(body, RegisteredColumnsBody):
+            return await CatalogMutation(
+                request.app.state.db, Path(request.app.state.settings.data_dir)
+            ).update_columns(current_principal(request), id, body)
         return await DatasetReview(request.app.state.db).update(
             current_principal(request), id, body
         )

@@ -103,6 +103,9 @@ class Tx:
             "owner_id": USER,
             "source_key": "s",
             "source_name": "S",
+            "source_config_version": 1,
+            "source_lifecycle": "enabled",
+            "source_allow_actions": True,
             "owner_name": "Owner",
             "created_at": NOW,
             "updated_at": NOW,
@@ -185,7 +188,10 @@ def service(monkeypatch: pytest.MonkeyPatch) -> tuple[Definitions, Tx]:
 async def test_lifecycle_recording_database(service: tuple[Definitions, Tx]) -> None:
     svc, tx = service
     assert await svc.create(PRINCIPAL, DEF) == ACTION
-    assert (await svc.get(PRINCIPAL, ACTION))["source"]["id"] == SOURCE
+    view = await svc.get(PRINCIPAL, ACTION)
+    assert view["source"]["id"] == SOURCE
+    assert view["my_actions"] == ["discover", "manage", "write"]
+    assert view["enable_ready"] is True
     items, total = await svc.list(PRINCIPAL)
     assert len(items) == total == 1
     await svc.set_enabled(PRINCIPAL, ACTION, True)

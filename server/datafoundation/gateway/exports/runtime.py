@@ -8,9 +8,10 @@ from pathlib import Path
 from datafoundation.config import Role, Settings
 from datafoundation.engine.factory import EngineUnavailable
 from datafoundation.engine.runtime import WorkerSnapshotSettings
+from datafoundation.gateway.service import QueryService
 from datafoundation.jobs.registry import Registry
 
-from .jobs import register_export
+from .jobs import register_embedded_export, register_export
 
 # Existing verified stage-one kinds; file_ingest uses at most 512 MiB and now
 # keeps its scheduler slot through native thread cancellation. Any future
@@ -25,6 +26,8 @@ _PROVEN = frozenset(
         "file_ingest",
         "action_execute",
         "action_expire",
+        # Bounded metadata only, at most 500 columns; no native instance or raw rows.
+        "ai_catalog",
     }
 )
 
@@ -56,3 +59,22 @@ def register_shared_export_worker(
         raise EngineUnavailable("export worker memory budget exceeded")
     register_export(registry, worker)
     return f"{socket.gethostname()}:{os.getpid()}:export-{secrets.token_hex(4)}"
+
+
+def register_embedded_export_runtime(
+    registry: Registry,
+    settings: Settings,
+    shared: QueryService,
+) -> str:
+    """Only actual tier-one embedded runtime with existing server engine budget."""
+    if (
+        settings.role is not Role.SERVER
+        or settings.tier != 1
+        or not settings.jobs_embedded
+        or not isinstance(shared, QueryService)
+        or shared.publisher is None
+        or not set(registry.kinds()) <= _PROVEN
+    ):
+        raise EngineUnavailable("embedded export configuration unsupported")
+    register_embedded_export(registry, shared)
+    return f"{socket.gethostname()}:{os.getpid()}:embedded-export-{secrets.token_hex(4)}"

@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from datafoundation.api.error_codes import ERROR_STATUS
 from datafoundation.api.errors import ApiError
@@ -52,16 +52,18 @@ class Body(BaseModel):
     def definition(self, principal: Principal) -> Definition:
         if self.owner_id is not None and self.owner_id != principal.user_id:
             raise ActionFailure("permission_denied")
-        return Definition(**self.model_dump(exclude={"owner_id", "enabled"}))
+        return Definition(**self.model_dump(exclude={"owner_id", "enabled", "expected_version"}))
 
 
 class Update(Body):
     enabled: StrictBool
+    expected_version: StrictInt | None = Field(default=None, ge=1)
 
 
 class PreviewBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     params: dict[str, Any]
+    author_trial: StrictBool = False
 
 
 class ExecuteBody(BaseModel):
@@ -98,6 +100,8 @@ class ActionOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     warnings: list[str]
+    my_actions: list[Literal["discover", "manage", "write"]]
+    enable_ready: bool | None
 
 
 class ActionsOut(BaseModel):
@@ -230,7 +234,11 @@ async def update_action(request: Request, id: UUID, body: Update) -> dict[str, A
     try:
         old = await definitions.get(principal, id)
         await definitions.update(
-            principal, id, body.definition(principal), old["version"], enabled=body.enabled
+            principal,
+            id,
+            body.definition(principal),
+            body.expected_version if body.expected_version is not None else old["version"],
+            enabled=body.enabled,
         )
         return await definitions.get(principal, id)
     except (ActionFailure, SourceConflict, SpecFailure) as exc:
@@ -260,15 +268,22 @@ async def preview_action(
 ) -> dict[str, Any]:
     principal, _, actions = _services(request)
     try:
-        try:
-            run = await actions.propose(_caller(request, principal), id, body.params)
-        except ActionFailure as exc:
-            if not principal.has("df.action.manage") or exc.code not in (
-                "action_not_found",
-                "action_disabled",
-            ):
-                raise
+        if body.author_trial:
+            if not principal.has("df.action.manage"):
+                raise ActionFailure("permission_denied")
             run = await actions.propose(_caller(request, principal, trial=True), id, body.params)
+        else:
+            try:
+                run = await actions.propose(_caller(request, principal), id, body.params)
+            except ActionFailure as exc:
+                if not principal.has("df.action.manage") or exc.code not in (
+                    "action_not_found",
+                    "action_disabled",
+                ):
+                    raise
+                run = await actions.propose(
+                    _caller(request, principal, trial=True), id, body.params
+                )
         if run.reused:
             response.status_code = 200
         return {

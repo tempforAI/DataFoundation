@@ -73,11 +73,16 @@ class MemoryTx:
 
     async def fetchval(self, sql: str, *args: Any) -> Any:
         self.calls.append((sql, args))
+        if "FROM df.tenants" in sql and "FOR UPDATE" in sql:
+            assert args == (TENANT,)
+            return TENANT
         assert "attempts=$4" in sql and args == (JOB, TENANT, "worker", 1)
         return True if self.valid else None
 
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
         self.calls.append((sql, args))
+        if "FROM df.datasets" in sql:
+            return []
         if "df.source_objects" in sql:
             return [
                 {
@@ -164,7 +169,7 @@ async def test_persist_lease_guard_and_bounded_shapes(monkeypatch: pytest.Monkey
     assert await persist_snapshot(tx, ctx, SOURCE, BATCH, 1, NEW) == (1, 1, False)
     inserts = [args for sql, args in fake.calls if "INSERT INTO df.source_object_columns" in sql]
     assert inserts[0][0][0] == TENANT and inserts[0][0][2] == 1
-    assert inserts[0][0][3:] == ("id", "integer", "integer", False)
+    assert inserts[0][0][3:] == ("id", "integer", "integer", False, "")
     assert any("DELETE FROM df.source_discoveries" in sql for sql, _ in fake.calls)
     fake.previous = False
     monkeypatch.setattr(discovery, "MAX_COLUMNS", 1)
@@ -236,3 +241,28 @@ async def test_registry_invalid_stale_and_failed_probe_outcomes(
     with pytest.raises(JobFailed, match="auth_failed"):
         await entry.handler(context(fake))
     assert any("auth_failed" in args for _, args in fake.calls)
+
+
+@pytest.mark.security
+@pytest.mark.req("06:C-07")
+def test_primary_key_change_only_complete() -> None:
+    a = {("public", "orders"): Shape((("id", "integer"), ("note", "string")), ("id",))}
+    b = {("public", "orders"): Shape((("id", "integer"), ("note", "string")), ("note", "id"))}
+    assert metadata_diff(a, b, partial=False)["columns_changed"][0]["primary_key_changed"]
+    assert not metadata_diff(a, b, partial=True)["columns_changed"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.security
+@pytest.mark.req("06:C-07")
+async def test_invalid_primary_key_or_estimate_rejected() -> None:
+    fake = MemoryTx()
+    tx = cast(Tx, fake)
+    ctx = context(fake)
+    for table in (
+        TableInfo("public", "orders", "r", (COL,), ("id", "id")),
+        TableInfo("public", "orders", "r", (COL,), ("hidden",)),
+        TableInfo("public", "orders", "r", (COL,), row_estimate=-1),
+    ):
+        with pytest.raises(JobFailed, match="invalid_discovery_shape"):
+            await persist_snapshot(tx, ctx, SOURCE, BATCH, 1, Discovery((table,), False))

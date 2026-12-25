@@ -36,6 +36,7 @@ from datafoundation.store import Database, Tx
 from datafoundation.tenancy.principal import Principal
 
 from .access import AccessRecord, append_access, sql_hash
+from .admission import QueryReplayWindow
 from .agent import AgentCaller, active_agent
 from .file_publisher import FileCatalogPublisher
 from .registry import MountedCatalog, TrustedCatalogRegistry
@@ -76,7 +77,9 @@ class QueryResult:
 @dataclass
 class _Active:
     user: UUID
+    session: UUID | None
     canceled: bool = False
+    native_started: bool = False
 
 
 def _normalized_limits(
@@ -324,6 +327,7 @@ class QueryService:
         self.db, self.registry, self.clock = db, registry, clock
         self.publisher = publisher
         self._active: dict[tuple[UUID, UUID], _Active] = {}
+        self._replay = QueryReplayWindow()
         self._rates: dict[tuple[UUID, UUID], deque[float]] = {}
         self._lock = asyncio.Lock()
 
@@ -351,19 +355,48 @@ class QueryService:
             key = (p.tenant_id, query)
             if key in self._active:
                 raise GatewayError("engine_busy", "query already active")
-            active = _Active(p.user_id)
+            if isinstance(p, Principal):
+                until = now + max(300.0, (p.session_expires_at - self.clock.now()).total_seconds())
+                self._replay.reserve(key, now, until)
+            active = _Active(p.user_id, p.session_id if isinstance(p, Principal) else None)
             self._active[key] = active
             return active
 
     async def cancel(self, p: Principal, query_id: UUID) -> bool:
+        # The route has resolved a live session. Recheck before effect, also
+        # protecting internal callers from stale/suspended principals.
+        try:
+            async with self.db.in_tenant(p.tenant_id) as tx:
+                await _active_session(tx, p, "web")
+        except GatewayError:
+            return False
+        return await self._cancel(p, query_id)
+
+    async def _cancel(self, p: Principal, query_id: UUID, expected: _Active | None = None) -> bool:
         async with self._lock:
-            key = (p.tenant_id, query_id)
-            active = self._active.get(key)
-            if active is None or active.user != p.user_id or active.canceled:
+            active = self._active.get((p.tenant_id, query_id))
+            if (
+                active is None
+                or active.user != p.user_id
+                or active.session != p.session_id
+                or active.canceled
+                or (expected is not None and active is not expected)
+            ):
+                return False
+            # Native completion/timeout may already have won. Never acknowledge
+            # cancellation if the native controller refused it.
+            if active.native_started and not await self.registry.runtime.engine.cancel(
+                p.tenant_id, query_id
+            ):
                 return False
             active.canceled = True
-        await self.registry.runtime.engine.cancel(p.tenant_id, query_id)
-        return True
+            return True
+
+    async def _watch_disconnect(
+        self, p: Principal, qid: UUID, active: _Active, disconnected: asyncio.Event
+    ) -> None:
+        await disconnected.wait()
+        await self._cancel(p, qid, active)
 
     async def execute(
         self,
@@ -376,6 +409,7 @@ class QueryService:
         query_id: UUID | None = None,
         turn_id: UUID | None = None,
         visible_sets: Mapping[tuple[str, str], VisibleSet] | None = None,
+        disconnected: asyncio.Event | None = None,
     ) -> QueryResult:
         return await self._execute(
             p,
@@ -386,6 +420,7 @@ class QueryService:
             query_id=query_id,
             turn_id=turn_id,
             visible_sets=visible_sets,
+            disconnected=disconnected,
         )
 
     async def execute_agent(
@@ -424,6 +459,7 @@ class QueryService:
         turn_id: UUID | None = None,
         visible_sets: Mapping[tuple[str, str], VisibleSet] | None = None,
         visibility: VisibilityProvider | None = None,
+        disconnected: asyncio.Event | None = None,
     ) -> QueryResult:
         start = time.monotonic()
         qid = query_id or uuid4()
@@ -450,6 +486,7 @@ class QueryService:
             agent_trial=agent.trial if agent is not None else None,
         )
         active = None
+        watcher: asyncio.Task[None] | None = None
         plan: Rewritten | None = None
         snapshot = None
         mounted = None
@@ -457,6 +494,12 @@ class QueryService:
         failure = None
         try:
             active = await self._admit(p, qid)
+            if isinstance(p, Principal) and disconnected is not None:
+                if disconnected.is_set():
+                    active.canceled = True
+                watcher = asyncio.create_task(self._watch_disconnect(p, qid, active, disconnected))
+            if active.canceled:
+                raise QueryCanceled("query canceled")
             async with self.db.in_tenant(p.tenant_id) as tx:
                 if isinstance(p, Principal):
                     await _active_session(tx, p, channel)
@@ -535,6 +578,7 @@ class QueryService:
             )
             if active.canceled:
                 raise QueryCanceled("query canceled")
+            active.native_started = True
             rows = await self.registry.runtime.engine.query(
                 QueryContext(p.tenant_id, mounted.generation, qid),
                 plan.sql,
@@ -565,10 +609,16 @@ class QueryService:
             failure = GatewayError("query_canceled", "query canceled")
             record = replace(record, status="cancelled", error_code=failure.code)
         except Exception as exc:
-            code = _error_code(exc)
+            code = "query_canceled" if active is not None and active.canceled else _error_code(exc)
+            if active is None:
+                # Rejected admissions must not mint another caller's query_id
+                # in the audit history (collision/replay/rate rejection).
+                record = replace(record, query_id=uuid4())
             failure = GatewayError(code, code)
             record = replace(record, status=_status(code), error_code=code)
         finally:
+            if watcher is not None:
+                watcher.cancel()
             if active is not None:
                 async with self._lock:
                     self._active.pop((p.tenant_id, qid), None)

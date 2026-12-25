@@ -156,7 +156,7 @@ async def test_pinned_native_driver_readonly_metadata_contract(
                         "safe_version": True,
                     }
                 ]
-            if sql == postgres._TABLE_SQL:
+            if sql in (postgres._TABLE_SQL, postgres._DISCOVERY_TABLE_SQL):
                 assert args == (["public"],)
                 return [
                     {
@@ -164,9 +164,14 @@ async def test_pinned_native_driver_readonly_metadata_contract(
                         "name": f"orders_{i}",
                         "kind": "r",
                         "writable": self.writable,
+                        "comment": "orders",
+                        "row_estimate": 2,
+                        "bytes_estimate": 8192,
                     }
                     for i in range(self.table_count)
                 ]
+            if sql == postgres._PK_SQL:
+                return [{"name": "id"}]
             if sql == postgres._COLUMN_SQL:
                 assert args[0] == "public" and str(args[1]).startswith("orders_")
                 return [
@@ -178,6 +183,7 @@ async def test_pinned_native_driver_readonly_metadata_contract(
                         "numeric_precision": 32,
                         "numeric_scale": 0,
                         "is_nullable": "NO",
+                        "comment": "primary identifier",
                     }
                 ]
             raise AssertionError(sql)
@@ -210,6 +216,10 @@ async def test_pinned_native_driver_readonly_metadata_contract(
     assert not (await postgres.probe_postgres(cfg, password, policy, allow_actions=True)).warnings
     discovered = await postgres.discover_postgres(cfg, password, policy)
     assert discovered.tables[0].columns[0].logical_type == "integer"
+    assert discovered.tables[0].primary_key == ("id",)
+    assert discovered.tables[0].columns[0].comment == "primary identifier"
+    assert discovered.tables[0].row_estimate == 2
+    assert discovered.tables[0].bytes_estimate == 8192
     assert conn.closed and not discovered.truncated
     conn.table_count = 5001
     filtered = cfg.model_copy(update={"include_tables": ("orders_0",)})

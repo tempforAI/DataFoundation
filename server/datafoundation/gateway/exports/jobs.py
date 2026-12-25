@@ -10,6 +10,7 @@ import asyncio
 import json
 import threading
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
@@ -18,6 +19,7 @@ from uuid import UUID, uuid4
 
 from datafoundation.audit.oplog import Actor, record
 from datafoundation.engine.runtime import WorkerSnapshotSettings
+from datafoundation.engine.worker import await_owned_thread
 from datafoundation.gateway.access import AccessRecord, append_access, sql_hash
 from datafoundation.gateway.file_publisher import collect_file_entries
 from datafoundation.gateway.registry import MountedDataset
@@ -25,6 +27,7 @@ from datafoundation.gateway.rewrite import GatewayError, Rewritten, rewrite
 from datafoundation.gateway.service import (
     QueryService,
     _active_session,
+    _current_catalog,
     _details,
     _error_code,
     _status,
@@ -36,6 +39,7 @@ from datafoundation.policy.repository import Snapshot, load_snapshot_tx
 from datafoundation.store import Tx
 from datafoundation.tenancy.principal import Principal
 
+from .embedded import stream_embedded_export
 from .execution import stream_worker_csv
 from .files import MAX_BYTES, MAX_ROWS, Artifact, discard_artifact
 from .repository import authorize_query_export
@@ -202,6 +206,7 @@ class Prepared:
     max_bytes: int
     timeout: int
     format: Literal["csv", "xlsx"] = "csv"
+    generation: int | None = None
 
 
 async def _prepare(
@@ -212,12 +217,24 @@ async def _prepare(
     session: UUID,
     sql: str,
     format: Literal["csv", "xlsx"] = "csv",
+    shared: QueryService | None = None,
 ) -> Prepared:
     tenant = ctx.job.tenant_id
     snapshot = await load_snapshot_tx(tx, tenant, user, "sql")
     p = await _principal(tx, tenant, user, session)
-    entries, _, _ = await collect_file_entries(tx, tenant, snapshot, root)
-    catalog = {key: value.entry for key, value in entries.items()}
+    generation = None
+    if shared is None:
+        entries, _, _ = await collect_file_entries(tx, tenant, snapshot, root)
+        catalog = {key: value.entry for key, value in entries.items()}
+    else:
+        if shared.publisher is None:
+            raise GatewayError("engine_unavailable", "embedded file publisher unavailable")
+        await shared.publisher.refresh(tx, tenant, snapshot)
+        mounted = shared.registry.snapshot(tenant)
+        generation = mounted.generation
+        catalog = await _current_catalog(tx, snapshot, mounted)
+        entries = {key: mounted.entries[key] for key in catalog}
+
     max_rows, max_bytes, timeout = _bounds(
         await tx.fetchval("SELECT query_limits::text FROM df.tenant_settings")
     )
@@ -230,32 +247,16 @@ async def _prepare(
         purpose="export",
         max_rows=max_rows,
     )
-    return Prepared(p, snapshot, plan, entries, max_bytes, timeout, format)
+    return Prepared(p, snapshot, plan, entries, max_bytes, timeout, format, generation)
 
 
-async def _run_owned(
-    ctx: JobContext, config: WorkerSnapshotSettings, prepared: Prepared
+async def _owned_call(
+    ctx: JobContext,
+    root: Path,
+    call: Callable[[threading.Event], Artifact],
 ) -> Artifact:
     signal = threading.Event()
-    spec = config.task(ctx.job.tenant_id, ctx.job.id)
-    bindings = tuple(
-        binding
-        for key in prepared.plan.datasets
-        if (binding := prepared.bindings[key].file) is not None
-    )
-    native = asyncio.create_task(
-        asyncio.to_thread(
-            stream_worker_csv,
-            spec,
-            ctx.job.tenant_id,
-            prepared.plan,
-            files=bindings,
-            cancel=signal,
-            timeout_s=prepared.timeout,
-            max_bytes=prepared.max_bytes,
-            format=prepared.format,
-        )
-    )
+    native = asyncio.create_task(asyncio.to_thread(call, signal))
 
     async def monitor() -> None:
         await ctx.lease_lost.wait()
@@ -275,18 +276,96 @@ async def _run_owned(
             except Exception:
                 break
         if not native.cancelled() and native.exception() is None:
-            await asyncio.to_thread(
-                discard_artifact, spec.data_dir, spec.tenant_id, native.result()
-            )
+            await await_owned_thread(discard_artifact, root, ctx.job.tenant_id, native.result())
         raise
     finally:
+        # This watcher only waits on an asyncio.Event. No await here: a late
+        # cancellation after native success must not lose the owned artifact
+        # between return and caller cleanup.
         watcher.cancel()
-        await asyncio.gather(watcher, return_exceptions=True)
+
+
+async def _run_owned(
+    ctx: JobContext, config: WorkerSnapshotSettings, prepared: Prepared
+) -> Artifact:
+    spec = config.task(ctx.job.tenant_id, ctx.job.id)
+    bindings = tuple(
+        binding
+        for key in prepared.plan.datasets
+        if (binding := prepared.bindings[key].file) is not None
+    )
+
+    def call(signal: threading.Event) -> Artifact:
+        return stream_worker_csv(
+            spec,
+            ctx.job.tenant_id,
+            prepared.plan,
+            files=bindings,
+            cancel=signal,
+            timeout_s=prepared.timeout,
+            max_bytes=prepared.max_bytes,
+            format=prepared.format,
+        )
+
+    return await _owned_call(ctx, spec.data_dir, call)
+
+
+async def _run_embedded_owned(
+    ctx: JobContext, shared: QueryService, prepared: Prepared
+) -> Artifact:
+    runtime = shared.registry.runtime
+    if prepared.generation is None:
+        raise GatewayError("engine_unavailable", "embedded generation unavailable")
+    generation = prepared.generation
+    bindings = tuple(
+        binding
+        for key in prepared.plan.datasets
+        if (binding := prepared.bindings[key].file) is not None
+    )
+
+    def call(signal: threading.Event) -> Artifact:
+        return stream_embedded_export(
+            runtime,
+            ctx.job.tenant_id,
+            generation,
+            prepared.plan,
+            files=bindings,
+            cancel=signal,
+            timeout_s=prepared.timeout,
+            max_bytes=prepared.max_bytes,
+            format=prepared.format,
+        )
+
+    return await _owned_call(ctx, runtime.data_dir, call)
 
 
 def register_export(registry: Registry, config: WorkerSnapshotSettings) -> None:
-    """Register in dedicated worker registry only; server embedded export disabled."""
+    """Register streaming in the actual bounded dedicated worker runtime."""
 
+    async def run(ctx: JobContext, prepared: Prepared) -> Artifact:
+        return await _run_owned(ctx, config, prepared)
+
+    _register(registry, config.data_dir, run)
+
+
+def register_embedded_export(registry: Registry, shared: QueryService) -> None:
+    """Register only against existing server QueryService/InstanceCache."""
+    if shared.publisher is None:
+        raise GatewayError("engine_unavailable", "embedded export publisher unavailable")
+
+    async def run(ctx: JobContext, prepared: Prepared) -> Artifact:
+        return await _run_embedded_owned(ctx, shared, prepared)
+
+    _register(registry, shared.registry.runtime.data_dir, run, shared=shared)
+
+
+def _register(
+    registry: Registry,
+    root: Path,
+    run: Callable[[JobContext, Prepared], Awaitable[Artifact]],
+    *,
+    shared: QueryService | None = None,
+) -> None:
     async def handler(ctx: JobContext) -> dict[str, Any]:
         eid = ctx.job.target_id
         if not isinstance(eid, UUID):
@@ -329,7 +408,7 @@ def register_export(registry: Registry, config: WorkerSnapshotSettings) -> None:
                     purpose="export",
                     export_id=eid,
                 )
-                prepared = await _prepare(tx, ctx, config.data_dir, user, session, sql, format)
+                prepared = await _prepare(tx, ctx, root, user, session, sql, format, shared)
                 catalog = {key: value.entry for key, value in prepared.bindings.items()}
                 datasets, columns, grants, filters, _ = _details(
                     prepared.plan, catalog, prepared.snapshot, ctx.clock.now(), purpose="export"
@@ -346,7 +425,7 @@ def register_export(registry: Registry, config: WorkerSnapshotSettings) -> None:
                     authz_version=prepared.snapshot.principal.authz_version,
                 )
                 await tx.execute("UPDATE df.exports SET status='running' WHERE id=$1", eid)
-            artifact = await _run_owned(ctx, config, prepared)
+            artifact = await run(ctx, prepared)
             async with ctx.tenant() as tx:
                 await _lease(tx, ctx)
                 still = await tx.fetchrow(
@@ -366,12 +445,13 @@ def register_export(registry: Registry, config: WorkerSnapshotSettings) -> None:
                     )
                 ):
                     raise GatewayError("permission_denied", "export authorization changed")
-                current = await _prepare(tx, ctx, config.data_dir, user, session, sql, format)
+                current = await _prepare(tx, ctx, root, user, session, sql, format, shared)
                 if (
                     current.snapshot.principal.policy_version
                     != prepared.snapshot.principal.policy_version
                     or current.snapshot.principal.authz_version
                     != prepared.snapshot.principal.authz_version
+                    or current.generation != prepared.generation
                     or current.plan != prepared.plan
                     or any(
                         current.bindings.get(k) != prepared.bindings[k]
@@ -412,9 +492,7 @@ def register_export(registry: Registry, config: WorkerSnapshotSettings) -> None:
             return {"export_id": str(eid), "rows": artifact.rows, "bytes": artifact.bytes}
         except BaseException as exc:
             if artifact is not None:
-                await asyncio.to_thread(
-                    discard_artifact, config.data_dir, ctx.job.tenant_id, artifact
-                )
+                await await_owned_thread(discard_artifact, root, ctx.job.tenant_id, artifact)
             if isinstance(
                 exc,
                 (LeaseLost, JobNotNeeded, asyncio.CancelledError, KeyboardInterrupt, SystemExit),

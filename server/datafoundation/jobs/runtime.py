@@ -26,6 +26,8 @@ from pathlib import Path
 import datafoundation
 from datafoundation.actions.backend import ProductionBackend
 from datafoundation.actions.runs import Actions
+from datafoundation.ai.catalog_service import register_catalog
+from datafoundation.ai.runtime import available_gateway
 from datafoundation.clock import Clock
 from datafoundation.config import Role, Settings
 from datafoundation.connect.discovery import register_discovery
@@ -47,13 +49,17 @@ def new_worker_id() -> str:
     return f"{socket.gethostname()}:{os.getpid()}:{secrets.token_hex(4)}"
 
 
-def build_registry(settings: Settings, *, db: Database | None = None) -> Registry:
+def build_registry(
+    settings: Settings, *, db: Database | None = None, embedded_exports: bool = False
+) -> Registry:
     registry = Registry()
     maintenance.register(
         registry,
         access_log_retention_days=int(settings.access_log_retention_days),
         export_root=Path(settings.data_dir)
-        if db is not None and settings.role is Role.WORKER and settings.tier == 1
+        if db is not None
+        and settings.tier == 1
+        and (settings.role is Role.WORKER or (settings.role is Role.SERVER and embedded_exports))
         else None,
     )
     register_discovery(registry, settings)
@@ -61,6 +67,7 @@ def build_registry(settings: Settings, *, db: Database | None = None) -> Registr
         register_file_ingest(registry, Path(settings.data_dir), EXTENSION_DIR)
     if db is not None:
         Actions(db, settings.master_key, ProductionBackend(db, settings)).register(registry)
+        register_catalog(registry, available_gateway(db, settings))
     return registry
 
 

@@ -20,6 +20,7 @@ import signal
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import datafoundation
 from datafoundation.clock import SYSTEM_CLOCK
@@ -27,6 +28,9 @@ from datafoundation.config import Role
 from datafoundation.logs import setup_logging
 from datafoundation.startup import EXIT_CONFIG, Booted, Readiness, StartupFailed, boot
 from datafoundation.store import StoreError
+
+if TYPE_CHECKING:
+    from datafoundation.gateway.service import QueryService
 
 HTTP_PORT = 8700  # 14 §2.2:容器内端口固定,宿主端口由 DF_HTTP_PORT 映射
 HEARTBEAT_FILE = Path("/tmp/df-worker.alive")  # noqa: S108 — 14 §8.1 规定的容器内心跳文件
@@ -93,6 +97,14 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
         )
         # Actual bounded assembly capability, not a user-supplied boolean.
         app.state.query_assembly = queries
+        from datafoundation.ai.runtime import available_gateway, catalog_available
+
+        app.state.ai_gateway = available_gateway(booted.db, booted.settings)
+
+        async def catalog_ready() -> bool:
+            return await catalog_available(booted.db, booted.settings)
+
+        app.state.ai_catalog_available = catalog_ready
         config = uvicorn.Config(
             app,
             host="0.0.0.0",  # noqa: S104 — 容器内监听,宿主端口映射由编排决定(14 §2.2)
@@ -102,7 +114,7 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
             server_header=False,
             proxy_headers=False,
         )
-        embedded = start_embedded(booted, stop)
+        embedded = start_embedded(booted, stop, queries.service)
         server = uvicorn.Server(config)
         bridge = BridgeRuntime(booted.db, booted.settings, app, paired)
         if paired is not None:
@@ -127,16 +139,36 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
             await booted.db.close()
 
 
-def start_embedded(booted: Booted, stop: asyncio.Event) -> asyncio.Task[None] | None:
+def start_embedded(
+    booted: Booted, stop: asyncio.Event, shared: QueryService | None = None
+) -> asyncio.Task[None] | None:
     """档 1 且 `DF_JOBS_EMBEDDED=true`:在 df-server 进程里起内嵌执行器。
 
     依据 08 §2.7;档 2、3 开内嵌执行器由配置校验拒绝(14 §3.6 第 4 条)。
     """
     if not booted.settings.jobs_embedded:
         return None
-    from datafoundation.jobs.runtime import Runtime
+    from datafoundation.ai.runtime import mark_catalog
+    from datafoundation.engine.factory import EngineUnavailable
+    from datafoundation.gateway.exports.runtime import register_embedded_export_runtime
+    from datafoundation.jobs.runtime import Runtime, build_registry, new_worker_id
 
-    runtime = Runtime(booted.db, booted.settings, SYSTEM_CLOCK, role="embedded")
+    registry = build_registry(booted.settings, db=booted.db, embedded_exports=shared is not None)
+    worker_id = new_worker_id()
+    if shared is not None:
+        try:
+            worker_id = register_embedded_export_runtime(registry, booted.settings, shared)
+        except EngineUnavailable:
+            raise StartupFailed(EXIT_CONFIG, ["embedded_export_unavailable"]) from None
+    worker_id = mark_catalog(worker_id, registry)
+    runtime = Runtime(
+        booted.db,
+        booted.settings,
+        SYSTEM_CLOCK,
+        role="embedded",
+        registry=registry,
+        worker_id=worker_id,
+    )
     task = asyncio.create_task(runtime.run(stop), name="jobs-embedded")
     task.add_done_callback(_embedded_done)
     return task
@@ -172,10 +204,11 @@ def clear_worker_tmp(data_root: Path) -> None:
 
 async def run_worker(booted: Booted, stop: asyncio.Event) -> None:
     """`df-worker` 主循环:任务运行时(认领全部种类、心跳行、维护排程,08 §8.6、14 §8.1)。"""
+    from datafoundation.ai.runtime import mark_catalog
     from datafoundation.engine.factory import EngineUnavailable
     from datafoundation.gateway.assembly import container_memory_mib
     from datafoundation.gateway.exports.runtime import register_shared_export_worker
-    from datafoundation.jobs.runtime import Runtime, build_registry
+    from datafoundation.jobs.runtime import Runtime, build_registry, new_worker_id
     from datafoundation.startup import EXTENSION_DIR
 
     registry = build_registry(booted.settings, db=booted.db)
@@ -192,6 +225,7 @@ async def run_worker(booted: Booted, stop: asyncio.Event) -> None:
             # File workers and export workers share the same actual memory
             # budget. Do not advertise any worker if it cannot be honored.
             raise StartupFailed(EXIT_CONFIG, ["worker_engine_budget_unavailable"]) from None
+    worker_id = mark_catalog(worker_id or new_worker_id(), registry)
     runtime = Runtime(
         booted.db,
         booted.settings,

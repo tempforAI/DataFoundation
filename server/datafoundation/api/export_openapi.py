@@ -21,7 +21,15 @@ from fastapi import APIRouter, FastAPI
 from fastapi.openapi.utils import get_openapi
 
 from datafoundation.actions import routes as actions_routes
-from datafoundation.api import me, queries
+from datafoundation.ai import catalog_routes, connect_routes
+from datafoundation.api import audit_routes, me, queries
+from datafoundation.connect import catalog_routes as catalog_pages
+from datafoundation.connect import (
+    discovery_routes,
+    source_object_routes,
+    source_routes,
+    source_sample_routes,
+)
 from datafoundation.connect.files import routes as file_routes
 from datafoundation.connect.http import dataset_routes
 from datafoundation.gateway.exports import routes as export_routes
@@ -41,6 +49,14 @@ PAGE_ROUTERS: tuple[APIRouter, ...] = (
     actions_routes.router,
     dataset_routes.router,
     export_routes.router,
+    source_routes.router,
+    discovery_routes.router,
+    source_object_routes.router,
+    source_sample_routes.router,
+    connect_routes.router,
+    catalog_routes.router,
+    catalog_pages.router,
+    audit_routes.router,
 )
 
 

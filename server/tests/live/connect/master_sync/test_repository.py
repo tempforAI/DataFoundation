@@ -92,7 +92,8 @@ def test_forward_11_to_12_keeps_legacy_digest_but_no_identity(ns_empty_db: MetaD
             )
 
     run(with_db(ns_empty_db, old))
-    report = run(migrate.migrate(ns_empty_db.owner_secret, APP_VERSION))
+    through_master = [f for f in files if f.version <= "0012_master_sync_identity"]
+    report = run(migrate.migrate(ns_empty_db.owner_secret, APP_VERSION, through_master))
     assert report.applied == ("0012_master_sync_identity",)
 
     async def verify(db: Database) -> None:
@@ -107,6 +108,13 @@ def test_forward_11_to_12_keeps_legacy_digest_but_no_identity(ns_empty_db: MetaD
         with pytest.raises(MappingError, match="identity_material_unavailable"):
             await read_missing_identity_material(db, fake_mark, (bytes(32),), secret)
 
+    run(with_db(ns_empty_db, verify))
+    # Keep the exact 11 -> 12 proof above, then exercise every later forward
+    # migration without assuming that 0012 is the repository's latest version.
+    report = run(migrate.migrate(ns_empty_db.owner_secret, APP_VERSION))
+    assert report.applied == tuple(
+        f.version for f in files if f.version > "0012_master_sync_identity"
+    )
     run(with_db(ns_empty_db, verify))
 
 

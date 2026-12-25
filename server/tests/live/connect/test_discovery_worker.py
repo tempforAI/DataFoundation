@@ -82,7 +82,7 @@ def test_worker_real_snapshot_failed_batch_and_lease(
                 batch is not None and batch["status"] == "succeeded" and batch["column_count"] == 3
             )
             columns = await tx.fetch(
-                """SELECT c.name,c.logical_type FROM df.source_object_columns c
+                """SELECT c.name,c.logical_type,c.comment FROM df.source_object_columns c
                 JOIN df.source_objects o
                 ON c.tenant_id=o.tenant_id AND c.object_id=o.id WHERE o.discovery_id=$1
                 ORDER BY c.ordinal""",
@@ -93,6 +93,15 @@ def test_worker_real_snapshot_failed_batch_and_lease(
                 ("amount", "decimal(12,2)"),
                 ("note", "string"),
             ]
+            obj = await tx.fetchrow(
+                "SELECT primary_key,comment,row_estimate,bytes_estimate FROM df.source_objects "
+                "WHERE discovery_id=$1",
+                batch["id"],
+            )
+            assert obj is not None
+            assert obj["primary_key"] == ["id"] and obj["comment"] == "synthetic orders"
+            assert obj["row_estimate"] == 2 and obj["bytes_estimate"] > 0
+            assert columns[0]["comment"] == "primary identifier"
             await tx.execute(
                 "UPDATE df.df_jobs SET status='done',finished_at=clock_timestamp(),locked_by='', "
                 "locked_until=NULL WHERE id=$1",

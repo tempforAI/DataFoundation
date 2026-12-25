@@ -19,6 +19,7 @@ from datafoundation.jobs.registry import JobContext, Registry
 from datafoundation.store import Tx
 from datafoundation.store.sealing import DecryptError
 
+from .drift import mark_drift
 from .egress import EgressDenied, Rule, policy_from_settings
 from .postgres import Discovery, ProbeFailure, discover_postgres
 from .repository import SourceConflict, load_password
@@ -32,6 +33,7 @@ MAX_PER_TABLE = 1000
 @dataclass(frozen=True)
 class Shape:
     columns: tuple[tuple[str, str], ...]
+    primary_key: tuple[str, ...] = ()
 
 
 def metadata_diff(
@@ -48,7 +50,8 @@ def metadata_diff(
         add = sorted(after.keys() - before.keys())
         remove = [] if partial else sorted(before.keys() - after.keys())
         types = sorted(name for name in before.keys() & after.keys() if before[name] != after[name])
-        if add or remove or types:
+        pk_changed = previous[key].primary_key != current[key].primary_key and not partial
+        if add or remove or types or pk_changed:
             changed.append(
                 {
                     "schema": key[0],
@@ -56,6 +59,7 @@ def metadata_diff(
                     "columns_added": add,
                     "columns_removed": remove,
                     "types_changed": types,
+                    **({"primary_key_changed": True} if pk_changed else {}),
                 }
             )
     return {
@@ -94,7 +98,8 @@ async def _previous(
     if batch is None:
         return {}, False
     rows = await tx.fetch(
-        """SELECT o.schema_name,o.object_name,c.name,c.logical_type FROM df.source_objects o
+        """SELECT o.schema_name,o.object_name,o.primary_key,c.name,c.logical_type
+        FROM df.source_objects o
         LEFT JOIN df.source_object_columns c ON c.tenant_id=o.tenant_id AND c.object_id=o.id
         WHERE o.tenant_id=$1 AND o.discovery_id=$2 ORDER BY o.schema_name,o.object_name,c.ordinal
         LIMIT 105001""",
@@ -104,12 +109,16 @@ async def _previous(
     if len(rows) > 105000:
         raise JobFailed("discovery_snapshot_limit")
     data: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    keys: dict[tuple[str, str], tuple[str, ...]] = {}
     for row in rows:
         key = (row["schema_name"], row["object_name"])
         columns = data.setdefault(key, [])
+        keys[key] = tuple(row.get("primary_key") or ())
         if row["name"] is not None:
             columns.append((row["name"], row["logical_type"]))
-    return {key: Shape(tuple(value)) for key, value in data.items()}, bool(batch["truncated"])
+    return {key: Shape(tuple(value), keys[key]) for key, value in data.items()}, bool(
+        batch["truncated"]
+    )
 
 
 async def _locked_batch(
@@ -144,6 +153,16 @@ async def persist_snapshot(
     version: int,
     result: Discovery,
 ) -> tuple[int, int, bool]:
+    # Match the tenant->source/dataset ordering of policy and source writes.
+    # Taking the write lock only at publication avoids remote I/O under lock.
+    tenant = ctx.job.tenant_id
+    if (
+        await tx.fetchval(
+            "SELECT id FROM df.tenants WHERE id=$1 AND status='active' FOR UPDATE", tenant
+        )
+        != tenant
+    ):
+        raise JobNotNeeded("tenant_unavailable")
     seq = await _locked_batch(tx, ctx, source, discovery, version)
     previous, partial_previous = await _previous(tx, ctx.job.tenant_id, source, seq)
     current: dict[tuple[str, str], Shape] = {}
@@ -162,32 +181,78 @@ async def persist_snapshot(
         key = (table.schema, table.name)
         if key in current or len(set(c.name for c in columns)) != len(columns):
             raise JobFailed("invalid_discovery_shape")
-        current[key] = Shape(tuple((c.name, c.logical_type) for c in columns))
+        names = {c.name for c in columns}
+        primary_key = table.primary_key
+        if len(set(primary_key)) != len(primary_key) or len(primary_key) > MAX_PER_TABLE:
+            raise JobFailed("invalid_discovery_shape")
+        if not set(primary_key) <= names:
+            if len(table.columns) > limit:
+                primary_key = ()
+                truncated = True
+            else:
+                raise JobFailed("invalid_discovery_shape")
+        if any(
+            estimate is not None and (type(estimate) is not int or estimate < 0)
+            for estimate in (table.row_estimate, table.bytes_estimate)
+        ):
+            raise JobFailed("invalid_discovery_shape")
+        current[key] = Shape(tuple((c.name, c.logical_type) for c in columns), primary_key)
         oid = uuid4()
         kind = "view" if table.kind in ("v", "m") else "table"
         await tx.execute(
             """INSERT INTO df.source_objects(id,tenant_id,discovery_id,schema_name,
-                object_name,object_kind)
-            VALUES($1,$2,$3,$4,$5,$6)""",
+                object_name,object_kind,primary_key,comment,row_estimate,bytes_estimate)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
             oid,
             ctx.job.tenant_id,
             discovery,
             table.schema,
             table.name,
             kind,
+            list(primary_key),
+            table.comment[:1000],
+            table.row_estimate,
+            table.bytes_estimate,
         )
         if columns:
             await tx.executemany(
                 """INSERT INTO df.source_object_columns
-                (tenant_id,object_id,ordinal,name,native_type,logical_type,nullable)
-                VALUES($1,$2,$3,$4,$5,$6,$7)""",
+                (tenant_id,object_id,ordinal,name,native_type,logical_type,nullable,comment)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8)""",
                 [
-                    (ctx.job.tenant_id, oid, i, c.name, c.native_type, c.logical_type, c.nullable)
+                    (
+                        ctx.job.tenant_id,
+                        oid,
+                        i,
+                        c.name,
+                        c.native_type,
+                        c.logical_type,
+                        c.nullable,
+                        c.comment[:1000],
+                    )
                     for i, c in enumerate(columns, 1)
                 ],
             )
         total += len(columns)
     diff = metadata_diff(previous, current, partial=truncated or partial_previous)
+    await _lease(tx, ctx)
+    # The current complete catalog is authoritative for exact registered
+    # table/column absence even after a previously truncated discovery. It
+    # cannot prove type/PK changes without a complete previous comparison.
+    await mark_drift(
+        tx,
+        tenant,
+        source,
+        discovery,
+        diff,
+        current=(
+            None
+            if truncated
+            else {
+                key: frozenset(name for name, _ in shape.columns) for key, shape in current.items()
+            }
+        ),
+    )
     await _lease(tx, ctx)
     await tx.execute(
         """UPDATE df.source_discoveries SET status='succeeded',object_count=$2,column_count=$3,

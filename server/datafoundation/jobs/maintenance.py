@@ -36,6 +36,7 @@ from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from datafoundation.ai.reservation_cleanup import recover_reservations
 from datafoundation.audit import anchor
 from datafoundation.clock import Clock
 from datafoundation.config import Secret
@@ -187,6 +188,9 @@ async def _retention_cleanup(
         ):
             return {"skipped": "backup_in_progress"}
         counts = await retention.apply(tx, retention.RULES, ctx.clock.now())
+        expired_ai = await recover_reservations(tx)
+        if expired_ai:
+            counts["ai_usage_reservations"] = expired_ai
     report: dict[str, Any] = {"deleted": {k: v for k, v in counts.items() if v}}
     if export_root is not None:
         totals: dict[str, int] = {}

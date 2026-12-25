@@ -18,6 +18,12 @@ def test_action_registry_only_when_real_db_dependency_is_supplied() -> None:
     # The real runtime supplies its already-open DB. Registry construction
     # itself must not access I/O; all dispatch authorization occurs per job.
     wired = build_registry(settings, db=cast(Database, object()))
-    assert set(wired.kinds()) == set(previous.kinds()) | {"action_execute", "action_expire"}
-    assert {"action_execute", "action_expire"}.issubset(wired.claimable(embedded=True))
+    assert set(wired.kinds()) == set(previous.kinds()) | {
+        "action_execute",
+        "action_expire",
+        "ai_catalog",
+    }
+    assert {"action_execute", "action_expire", "ai_catalog"}.issubset(
+        wired.claimable(embedded=True)
+    )
     assert "file_ingest" not in wired.claimable(embedded=True)

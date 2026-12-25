@@ -50,6 +50,7 @@ class ColumnInfo:
     native_type: str
     logical_type: str
     nullable: bool
+    comment: str = ""
 
 
 @dataclass(frozen=True)
@@ -58,6 +59,10 @@ class TableInfo:
     name: str
     kind: str
     columns: tuple[ColumnInfo, ...]
+    primary_key: tuple[str, ...] = ()
+    comment: str = ""
+    row_estimate: int | None = None
+    bytes_estimate: int | None = None
 
 
 @dataclass(frozen=True)
@@ -135,7 +140,7 @@ async def _deny_internal_database(conn: Any) -> None:
     ):
         raise ProbeFailure("egress_blocked")
     migrations = await conn.fetch(
-        """SELECT n.nspname, c.relkind,
+        """SELECT n.nspname, c.relkind::text,
         pg_catalog.has_table_privilege(c.oid,'SELECT') AS readable,
         EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a
             WHERE a.attrelid=c.oid AND a.attname='version' AND NOT a.attisdropped
@@ -157,8 +162,24 @@ async def _deny_internal_database(conn: Any) -> None:
 
 
 _TABLE_SQL = """
-SELECT n.nspname AS schema,c.relname AS name,c.relkind AS kind,
+SELECT n.nspname AS schema,c.relname AS name,c.relkind::text AS kind,
        pg_catalog.has_table_privilege(c.oid,'INSERT, UPDATE, DELETE') AS writable
+  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname=ANY($1::text[]) AND c.relkind IN ('r','p','v','m','f')
+   AND pg_catalog.has_table_privilege(c.oid,'SELECT')
+ ORDER BY n.nspname,c.relname LIMIT 5001
+"""
+
+
+# Keep connectivity probe cheap: estimates and comments are only requested
+# by actual discovery, never by the enable/health probe.
+_DISCOVERY_TABLE_SQL = """
+SELECT n.nspname AS schema,c.relname AS name,c.relkind::text AS kind,
+       CASE WHEN c.relkind IN ('r','p','m') AND c.reltuples>=0
+            THEN c.reltuples::bigint END AS row_estimate,
+       CASE WHEN c.relkind IN ('r','m') THEN pg_catalog.pg_total_relation_size(c.oid)
+            END AS bytes_estimate,
+       left(coalesce(pg_catalog.obj_description(c.oid,'pg_class'),''),1000) AS comment
   FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
  WHERE n.nspname=ANY($1::text[]) AND c.relkind IN ('r','p','v','m','f')
    AND pg_catalog.has_table_privilege(c.oid,'SELECT')
@@ -269,10 +290,25 @@ def _logical(native: str, udt: str, precision: int | None, scale: int | None) ->
 
 
 _COLUMN_SQL = """
-SELECT column_name, ordinal_position, data_type, udt_name, numeric_precision,
-       numeric_scale, is_nullable
- FROM information_schema.columns WHERE table_schema=$1 AND table_name=$2
- ORDER BY ordinal_position LIMIT 1001
+SELECT col.column_name,col.ordinal_position,col.data_type,col.udt_name,col.numeric_precision,
+       col.numeric_scale,col.is_nullable,
+       left(coalesce(pg_catalog.col_description(c.oid,a.attnum),''),1000) AS comment
+ FROM information_schema.columns col
+ JOIN pg_catalog.pg_namespace n ON n.nspname=col.table_schema
+ JOIN pg_catalog.pg_class c ON c.relnamespace=n.oid AND c.relname=col.table_name
+ JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attname=col.column_name
+ WHERE col.table_schema=$1 AND col.table_name=$2 AND a.attnum>0 AND NOT a.attisdropped
+ ORDER BY col.ordinal_position LIMIT 1001
+"""
+
+_PK_SQL = """
+SELECT a.attname AS name FROM pg_catalog.pg_class c
+ JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ JOIN pg_catalog.pg_index i ON i.indrelid=c.oid AND i.indisprimary AND i.indisvalid
+ CROSS JOIN LATERAL pg_catalog.unnest(i.indkey) WITH ORDINALITY AS k(attnum,ord)
+ JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attnum=k.attnum
+ WHERE n.nspname=$1 AND c.relname=$2 AND k.ord<=i.indnkeyatts
+ ORDER BY k.ord LIMIT 1001
 """
 
 
@@ -288,7 +324,7 @@ async def discover_postgres(
             conn = await _connect(config, password, policy, statement_timeout=30)
             async with conn.transaction(readonly=True):
                 await _deny_internal_database(conn)
-                tables = await conn.fetch(_TABLE_SQL, list(config.schemas))
+                tables = await conn.fetch(_DISCOVERY_TABLE_SQL, list(config.schemas))
                 truncated = len(tables) > 5000
                 for row in tables[:5000]:
                     schema, name = str(row["schema"]), str(row["name"])
@@ -312,11 +348,30 @@ async def discover_postgres(
                                 col["numeric_scale"],
                             ),
                             col["is_nullable"] == "YES",
+                            str(col.get("comment") or ""),
                         )
                         for col in raw[:limit]
                     )
                     remaining_columns -= len(columns)
-                    result.append(TableInfo(schema, name, str(row["kind"]), columns))
+                    pk_rows = await conn.fetch(_PK_SQL, schema, name)
+                    primary_key = tuple(str(pk["name"]) for pk in pk_rows[:1000])
+                    names = {column.name for column in columns}
+                    if len(pk_rows) > 1000 or any(key not in names for key in primary_key):
+                        # Partial metadata must never masquerade as a complete PK.
+                        primary_key = ()
+                        truncated = True
+                    result.append(
+                        TableInfo(
+                            schema,
+                            name,
+                            str(row["kind"]),
+                            columns,
+                            primary_key,
+                            str(row.get("comment") or ""),
+                            row.get("row_estimate"),
+                            row.get("bytes_estimate"),
+                        )
+                    )
     except Exception as exc:
         raise ProbeFailure(_category(exc)) from None
     finally:

@@ -94,8 +94,8 @@ def _root(request: Request) -> Path:
 
 
 async def _worker(request: Request) -> None:
-    # Only actual composition of a budget-validated worker gives its heartbeat
-    # a capability suffix. Generic/embedded heartbeats never authorize export.
+    # Only actual budget-validated worker or shared-cache embedded runtime
+    # heartbeats carry their respective capability suffix. Generic ones never do.
     settings = request.app.state.settings
     if settings.role is not Role.SERVER or settings.tier != 1:
         raise ApiError("worker_required")
@@ -103,8 +103,11 @@ async def _worker(request: Request) -> None:
         if (
             await tx.fetchval(
                 """SELECT EXISTS(SELECT 1 FROM df.df_worker_heartbeats
-            WHERE role='worker' AND beat_at>clock_timestamp()-interval '90 seconds'
-            AND split_part(worker_id,':',3) ~ '^export-[0-9a-f]{8}$')"""
+            WHERE beat_at>clock_timestamp()-interval '90 seconds'
+            AND ((role='worker' AND split_part(worker_id,':',3) ~ '^export-(catalog-)?[0-9a-f]{8}$')
+              OR ($1 AND role='embedded'
+                AND split_part(worker_id,':',3) ~ '^embedded-export-(catalog-)?[0-9a-f]{8}$')))""",
+                bool(settings.jobs_embedded),
             )
             is not True
         ):

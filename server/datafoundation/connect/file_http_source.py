@@ -357,7 +357,10 @@ class FileHttpSources:
                 raise SourceConflict("source_type_unsupported")
             config = json.loads(row["config"])
             endpoint = config.get("test_endpoint")
-            if endpoint is None:
+            selected = next(
+                (ep for ep in config.get("read_endpoints", []) if ep["key"] == endpoint), None
+            )
+            if selected is None or (selected["method"] != "GET" and not selected.get("safe")):
                 raise SourceConflict("source_test_failed")
             slots = await _load_slots(
                 tx,

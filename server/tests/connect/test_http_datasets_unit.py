@@ -12,6 +12,7 @@ from uuid import UUID
 
 import pytest
 
+from datafoundation.connect import catalog_mutations
 from datafoundation.connect.http import dataset_routes, datasets
 from datafoundation.connect.http.dataset_routes import ColumnChange, ColumnsBody, DatasetReview
 from datafoundation.connect.http.datasets import endpoint_binding, field_types, register_endpoints
@@ -248,7 +249,7 @@ def review(monkeypatch: pytest.MonkeyPatch) -> tuple[DatasetReview, Recording]:
 
     monkeypatch.setattr(dataset_routes, "_active", active)
     monkeypatch.setattr(dataset_routes, "load_snapshot_tx", load)
-    monkeypatch.setattr(dataset_routes, "record", audit)
+    monkeypatch.setattr(catalog_mutations, "record", audit)
     monkeypatch.setattr(datasets, "record", audit)
     return DatasetReview(cast(Database, DB(tx))), tx
 

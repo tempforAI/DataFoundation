@@ -1,0 +1,102 @@
+import { Alert, Button, Descriptions, Input, Modal, Space, Table, Tag, Typography } from 'antd';
+import { useState } from 'react';
+import type { ReactElement } from 'react';
+import { Link, useParams } from 'react-router';
+import { request } from '../../api/client';
+import type { components, paths } from '../../api/schema';
+import { useSession } from '../../app/session';
+import { SensitivityTag } from '../../shared/format';
+import { Loading, RequestError } from '../../shared/RequestState';
+import { useRequest } from '../../shared/useRequest';
+
+type DatasetOut=paths['/api/v1/datasets/{id}']['get']['responses'][200]['content']['application/json'];
+type Column=components['schemas']['CatalogColumn'];
+type Stamp={if_updated_at:string;policy_version:number;source_config_version:number|null};
+type Approval={column:Column;basis:DatasetOut};
+type Edit={basis:DatasetOut;label:string;description:string;row_meaning:string};
+function registeredStamp(ds:DatasetOut):Stamp|null{
+  if(typeof ds.policy_version!=='number'||ds.upstream_deleted||ds.schema_drift)return null;
+  if(ds.kind==='federated'&&ds.origin==='table'&&typeof ds.source_config_version==='number')
+    return {if_updated_at:ds.updated_at,policy_version:ds.policy_version,source_config_version:ds.source_config_version};
+  if(ds.kind==='lake'&&ds.storage==='file_snapshot'&&ds.origin==='upload')
+    return {if_updated_at:ds.updated_at,policy_version:ds.policy_version,source_config_version:null};
+  return null;
+}
+export function Dataset():ReactElement{
+  const {id=''}=useParams();const {me}=useSession();
+  const result=useRequest<DatasetOut>('/datasets/'+encodeURIComponent(id));
+  const [approval,setApproval]=useState<Approval|null>(null);
+  const [edit,setEdit]=useState<Edit|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState<unknown>(null);
+  const [catalogJob,setCatalogJob]=useState<string|null>(null);
+  const ds=result.data;
+  const manages=Boolean(ds&&ds.my_actions.includes('manage')&&me.features.includes('df.dataset.manage'));
+  const canEdit=Boolean(ds&&manages&&registeredStamp(ds));
+  const canApprove=Boolean(ds&&manages&&(registeredStamp(ds)||(ds.kind==='api'&&typeof ds.source_config_version==='number')));
+  async function approve():Promise<void>{
+    if(!approval||!manages||approval.basis.id!==id||busy)return;
+    const {basis,column}=approval;
+    const stamp=basis.kind==='api'&&typeof basis.source_config_version==='number'
+      ?{source_config_version:basis.source_config_version}:registeredStamp(basis);
+    if(!stamp)return;
+    setBusy(true);setError(null);
+    try{await request('PATCH','/datasets/'+encodeURIComponent(id)+'/columns',{body:{...stamp,columns:[{name:column.name,confirm_sensitivity:true}]}});setApproval(null);result.retry();}
+    catch(err){setError(err);}finally{setBusy(false);}
+  }
+  async function save():Promise<void>{
+    if(!edit||!manages||edit.basis.id!==id||busy)return;
+    const stamp=registeredStamp(edit.basis);if(!stamp)return;
+    setBusy(true);setError(null);
+    try{
+      await request<DatasetOut>('PATCH','/datasets/'+encodeURIComponent(id),{body:{...stamp,label:edit.label,description:edit.description,row_meaning:edit.row_meaning}});
+      setEdit(null);result.retry();
+    }catch(err){setError(err);}finally{setBusy(false);}
+  }
+  async function catalog():Promise<void>{
+    if(!ds||!manages||busy)return;setBusy(true);setError(null);
+    try{const out=await request<{job_id:string}>('POST','/catalog/datasets/'+encodeURIComponent(ds.full_name)+'/ai-describe');setCatalogJob(out.job_id);}
+    catch(err){setError(err);}finally{setBusy(false);}
+  }
+  return <Space direction="vertical" style={{width:'100%'}}>
+    <Link to="/catalog">数据目录</Link>
+    <Typography.Title level={2}>{ds?.full_name??'数据集详情'}</Typography.Title>
+    {result.error!==null&&<RequestError error={result.error} retry={result.retry}/>}
+    {error!==null&&!approval&&!edit&&<RequestError error={error}/>}
+    <Loading busy={result.busy}>{ds&&<>
+      <Descriptions column={1} bordered items={[
+        {key:'name',label:'名称',children:ds.label||ds.name},
+        {key:'desc',label:'说明',children:ds.description||'—'},
+        {key:'meaning',label:'每行含义',children:ds.row_meaning||'—'},
+        {key:'scope',label:'当前权限',children:ds.my_actions.map(a=><Tag key={a}>{a}</Tag>)},
+        {key:'kind',label:'类型',children:ds.api_only?'仅接口读取':ds.kind},
+        {key:'rows',label:'预估行数',children:ds.row_estimate??'—'},
+      ]}/>
+      {ds.schema_drift&&<Alert type="warning" message="检测到结构变更，部分数据可能需要刷新或重新确认。"/>}
+      {catalogJob&&<Alert type="success" message="编目任务已提交" description={'任务编号：'+catalogJob}/>}
+      {manages&&<Space wrap>{canEdit&&<Button onClick={()=>{setError(null);setEdit({basis:ds,label:ds.label,description:ds.description,row_meaning:ds.row_meaning});}}>编辑说明</Button>}<Button loading={busy} onClick={()=>{void catalog();}}>生成编目建议</Button><Link to="/catalog/suggestions">查看建议</Link></Space>}
+      <Table<Column> size="small" rowKey="id" dataSource={ds.columns} pagination={{pageSize:20}}
+        columns={[
+          {title:'字段',dataIndex:'name',key:'name'},
+          {title:'说明',dataIndex:'description',key:'description'},
+          {title:'逻辑类型',dataIndex:'logical_type',key:'type'},
+          {title:'敏感级',key:'sensitivity',render:(_,c)=><Space><SensitivityTag value={c.sensitivity}/>{c.my_rule==='mask'&&<Tag>脱敏</Tag>}{c.sensitivity_pending&&<Tag color="orange">待确认</Tag>}</Space>},
+          ...(canApprove?[{title:'操作',key:'action',render:(_:unknown,c:Column)=>c.sensitivity_pending?<Button size="small" onClick={()=>{setError(null);setApproval({column:c,basis:ds});}}>确认当前敏感级</Button>:null}]:[]),
+        ]}/>
+    </>}</Loading>
+    <Modal title="确认字段敏感级" open={approval!==null} onCancel={()=>{if(!busy)setApproval(null);}} onOk={()=>{void approve();}} okText="确认" cancelText="返回" confirmLoading={busy}>
+      <Typography.Paragraph>确认当前字段分类，不降低敏感级。服务端会核对此时的数据源版本及授权。</Typography.Paragraph>
+      {approval&&<Typography.Text>{approval.column.name} <SensitivityTag value={approval.column.sensitivity}/></Typography.Text>}
+      {error!==null&&<RequestError error={error}/>}
+    </Modal>
+    <Modal title="编辑数据集说明" open={edit!==null} onCancel={()=>{if(!busy)setEdit(null);}} onOk={()=>{void save();}} okText="保存" cancelText="返回" confirmLoading={busy}>
+      {edit&&<Space direction="vertical" style={{width:'100%'}}>
+        <label>显示名称<Input value={edit.label} maxLength={50} onChange={e=>setEdit({...edit,label:e.target.value})}/></label>
+        <label>说明<Input.TextArea value={edit.description} maxLength={1000} onChange={e=>setEdit({...edit,description:e.target.value})}/></label>
+        <label>每行含义<Input value={edit.row_meaning} maxLength={60} onChange={e=>setEdit({...edit,row_meaning:e.target.value})}/></label>
+        <Typography.Text type="secondary">仅修改说明，不改变物理数据、主键或授权。若数据集已更新，请重新打开编辑页。</Typography.Text>
+      </Space>}
+      {error!==null&&<RequestError error={error}/>}
+    </Modal>
+  </Space>;
+}

@@ -53,6 +53,13 @@ def target(
             conn = await asyncpg.connect(raw, database=database)
             try:
                 await conn.execute(ddl)
+                if database == customer:
+                    await conn.execute("""
+                        INSERT INTO public.orders VALUES (1, 12.99, 'one'),(2, 22.99, 'two');
+                        COMMENT ON TABLE public.orders IS 'synthetic orders';
+                        COMMENT ON COLUMN public.orders.id IS 'primary identifier';
+                        ANALYZE public.orders
+                    """)
                 await conn.execute(f"GRANT SELECT ON ALL TABLES IN SCHEMA public TO {reader}")  # noqa: S608
             finally:
                 await conn.close()
@@ -108,6 +115,11 @@ async def test_real_readonly_metadata_probe(
         ("amount", "decimal(12,2)"),
         ("note", "string"),
     ]
+    assert table.primary_key == ("id",)
+    assert table.comment == "synthetic orders"
+    assert table.columns[0].comment == "primary identifier"
+    assert table.row_estimate == 2
+    assert table.bytes_estimate is not None and table.bytes_estimate > 0
     wrong = await probe_postgres(config, Secret("wrong-synthetic"), policy)
     assert wrong.category == "auth_failed"
     assert not wrong.ok and "wrong-synthetic" not in repr(wrong)
@@ -283,3 +295,66 @@ def test_service_crud_audit_real_source(
             )
 
     run(with_db(migrated_db, body))
+
+
+@pytest.mark.asyncio
+@pytest.mark.req("06:C-07")
+async def test_real_compound_key_and_unknown_type(
+    target: tuple[PostgresConfig, Secret, EgressPolicy, str, str],
+    live_dsn: Callable[[str], str],
+) -> None:
+    config, password, policy, _, _ = target
+    admin = await asyncpg.connect(live_dsn("pg16"), database=config.database)
+    try:
+        await admin.execute("""
+            ALTER TABLE public.orders DROP CONSTRAINT orders_pkey;
+            ALTER TABLE public.orders ADD PRIMARY KEY(note,id);
+            ALTER TABLE public.orders ADD COLUMN opaque point;
+            COMMENT ON COLUMN public.orders.opaque IS 'opaque';
+            ANALYZE public.orders
+        """)
+    finally:
+        await admin.close()
+    result = await discover_postgres(config, password, policy)
+    table = next(t for t in result.tables if t.name == "orders")
+    assert table.primary_key == ("note", "id")
+    assert table.columns[-1].name == "opaque"
+    assert table.columns[-1].logical_type == "unknown"
+    assert table.columns[-1].comment == "opaque"
+    assert table.row_estimate == 2 and not result.truncated
+
+
+@pytest.mark.asyncio
+@pytest.mark.security
+@pytest.mark.req("06:C-44")
+async def test_real_pg_relation_kind_and_internal_signature(
+    target: tuple[PostgresConfig, Secret, EgressPolicy, str, str],
+    live_dsn: Callable[[str], str],
+) -> None:
+    config, password, policy, _, _ = target
+    admin = await asyncpg.connect(live_dsn("pg16"), database=config.database)
+    try:
+        await admin.execute("""
+            CREATE VIEW public.orders_view AS SELECT id FROM public.orders;
+            CREATE MATERIALIZED VIEW public.orders_materialized AS SELECT id FROM public.orders;
+            CREATE TABLE public.partition_parent(id integer) PARTITION BY RANGE(id);
+            CREATE TABLE public.partition_child PARTITION OF public.partition_parent
+              FOR VALUES FROM (0) TO (100);
+            CREATE TABLE public.schema_migrations(version text);
+            INSERT INTO public.schema_migrations VALUES ('customer-migration')
+        """)
+        assert config.username.startswith("reader_") and config.username[7:].isalnum()
+        await admin.execute(  # noqa: S608
+            f"GRANT SELECT ON ALL TABLES IN SCHEMA public TO {config.username}"
+        )
+        assert (await probe_postgres(config, password, policy)).ok
+        discovered = await discover_postgres(config, password, policy)
+        kinds = {table.name: table.kind for table in discovered.tables}
+        assert kinds["orders"] == "r" and kinds["orders_view"] == "v"
+        assert kinds["orders_materialized"] == "m" and kinds["partition_parent"] == "p"
+        assert kinds["partition_child"] == "r"
+        await admin.execute("INSERT INTO public.schema_migrations VALUES ('0001_tenancy')")
+        blocked = await probe_postgres(config, password, policy)
+        assert not blocked.ok and blocked.category == "egress_blocked"
+    finally:
+        await admin.close()
