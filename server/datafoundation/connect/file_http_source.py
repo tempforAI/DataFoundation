@@ -17,6 +17,11 @@ from uuid import UUID, uuid4
 from datafoundation.clock import SYSTEM_CLOCK, Clock
 from datafoundation.config import Secret, Settings
 from datafoundation.connect import repository
+from datafoundation.connect.credentials import (
+    CredentialEpoch,
+    credential_ring,
+    read_credential_epoch,
+)
 from datafoundation.connect.egress import (
     EgressDenied,
     EgressPolicy,
@@ -89,7 +94,14 @@ def _expected_slots(spec: dict[str, Any]) -> frozenset[str]:
 
 
 async def _load_slots(
-    tx: Tx, tenant: UUID, source: UUID, version: int, master: Secret, spec: dict[str, Any]
+    tx: Tx,
+    tenant: UUID,
+    source: UUID,
+    version: int,
+    master: Secret,
+    spec: dict[str, Any],
+    *,
+    previous: Secret | None = None,
 ) -> dict[str, Secret]:
     expected = _expected_slots(spec)
     if not expected:
@@ -111,7 +123,8 @@ async def _load_slots(
         sealed = Sealed(
             row["kek_id"], row["wrapped_dek"], row["dek_nonce"], row["nonce"], row["ciphertext"]
         )
-        slots = unseal_slots(master, tenant, source, version, sealed)
+        ring = await credential_ring(tx, master, previous)
+        slots = unseal_slots(ring, tenant, source, version, sealed)
     except DecryptError:
         raise SourceConflict("credential_missing") from None
     if frozenset(slots) != expected:
@@ -119,10 +132,43 @@ async def _load_slots(
     return slots
 
 
+async def http_credential_epoch(
+    tx: Tx, master: Secret, previous: Secret | None, spec: dict[str, Any]
+) -> CredentialEpoch | None:
+    if not _expected_slots(spec):
+        return None
+    try:
+        return await read_credential_epoch(tx, master, previous)
+    except DecryptError:
+        raise SourceConflict("credential_missing") from None
+
+
+async def _seal_slots_for_write(
+    tx: Tx,
+    settings: Settings,
+    tenant: UUID,
+    source: UUID,
+    version: int,
+    slots: dict[str, Secret],
+) -> Sealed:
+    try:
+        ring = await credential_ring(
+            tx, settings.master_key, settings.master_key_previous, for_write=True
+        )
+        return seal_slots(ring, tenant, source, version, slots)
+    except DecryptError:
+        raise SourceConflict("credential_missing") from None
+
+
 class FileHttpSources:
     def __init__(self, db: Database, settings: Settings, *, clock: Clock = SYSTEM_CLOCK) -> None:
         self.db, self.settings, self.clock = db, settings, clock
-        self._sources = SourceService(db, settings.master_key, policy_from_settings(settings))
+        self._sources = SourceService(
+            db,
+            settings.master_key,
+            policy_from_settings(settings),
+            previous=settings.master_key_previous,
+        )
 
     async def _creation_permission(self, tx: Tx, principal: Principal) -> None:
         await _active(tx, principal)
@@ -217,7 +263,9 @@ class FileHttpSources:
                     principal.tenant_id,
                     source,
                     1,
-                    seal_slots(self.settings.master_key, principal.tenant_id, source, 1, slots),
+                    await _seal_slots_for_write(
+                        tx, self.settings, principal.tenant_id, source, 1, slots
+                    ),
                 )
             await self._sources._audit(
                 tx, principal, source, "source.create", key=definition.key, type=definition.kind
@@ -324,8 +372,8 @@ class FileHttpSources:
                     principal.tenant_id,
                     source,
                     version,
-                    seal_slots(
-                        self.settings.master_key, principal.tenant_id, source, version, slots
+                    await _seal_slots_for_write(
+                        tx, self.settings, principal.tenant_id, source, version, slots
                     ),
                 )
             else:
@@ -362,6 +410,9 @@ class FileHttpSources:
             )
             if selected is None or (selected["method"] != "GET" and not selected.get("safe")):
                 raise SourceConflict("source_test_failed")
+            epoch = await http_credential_epoch(
+                tx, self.settings.master_key, self.settings.master_key_previous, config
+            )
             slots = await _load_slots(
                 tx,
                 principal.tenant_id,
@@ -369,7 +420,15 @@ class FileHttpSources:
                 row["credential_version"],
                 self.settings.master_key,
                 config,
+                previous=self.settings.master_key_previous,
             )
+            if (
+                await http_credential_epoch(
+                    tx, self.settings.master_key, self.settings.master_key_previous, config
+                )
+                != epoch
+            ):
+                raise SourceConflict("source_version_conflict")
             policy = await self._policy(tx)
             fingerprint = _fingerprint(row)
             attempts = await tx.fetchval(
@@ -383,13 +442,51 @@ class FileHttpSources:
         for item in config.get("read_endpoints", []):
             if item["key"] == endpoint:
                 item["max_pages"] = 1
+
+        async def authorize() -> None:
+            # Revalidate after Reader rate/slot/DNS waits and before each
+            # network hop, including OAuth refresh/retry; no held meta txn.
+            if epoch is None:
+                return
+            try:
+                async with self.db.in_tenant(principal.tenant_id) as scoped:
+                    await self._sources._permission(scoped, principal, source, manage=True)
+                    current = await _row(scoped, source)
+                    if _fingerprint(current) != fingerprint or await self._policy(scoped) != policy:
+                        raise SourceConflict("source_version_conflict")
+                    if (
+                        await http_credential_epoch(
+                            scoped,
+                            self.settings.master_key,
+                            self.settings.master_key_previous,
+                            config,
+                        )
+                        != epoch
+                    ):
+                        raise SourceConflict("source_version_conflict")
+                    fresh = await _load_slots(
+                        scoped,
+                        principal.tenant_id,
+                        source,
+                        row["credential_version"],
+                        self.settings.master_key,
+                        config,
+                        previous=self.settings.master_key_previous,
+                    )
+                    if fresh != slots:
+                        raise SourceConflict("credential_missing")
+            except (SourceConflict, PolicyError):
+                raise HttpFailure("permission_denied") from None
+
         start = self.clock.now()
         try:
             reader = Reader(
                 config, slots, policy, concurrency=row["max_concurrency"], clock=self.clock
             )
             async with asyncio.timeout(20):
-                await reader.read(endpoint, params or {}, realtime=False, max_rows=1)
+                await reader.read(
+                    endpoint, params or {}, realtime=False, max_rows=1, authorize=authorize
+                )
             category = "ok"
         except TimeoutError:
             category = "timeout"
@@ -421,8 +518,15 @@ class FileHttpSources:
         async with self.db.in_tenant(principal.tenant_id) as tx:
             await self._sources._permission(tx, principal, source, manage=True)
             current = await _row(tx, source, locked=True)
-            if _fingerprint(current) != fingerprint or not await repository.record_probe(
-                tx, principal.tenant_id, source, row["config_version"], report
+            if (
+                _fingerprint(current) != fingerprint
+                or await http_credential_epoch(
+                    tx, self.settings.master_key, self.settings.master_key_previous, config
+                )
+                != epoch
+                or not await repository.record_probe(
+                    tx, principal.tenant_id, source, row["config_version"], report
+                )
             ):
                 raise SourceConflict("source_state_invalid")
             await self._sources._audit(tx, principal, source, "source.test", category=category)
@@ -449,6 +553,7 @@ class FileHttpSources:
                     row["credential_version"],
                     self.settings.master_key,
                     config,
+                    previous=self.settings.master_key_previous,
                 )
                 await register_endpoints(
                     tx, principal.tenant_id, source, principal.user_id, row, config

@@ -33,6 +33,7 @@ _EXPECTED_FKS = {
     ("df", "dataset_columns", ("tenant_id", "dataset_id"), "c", True),
     ("df", "syncs", ("tenant_id", "source_dataset_id"), "a", True),
     ("df", "syncs", ("tenant_id", "target_dataset_id"), "n", True),
+    ("df", "sync_initial_attempts", ("tenant_id", "source_dataset_id"), "a", True),
     ("df", "models", ("tenant_id", "output_dataset_id"), "a", True),
     ("df", "mirror_objects", ("tenant_id", "dataset_id"), "n", True),
     ("df", "quality_rules", ("tenant_id", "dataset_id"), "c", True),
@@ -84,6 +85,8 @@ def logical_reference(sql: object, full_name: str) -> bool | None:
 # Direct FK, lineage, current work/result and native action references.
 _DIRECT = """SELECT kind,id,name FROM (
  SELECT 'sync' AS kind,id::text,name FROM df.syncs
+   WHERE tenant_id=$1 AND (source_dataset_id=$2 OR target_dataset_id=$2)
+ UNION ALL SELECT 'dependency',NULL,NULL FROM df.sync_initial_attempts
    WHERE tenant_id=$1 AND (source_dataset_id=$2 OR target_dataset_id=$2)
  UNION ALL SELECT 'model',id::text,name FROM df.models
    WHERE tenant_id=$1 AND output_dataset_id=$2

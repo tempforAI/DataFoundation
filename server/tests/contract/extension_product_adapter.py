@@ -53,6 +53,7 @@ from datafoundation.config import Role, Settings, load_settings
 from datafoundation.connect.master_sync.execution import UpstreamError, parse_outcomes
 from datafoundation.logs import context_value
 from datafoundation.store import Database
+from datafoundation.store.sealing import platform_aad, seal
 from datafoundation.tenancy.provision import Installation
 from tests.actions.test_callbacks import Memory, state
 from tests.bridge.test_bridge_edges import paired_rows
@@ -434,7 +435,11 @@ async def _registry(pair: bool, response: dict[str, Any] | None = None) -> dict[
     try:
         if pair:
             try:
-                await pair_once(cast(Database, ReplicaDb(values=[True, None])), settings, client)
+                await pair_once(
+                    cast(Database, ReplicaDb(values=[True, None], epoch_settings=settings)),
+                    settings,
+                    client,
+                )
             except BridgeError as e:
                 assert e.code == "pairing_code_invalid"
         else:
@@ -446,10 +451,22 @@ async def _registry(pair: bool, response: dict[str, Any] | None = None) -> dict[
                 "web_origin": doc["web_origin"],
                 "manifest": doc | {"version": "older"},
             }
-            db = ReplicaDb(rows=[row])
+            credential = "zcs_" + "a" * 43
+            ciphertext = seal(
+                settings.master_key, credential.encode(), platform_aad("zens_client_secret", 1)
+            )
+            key = {
+                "version": 1,
+                "kek_id": ciphertext.kek_id,
+                "wrapped_dek": ciphertext.wrapped_dek,
+                "dek_nonce": ciphertext.dek_nonce,
+                "nonce": ciphertext.nonce,
+                "ciphertext": ciphertext.ciphertext,
+            }
+            db = ReplicaDb(rows=[row, key, key], epoch_settings=settings)
             try:
                 changed = await sync_manifest(
-                    cast(Database, db), settings, client, (str(cid), "synthetic")
+                    cast(Database, db), settings, client, (str(cid), credential)
                 )
             except PairingError as e:
                 return _rejected(str(e))
@@ -892,7 +909,7 @@ async def _header_consumer(headers: dict[str, str]) -> dict[str, Any]:
 
 async def _rotation(body: dict[str, Any]) -> dict[str, Any]:
     settings, row, key = paired_rows()
-    db = AdminDb(rows=[row, key, row, key], values=[True])
+    db = AdminDb(rows=[row, key, row, key], values=[True], epoch_settings=settings)
     exchanges = 0
 
     def peer(request: httpx.Request) -> httpx.Response:

@@ -35,6 +35,7 @@ from datafoundation.connect.files import routes as file_routes
 from datafoundation.connect.http import dataset_routes
 from datafoundation.connect.master_sync.routes import create_master_router
 from datafoundation.gateway.exports import routes as export_routes
+from datafoundation.pipeline import lineage_routes
 from datafoundation.policy import routes as policy_routes
 
 API_PREFIX = "/api/v1"
@@ -58,6 +59,7 @@ PAGE_ROUTERS: tuple[APIRouter, ...] = (
     connect_routes.router,
     catalog_routes.router,
     catalog_pages.router,
+    lineage_routes.router,
     audit_routes.router,
     work_routes.router,
     settings_routes.router,

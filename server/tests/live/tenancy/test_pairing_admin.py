@@ -16,6 +16,7 @@ from datafoundation.bridge.pairing import pair_once
 from datafoundation.bridge.pairing_admin import PairAdminError, reset_pairing, rotate_pairing_secret
 from datafoundation.bridge.repository import LoginRepository
 from datafoundation.config import Role, load_settings
+from datafoundation.startup import check_master_key
 from datafoundation.store import Database
 from datafoundation.store.sealing import Sealed, platform_aad, unseal
 from datafoundation.tenancy.principal import Unauthenticated, resolve_session, session_token_hash
@@ -37,6 +38,7 @@ def test_pairing_admin_rotation_reset_and_ambiguous_outcome(migrated_db: MetaDb)
             transport=httpx.MockTransport(lambda _: httpx.Response(201, json=first)),
         )
         try:
+            await check_master_key(db, settings)
             assert await pair_once(db, settings, client)
         finally:
             await client.aclose()

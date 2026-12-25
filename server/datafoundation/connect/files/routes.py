@@ -111,7 +111,12 @@ def _service(request: Request) -> FileService:
     db: Database = request.app.state.db
     return FileService(
         db,
-        SourceService(db, settings.master_key, policy_from_settings(settings)),
+        SourceService(
+            db,
+            settings.master_key,
+            policy_from_settings(settings),
+            previous=settings.master_key_previous,
+        ),
         Path(settings.data_dir),
         tier=settings.tier,
     )

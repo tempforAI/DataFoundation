@@ -219,6 +219,15 @@ async def _database_command(args: argparse.Namespace) -> int:
             print(json.dumps({"database": "ok"}))
             return 0
         if args.command == "keys":
+            if args.action == "inventory":
+                # Explicit read-only legacy preflight; never a rotation or key-removal proof.
+                from datafoundation.store.key_epoch_inventory import observe_legacy_key_inventory
+
+                inventory_report = await observe_legacy_key_inventory(
+                    db, cfg.master_key, cfg.master_key_previous
+                )
+                print(json.dumps(inventory_report, sort_keys=True))
+                return 0 if inventory_report.get("observed_single_legacy_key") is True else 1
             print(json.dumps(await admin_ops.key_counts(db), sort_keys=True))
             return 0
         if args.command == "zens":
@@ -386,7 +395,7 @@ def admin_main(argv: Sequence[str] | None = None) -> int:
     audit = sub.add_parser("audit")
     audit.add_argument("action", choices=("verify",))
     keys = sub.add_parser("keys")
-    keys.add_argument("action", choices=("status",))
+    keys.add_argument("action", choices=("status", "inventory"))
     zens = sub.add_parser("zens")
     zens.add_argument("action", choices=("check",))
     egress = sub.add_parser("egress")

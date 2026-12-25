@@ -61,7 +61,7 @@ async def test_pairing_lock_and_sealed_sql_bindings(monkeypatch: pytest.MonkeyPa
         assert not await pairing.pair_once(
             cast(Database, RecordingMeta(values=[True, "paired"])), settings, client
         )
-        fake = RecordingMeta(values=[True, None, 1])
+        fake = RecordingMeta(values=[True, None, 1], epoch_settings=settings)
         assert await pairing.pair_once(cast(Database, fake), settings, client)
         assert len(calls) == 1
         assert len([x for x in fake.calls if x[0] == "execute"]) == 3

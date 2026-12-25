@@ -21,6 +21,8 @@ from datafoundation.jobs.registry import JobContext, Registry
 from datafoundation.policy.decision import PolicyError
 from datafoundation.store import Database, Row, Tx
 from tests.support.env import random_key
+from tests.support.source_epoch import legacy_epoch_rows
+from tests.test_key_epoch_db import _canary, _row
 
 TENANT, USER, ACTION, SOURCE = (UUID(int=i) for i in range(1, 5))
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
@@ -55,6 +57,7 @@ class MemoryTx:
         }
         self.runs: dict[UUID, dict[str, Any]] = {}
         self.secrets: dict[UUID, dict[str, Any]] = {}
+        self.epoch_rows: list[dict[str, Any]] = []
         self.allowed = True
         self.lease = True
         self.now = NOW
@@ -146,6 +149,8 @@ class MemoryTx:
 
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
         self.calls.append((sql, args))
+        if "FROM df.key_epoch_state" in sql:
+            return self.epoch_rows
         if "FROM df.action_runs" in sql:
             return [
                 r.copy()
@@ -245,7 +250,9 @@ def svc(monkeypatch: pytest.MonkeyPatch) -> tuple[Actions, MemoryTx, Backend]:
 
     monkeypatch.setattr(runs, "load_snapshot_tx", load)
     monkeypatch.setattr(runs, "decide_resource", lambda *args: True)
-    return Actions(cast(Database, MemoryDB(tx)), Secret(random_key()), backend), tx, backend
+    master = Secret(random_key())
+    tx.epoch_rows = legacy_epoch_rows(master)
+    return Actions(cast(Database, MemoryDB(tx)), master, backend), tx, backend
 
 
 def context(tx: MemoryTx, run: UUID | None, kind: str = "action_execute") -> JobContext:
@@ -435,3 +442,32 @@ async def test_production_target_recheck_on_reuse_confirm_and_worker(
     stale = True
     assert await service.execute_job(context(tx, second.id)) == {"status": "failed"}
     assert not backend.execute_count and len(calls) >= 5
+
+
+@pytest.mark.security
+@pytest.mark.asyncio
+async def test_action_params_actual_epoch_envelope_and_standby_refused(
+    svc: tuple[Actions, MemoryTx, Backend],
+) -> None:
+    old, tx, backend = svc
+    candidate = Secret(random_key())
+    standby = Actions(old.db, candidate, backend, previous=old.master)
+    pending = await old.propose(CALLER, ACTION, {"x": "legacy"})
+    original = tx.secrets[tx.runs[pending.id]["params_secret_id"]]
+    assert original["kek_id"] == 1
+    canaries = (_canary(old.master, 1), _canary(candidate, 2))
+    tx.epoch_rows = [dict(_row("prepared", 1, 2, 3, value)) for value in canaries]
+    with pytest.raises(ActionFailure, match="action_execution_failed"):
+        await standby.propose(CALLER, ACTION, {"x": "standby"})
+    with pytest.raises(ActionFailure, match="action_execution_failed"):
+        await standby.confirm(CALLER, pending.id, confirm_irreversible=True)
+    assert backend.preview_count == 1 and backend.execute_count == 0
+    await old.confirm(CALLER, pending.id, confirm_irreversible=True)
+    tx.epoch_rows = [dict(_row("rewrapping", 2, 1, 4, value)) for value in canaries]
+    with pytest.raises(ActionFailure, match="action_execution_failed"):
+        await old.execute_job(context(tx, pending.id))
+    assert tx.runs[pending.id]["started_at"] is None and backend.execute_count == 0
+    assert await standby.execute_job(context(tx, pending.id)) == {"status": "succeeded"}
+    assert backend.execute_count == 1
+    fresh = await standby.propose(CALLER, ACTION, {"x": "next"})
+    assert tx.secrets[tx.runs[fresh.id]["params_secret_id"]]["kek_id"] == 2

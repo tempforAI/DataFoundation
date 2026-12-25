@@ -25,25 +25,33 @@ from datafoundation.jobs.registry import JobContext
 from datafoundation.jobs.runtime import build_registry
 from datafoundation.store import Database
 from datafoundation.tenancy.principal import resolve_session
+from tests.live.connect.test_source_epoch_live import _prepared
+from tests.live.store.test_key_epoch_db_live import _transition
 from tests.support.apptest import StaticReadiness
-from tests.support.env import base_env
+from tests.support.env import base_env, random_key
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
+from tests.support.source_epoch import initialize_source_epoch
 from tests.support.tenants import new_member, new_tenant
 
 
 @pytest.mark.live
 @pytest.mark.security
 @pytest.mark.req("06:C-36")
+@pytest.mark.parametrize(
+    "epoch_change",
+    [pytest.param("", id="original"), "before-dispatch", "after-dispatch"],
+)
 def test_full_durable_http_backend_synthetic(
-    migrated_db: MetaDb, monkeypatch: pytest.MonkeyPatch
+    migrated_db: MetaDb, monkeypatch: pytest.MonkeyPatch, epoch_change: str
 ) -> None:
-    settings = load_settings(
-        base_env(db_url=migrated_db.app_dsn, admin_url=migrated_db.owner_dsn), Role.SERVER
-    )
+    env = base_env(db_url=migrated_db.app_dsn, admin_url=migrated_db.owner_dsn)
+    settings = load_settings(env, Role.SERVER)
     calls: list[tuple[bytes, bytes]] = []
 
     async def body(db: Database) -> None:
+        flip = False
+        await initialize_source_epoch(db, settings.master_key)
         tenant = await new_tenant(db)
         user = await new_member(db, tenant, identity="owner")
         principal = await resolve_session(db, user.token)
@@ -54,6 +62,7 @@ def test_full_durable_http_backend_synthetic(
             await tx.execute("UPDATE df.org_snapshots SET synced_at=clock_timestamp()")
 
         async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            nonlocal flip
             try:
                 hdr = await reader.readuntil(b"\r\n\r\n")
                 length = 0
@@ -62,6 +71,11 @@ def test_full_durable_http_backend_synthetic(
                         length = int(line.split(b":", 1)[1])
                 payload = await reader.readexactly(length) if length else b""
                 calls.append((hdr, payload))
+                if flip and epoch_change == "after-dispatch" and hdr.startswith(b"POST /send"):
+                    # The synthetic remote has accepted the mutation before
+                    # the state changes, then returns explicit success.
+                    flip = False
+                    await _transition(migrated_db, "rewrapping", 2, 1, 4)
                 data = b'[{"id":1}]' if b"/read " in hdr else b'{"ok":true}'
                 writer.write(
                     b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
@@ -78,7 +92,11 @@ def test_full_durable_http_backend_synthetic(
         async with server:
 
             async def pin(policy: EgressPolicy, host: str, requested: int) -> PinnedTarget:
+                nonlocal flip
                 assert host == "fixture.test" and requested == port
+                if flip and epoch_change == "before-dispatch":
+                    flip = False
+                    await _transition(migrated_db, "rewrapping", 2, 1, 4)
                 return PinnedTarget(host, ipaddress.ip_address("127.0.0.1"), requested)
 
             monkeypatch.setattr(file_http_source, "pin_target", pin)
@@ -170,6 +188,104 @@ def test_full_durable_http_backend_synthetic(
             assert len(calls) == 4
             async with db.in_tenant(tenant) as tx:
                 assert await finish(tx, job, "done", result=result)
+            if epoch_change:
+                # Both payloads really remain sealed using legacy K1 until
+                # operator rewrap. No test writes plaintext into the DB.
+                racing = await service.propose(caller, action, {"order": "race"})
+                pending = await service.propose(caller, action, {"order": "pending"})
+                async with db.in_tenant(tenant) as tx:
+                    assert (
+                        await tx.fetchval(
+                            "SELECT kek_id FROM df.sealed_secrets WHERE owner_id=$1 "
+                            "AND owner_kind='action_params'",
+                            pending.id,
+                        )
+                        == 1
+                    )
+                next_master = Secret(random_key())
+                await _prepared(migrated_db, settings.master_key, next_master)
+                fresh_settings = load_settings(
+                    env
+                    | {
+                        "DF_MASTER_KEY": next_master.reveal(),
+                        "DF_MASTER_KEY_PREVIOUS": settings.master_key.reveal(),
+                    },
+                    Role.SERVER,
+                )
+                next_service = Actions(
+                    db,
+                    next_master,
+                    ProductionBackend(db, fresh_settings),
+                    previous=settings.master_key,
+                )
+                before = len(calls)
+                # A standby configured with the future key can authenticate
+                # the previous key but does not have current write authority.
+                with pytest.raises(ActionFailure, match="action_execution_failed"):
+                    await next_service.propose(caller, action, {"order": "standby"})
+                with pytest.raises(ActionFailure, match="action_execution_failed"):
+                    await next_service.confirm(caller, pending.id, confirm_irreversible=True)
+                assert len(calls) == before
+                await service.confirm(caller, racing.id, confirm_irreversible=True)
+                racing_job = await claim(db, ("action_execute",), 2, "fixture-http-worker")
+                assert racing_job and racing_job.target_id == racing.id
+                flip = True
+                actual = await handler.handler(JobContext(db, racing_job, SYSTEM_CLOCK))
+                assert not flip
+                if epoch_change == "before-dispatch":
+                    assert actual == {"status": "failed"} and len(calls) == before
+                    assert (await service.status(tenant, racing.id)).code == "permission_denied"
+                else:
+                    assert actual == {"status": "succeeded"} and len(calls) == before + 1
+                    assert calls[-1][0].startswith(b"POST /send")
+                    assert json.loads(calls[-1][1]) == {"order": "race"}
+                before = len(calls)
+                assert await handler.handler(JobContext(db, racing_job, SYSTEM_CLOCK)) == actual
+                assert len(calls) == before
+                async with db.in_tenant(tenant) as tx:
+                    assert await finish(tx, racing_job, "done", result=actual)
+
+                with pytest.raises(ActionFailure, match="action_execution_failed"):
+                    await service.propose(caller, action, {"order": "old-node"})
+                with pytest.raises(ActionFailure, match="action_execution_failed"):
+                    await service.confirm(caller, pending.id, confirm_irreversible=True)
+                assert len(calls) == before
+                assert (
+                    await next_service.confirm(caller, pending.id, confirm_irreversible=True)
+                ).status == "running"
+                pending_job = await claim(db, ("action_execute",), 2, "fixture-http-worker")
+                assert pending_job and pending_job.target_id == pending.id
+                # Actual old worker cannot get to the durable starting marker.
+                with pytest.raises(ActionFailure, match="action_execution_failed"):
+                    await handler.handler(JobContext(db, pending_job, SYSTEM_CLOCK))
+                assert len(calls) == before
+                async with db.in_tenant(tenant) as tx:
+                    assert (
+                        await tx.fetchval(
+                            "SELECT started_at FROM df.action_runs WHERE id=$1", pending.id
+                        )
+                        is None
+                    )
+                new_handler = build_registry(fresh_settings, db=db).get("action_execute")
+                assert new_handler
+                result = await new_handler.handler(JobContext(db, pending_job, SYSTEM_CLOCK))
+                assert result == {"status": "succeeded"} and len(calls) == before + 1
+                assert b"Bearer fixture-token" in calls[-1][0]
+                assert json.loads(calls[-1][1]) == {"order": "pending"}
+                async with db.in_tenant(tenant) as tx:
+                    assert await finish(tx, pending_job, "done", result=result)
+                fresh = await next_service.propose(caller, action, {"order": "fresh"})
+                async with db.in_tenant(tenant) as tx:
+                    assert (
+                        await tx.fetchval(
+                            "SELECT kek_id FROM df.sealed_secrets WHERE owner_id=$1 "
+                            "AND owner_kind='action_params'",
+                            fresh.id,
+                        )
+                        == 2
+                    )
+                assert (await next_service.cancel(caller, fresh.id)).status == "canceled"
+                return
             # The actual registered page router, real cookie/session and RLS.
             app = create_app(settings, db, StaticReadiness(), routers=[router])
             headers = {

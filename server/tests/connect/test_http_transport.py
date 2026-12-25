@@ -21,6 +21,7 @@ from datafoundation.connect.http.credentials import seal_slots, unseal_slots
 from datafoundation.connect.http.transport import HttpFailure, Limits, request_json
 from datafoundation.store.sealing import DecryptError
 from tests.support.env import random_key
+from tests.support.source_epoch import synthetic_ring
 
 
 @pytest.mark.security
@@ -147,10 +148,13 @@ def test_url_reject_ambiguous_authority() -> None:
 def test_http_credentials_bound_to_tenant_source_version() -> None:
     master = Secret(random_key())
     tenant, source = uuid4(), uuid4()
-    encrypted = seal_slots(master, tenant, source, 1, {"token": Secret("not-a-real-token")})
+    encrypted = seal_slots(
+        synthetic_ring(master), tenant, source, 1, {"token": Secret("not-a-real-token")}
+    )
     assert (
-        unseal_slots(master, tenant, source, 1, encrypted)["token"].reveal() == "not-a-real-token"
+        unseal_slots(synthetic_ring(master), tenant, source, 1, encrypted)["token"].reveal()
+        == "not-a-real-token"
     )
     for t, s, v in ((uuid4(), source, 1), (tenant, uuid4(), 1), (tenant, source, 2)):
         with pytest.raises(DecryptError):
-            unseal_slots(master, t, s, v, encrypted)
+            unseal_slots(synthetic_ring(master), t, s, v, encrypted)

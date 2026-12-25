@@ -24,6 +24,7 @@ from datafoundation.policy.decision import PolicyError
 from datafoundation.store import Database, Tx
 from datafoundation.tenancy.principal import Principal
 from tests.support.env import base_env
+from tests.support.source_epoch import legacy_epoch_rows, synthetic_ring
 
 TENANT, USER, SOURCE, DATASET = (UUID(int=i) for i in range(1, 5))
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
@@ -79,7 +80,9 @@ class Memory:
             "connectivity_config_version": 1,
             "max_concurrency": 2,
         }
-        item = seal_slots(SETTINGS.master_key, TENANT, SOURCE, 1, {"token": Secret("sample")})
+        item = seal_slots(
+            synthetic_ring(SETTINGS.master_key), TENANT, SOURCE, 1, {"token": Secret("sample")}
+        )
         self.sealed: dict[str, Any] | None = {
             k: getattr(item, k)
             for k in ("kek_id", "wrapped_dek", "dek_nonce", "nonce", "ciphertext")
@@ -128,6 +131,8 @@ class Memory:
 
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
         self.calls.append((sql, args))
+        if "FROM df.key_epoch_state" in sql:
+            return legacy_epoch_rows(SETTINGS.master_key)
         if "FROM df.datasets" in sql:
             if self.existing is None:
                 return []
@@ -269,7 +274,9 @@ async def test_registry_creation_and_credential_errors(svc: tuple[FileHttpSource
     tx.sealed = None
     with pytest.raises(SourceConflict, match="credential_missing"):
         await _load_slots(cast(Tx, tx), TENANT, SOURCE, 1, SETTINGS.master_key, CONFIG)
-    sealed = seal_slots(SETTINGS.master_key, TENANT, SOURCE, 2, {"token": Secret("sample")})
+    sealed = seal_slots(
+        synthetic_ring(SETTINGS.master_key), TENANT, SOURCE, 2, {"token": Secret("sample")}
+    )
     tx.sealed = {
         k: getattr(sealed, k) for k in ("kek_id", "wrapped_dek", "dek_nonce", "nonce", "ciphertext")
     }

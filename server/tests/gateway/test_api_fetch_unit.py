@@ -201,6 +201,9 @@ class FakeReader:
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         pass
 
+    def matches_credentials(self, slots: dict[str, Any]) -> bool:
+        return slots == {}
+
     async def read(self, *args: Any, **kwargs: Any) -> ReadResult:
         if self.failure:
             raise self.failure
@@ -220,7 +223,7 @@ def service(monkeypatch: pytest.MonkeyPatch) -> tuple[ApiFetch, Tx]:
     async def policy(*args: Any) -> EgressPolicy:
         return PLAN.policy
 
-    async def slots(*args: Any) -> dict[str, Any]:
+    async def slots(*args: Any, **kwargs: Any) -> dict[str, Any]:
         return {}
 
     async def audit(_tx: Any, record: Any) -> None:
@@ -292,6 +295,8 @@ async def test_actual_plan_validation(service: tuple[ApiFetch, Tx]) -> None:
         (HttpFailure("timeout"), "upstream_timeout"),
         (HttpFailure("dns_failed"), "source_unreachable"),
         (HttpFailure("upstream_error"), "http_upstream_error"),
+        # Remote HTTP 403 remains an upstream failure, not a local authorization refusal.
+        (HttpFailure("permission_denied"), "http_upstream_error"),
         (SpecFailure("/x"), "api_params_invalid"),
         (TimeoutError(), "upstream_timeout"),
         (EngineUnavailable("bad"), "permission_denied"),

@@ -15,12 +15,13 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from datafoundation.bridge.client import ZensClient
 from datafoundation.bridge.jwks_store import PersistentJWKS
 from datafoundation.bridge.manifest import SCOPES, manifest
+from datafoundation.bridge.paired_auth import _unseal
 from datafoundation.bridge.pairing import PairingError, sync_manifest
 from datafoundation.bridge.tokens import JWKSCache, Unauthorized
-from datafoundation.config import Role, load_settings
+from datafoundation.config import Settings
 from datafoundation.store import Database
+from tests.bridge.test_bridge_edges import legacy_test_ring, paired_rows
 from tests.bridge.test_pairing_runtime import RecordingMeta
-from tests.support.env import base_env
 
 pytestmark = pytest.mark.security
 
@@ -31,11 +32,15 @@ class ReplicaDb(RecordingMeta):
         rows: list[Any] | None = None,
         values: list[Any] | None = None,
         fetched: list[Any] | None = None,
+        *,
+        epoch_settings: Settings | None = None,
     ) -> None:
-        super().__init__(rows, values)
+        super().__init__(rows, values, epoch_settings=epoch_settings)
         self.fetched = list(fetched or [])
 
     async def fetch(self, sql: str, *args: Any) -> list[Any]:
+        if "FROM df.key_epoch_state" in sql:
+            return await super().fetch(sql, *args)
         self.calls.append(("fetch", sql, *args))
         return self.fetched
 
@@ -113,7 +118,8 @@ async def test_jwks_rejects_stale_pair_and_bad_authoritative_kid() -> None:
 
 @pytest.mark.asyncio
 async def test_manifest_update_matches_config_and_not_remote_override() -> None:
-    settings = load_settings(base_env(), Role.SERVER)
+    settings, _, stored = paired_rows()
+    credential = _unseal(await legacy_test_ring(settings), stored)
     doc = manifest(settings)
     client_id = uuid4()
     row = {
@@ -138,24 +144,33 @@ async def test_manifest_update_matches_config_and_not_remote_override() -> None:
 
     client = ZensClient(settings.zens_url, transport=httpx.MockTransport(respond))
     fake = ReplicaDb(
-        rows=[row, row | {"manifest": doc}, row | {"base_url": "https://bad.test"}, row]
+        rows=[
+            row,
+            stored,
+            stored,
+            row | {"manifest": doc},
+            row | {"base_url": "https://bad.test"},
+            row,
+            stored,
+        ],
+        epoch_settings=settings,
     )
     try:
         assert await sync_manifest(
-            cast(Database, fake), settings, client, (str(client_id), "synthetic")
+            cast(Database, fake), settings, client, (str(client_id), credential)
         )
         assert requests == [{"manifest": doc}]
         assert not await sync_manifest(
-            cast(Database, fake), settings, client, (str(client_id), "synthetic")
+            cast(Database, fake), settings, client, (str(client_id), credential)
         )
         with pytest.raises(PairingError):
             await sync_manifest(
-                cast(Database, fake), settings, client, (str(client_id), "synthetic")
+                cast(Database, fake), settings, client, (str(client_id), credential)
             )
         response["protocol_version"] = "2.0"
         with pytest.raises(PairingError):
             await sync_manifest(
-                cast(Database, fake), settings, client, (str(client_id), "synthetic")
+                cast(Database, fake), settings, client, (str(client_id), credential)
             )
         assert len(requests) == 2
     finally:

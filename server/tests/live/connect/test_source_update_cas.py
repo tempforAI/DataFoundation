@@ -17,6 +17,7 @@ from datafoundation.tenancy.principal import resolve_session
 from tests.live.connect.test_postgres_probe import target  # noqa: F401
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
+from tests.support.source_epoch import initialize_source_epoch
 from tests.support.tenants import new_member, new_tenant
 
 pytestmark = pytest.mark.live
@@ -34,6 +35,7 @@ def test_source_update_stale_metadata_stamp_does_not_overwrite(
     master = Secret(base64.b64encode(bytes(range(32))).decode())
 
     async def body(db: Database) -> None:
+        await initialize_source_epoch(db, master)
         tenant = await new_tenant(db)
         owner = await new_member(db, tenant, identity="owner")
         async with db.in_tenant(tenant) as tx:

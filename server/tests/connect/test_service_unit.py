@@ -22,6 +22,7 @@ from datafoundation.connect.source import DatabaseSource, PostgresConfig
 from datafoundation.policy.decision import PolicyError
 from datafoundation.store import Database
 from datafoundation.tenancy.principal import Principal
+from tests.support.source_epoch import legacy_epoch_rows
 
 TENANT, USER, SOURCE = UUID(int=1), UUID(int=2), UUID(int=3)
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
@@ -128,6 +129,8 @@ class MemoryTx:
 
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
         self.calls.append(sql)
+        if "FROM df.key_epoch_state" in sql:
+            return legacy_epoch_rows(MASTER)
         if "UNION ALL" in sql:
             return [{"kind": "dataset", "id": UUID(int=99)}] if self.dependency else []
         if "lifecycle='enabled'" in sql:
@@ -171,7 +174,7 @@ def harness(
         if state["dns"]:
             raise EgressDenied(state["dns"], "synthetic")
 
-    async def create(*args: Any) -> UUID:
+    async def create(*args: Any, **kwargs: Any) -> UUID:
         calls.append("create")
         return SOURCE
 
@@ -179,7 +182,7 @@ def harness(
         assert tx.row is not None
         return CredentialStatus(not tx.missing_credential, NOW, tx.row["credential_version"])
 
-    async def load(*args: Any) -> Secret:
+    async def load(*args: Any, **kwargs: Any) -> Secret:
         return Secret("synthetic")
 
     async def probe(*args: Any, **kwargs: Any) -> ProbeResult:

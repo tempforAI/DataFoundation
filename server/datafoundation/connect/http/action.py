@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -44,11 +45,13 @@ class HttpAction:
         policy: EgressPolicy,
         *,
         ca_pem: str | None = None,
+        authorize: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self.reader = Reader(spec, slots, policy, ca_pem=ca_pem)
         self.spec = self.reader._spec
         self.policy = policy
         self.ca_pem = ca_pem
+        self.authorize = authorize
 
     def _endpoint(self, key: str) -> dict[str, Any]:
         for item in self.spec.get("write_endpoints", []):
@@ -101,8 +104,12 @@ class HttpAction:
             limits = self._limits(endpoint)
             try:
                 async with asyncio.timeout(limits.total_seconds):
-                    auth = await self.reader._auth(headers, query, limits, force=False)
+                    auth = await self.reader._auth(
+                        headers, query, limits, force=False, authorize=self.authorize
+                    )
                     await self.reader._rate_limit()
+                    if self.authorize is not None:
+                        await self.authorize()
                     result = await request_json(
                         self.policy,
                         "GET",
@@ -111,6 +118,7 @@ class HttpAction:
                         limits=limits,
                         auth_query=auth,
                         ca_pem=self.ca_pem,
+                        authorize=self.authorize,
                     )
             except (HttpFailure, TimeoutError):
                 raise ActionFailure("action_target_not_found") from None
@@ -146,7 +154,9 @@ class HttpAction:
         # Auth exchange precedes the mutation and may fail without dispatch.
         try:
             async with asyncio.timeout(limits.total_seconds):
-                auth = await self.reader._auth(headers, query, limits, force=False)
+                auth = await self.reader._auth(
+                    headers, query, limits, force=False, authorize=self.authorize
+                )
         except (HttpFailure, TimeoutError):
             return HttpOutcome("failed", "action_execution_failed")
         try:
@@ -155,6 +165,8 @@ class HttpAction:
                 for i in range(attempts):
                     try:
                         await self.reader._rate_limit()
+                        if self.authorize is not None:
+                            await self.authorize()
                         result = await request_json(
                             self.policy,
                             endpoint["method"],
@@ -164,6 +176,7 @@ class HttpAction:
                             limits=limits,
                             auth_query=auth,
                             ca_pem=self.ca_pem,
+                            authorize=self.authorize,
                         )
                     except HttpFailure as exc:
                         if exc.category in ("connect_failed", "dns_failed"):

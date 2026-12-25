@@ -31,6 +31,7 @@ from tests.support.apptest import StaticReadiness
 from tests.support.env import base_env
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
+from tests.support.source_epoch import initialize_source_epoch
 from tests.support.tenants import new_member, new_tenant
 
 pytest_plugins = ["tests.live.connect.test_postgres_probe"]
@@ -52,6 +53,7 @@ def test_actual_dependency_checked_metadata_retirement(
     )
 
     async def body(db: Database) -> None:
+        await initialize_source_epoch(db, settings.master_key)
         native = await asyncpg.connect(live_dsn("pg16"), database=config.database)
         try:
             await native.execute(
@@ -239,6 +241,20 @@ def test_actual_dependency_checked_metadata_retirement(
                 assert (
                     "manage" in device_view["my_actions"] and "retire" in device_view["my_actions"]
                 )
+                # The exact FK allowlist must remain fail-closed for an
+                # unexpected empty reference table, not only actual rows.
+                await migrated_db.super_execute(
+                    "CREATE TABLE df.retirement_unknown_probe(tenant_id uuid,dataset_id uuid,"
+                    "FOREIGN KEY(tenant_id,dataset_id) REFERENCES df.datasets(tenant_id,id))"
+                )
+                try:
+                    unknown = await retire(stamp(device_view), mgr, device_url)
+                    assert unknown.status_code == 409
+                    assert unknown.json()["error"]["details"] == [
+                        {"kind": "dependency", "id": None, "name": None, "effect": "blocked"}
+                    ]
+                finally:
+                    await migrated_db.super_execute("DROP TABLE df.retirement_unknown_probe")
                 deleted = await retire(stamp(device_view), mgr, device_url)
                 assert deleted.status_code == 204, deleted.text
                 assert (
@@ -438,6 +454,131 @@ def test_actual_dependency_checked_metadata_retirement(
                 assert (
                     await api.get(f"/api/v1/datasets/{fresh['id']}", headers=limited)
                 ).status_code == 404
+
+                # Durable initial-sync registration intent is itself a
+                # dependency after 0021, even if the sync definition's source
+                # later changes. An attempted target can be an already present
+                # ID after an interrupted/partial registration: never retire it.
+                fresh_id = UUID(fresh["id"])
+                target_id = UUID((await register(objects["devices"]))["id"])
+                journal_id, sync_id, run_id = uuid4(), uuid4(), uuid4()
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        """INSERT INTO df.syncs(id,tenant_id,name,source_dataset_id,
+                           target_name,mode,schedule,owner_id)
+                           VALUES($1,$2,'private journal fixture',$3,'journal_target','full',
+                                  '{"type":"manual"}',$4)""",
+                        sync_id,
+                        tenant,
+                        fresh_id,
+                        owner.user_id,
+                    )
+                    sync_job = await enqueue(
+                        tx,
+                        tenant_id=tenant,
+                        kind="sync_run",
+                        target_id=sync_id,
+                        idempotency_key=f"journal-fixture:{run_id}",
+                        payload={"run_id": str(run_id)},
+                        requested_by=owner.user_id,
+                    )
+                    assert sync_job is not None
+                    await tx.execute(
+                        """INSERT INTO df.sync_runs(id,tenant_id,sync_id,trigger,status,mode,job_id)
+                           VALUES($1,$2,$3,'manual','running','full',$4)""",
+                        run_id,
+                        tenant,
+                        sync_id,
+                        sync_job,
+                    )
+                claimed = await claim(db, ("sync_run",), 2, "journal-fixture")
+                assert claimed is not None and claimed.id == sync_job
+                async with db.in_tenant(tenant) as tx:
+                    # Real durable row with real sync/run/job references;
+                    # no native write or source success is simulated.
+                    await tx.execute(
+                        """INSERT INTO df.sync_initial_attempts(
+                           id,tenant_id,sync_id,run_id,job_id,job_attempt,owner_id,
+                           source_dataset_id,target_dataset_id,target_name,sync_updated_at,
+                           dataset_updated_at,definition_sha256,source_generation_sha256,
+                           source_config_version,policy_version,org_authz_version,
+                           epoch_generation,epoch_active,input_rows,retained_bytes)
+                           SELECT $1,$2,s.id,$3,$4,$5,$6,d.id,$7,s.target_name,s.updated_at,
+                                  d.updated_at,$8,$9,1,t.policy_version,t.org_authz_version,1,1,0,0
+                             FROM df.syncs s JOIN df.datasets d ON d.id=s.source_dataset_id
+                             JOIN df.tenants t ON t.id=s.tenant_id WHERE s.id=$10""",
+                        journal_id,
+                        tenant,
+                        run_id,
+                        sync_job,
+                        claimed.attempts,
+                        owner.user_id,
+                        target_id,
+                        "a" * 64,
+                        "b" * 64,
+                        sync_id,
+                    )
+                    assert await finish(tx, claimed, "canceled")
+                    await tx.execute(
+                        "UPDATE df.sync_runs SET status='canceled' WHERE id=$1", run_id
+                    )
+                    for dataset_id in (fresh_id, target_id):
+                        await tx.execute(
+                            """INSERT INTO df.grants(tenant_id,subject_type,subject_ref,
+                                resource_type,resource_ref,actions,column_default)
+                               VALUES($1,'member',$2,'dataset',$3,ARRAY['discover','manage'],
+                                      'visible')""",
+                            tenant,
+                            str(manager.user_id),
+                            str(dataset_id),
+                        )
+                    await tx.execute("UPDATE df.tenants SET policy_version=policy_version+1")
+
+                async def journal_blocks(id_: UUID) -> None:
+                    path = f"/api/v1/datasets/{id_}"
+                    response = await retire(stamp(await current(path, mgr)), mgr, path)
+                    assert response.status_code == 409, response.text
+                    assert response.json()["error"]["details"] == [
+                        {"kind": "dependency", "id": None, "name": None, "effect": "blocked"}
+                    ]
+                    for private in (journal_id, sync_id, run_id, sync_job):
+                        assert str(private) not in response.text
+                    assert "private journal fixture" not in response.text
+                    assert "journal_target" not in response.text
+                    assert "a" * 64 not in response.text and "b" * 64 not in response.text
+
+                # No df.syncs target FK or active job references this target.
+                await journal_blocks(target_id)
+                async with db.in_tenant(tenant) as tx:
+                    # Simulate a later configuration edit. The immutable
+                    # initial-attempt source still blocks the prior source.
+                    await tx.execute(
+                        "UPDATE df.syncs SET source_dataset_id=$2 WHERE id=$1", sync_id, target_id
+                    )
+                await journal_blocks(fresh_id)
+                async with db.in_tenant(tenant) as tx:
+                    kept = await tx.fetchrow(
+                        """SELECT source_dataset_id,target_dataset_id FROM df.sync_initial_attempts
+                           WHERE id=$1""",
+                        journal_id,
+                    )
+                    assert kept is not None
+                    assert (kept["source_dataset_id"], kept["target_dataset_id"]) == (
+                        fresh_id,
+                        target_id,
+                    )
+                    assert (
+                        await tx.fetchval(
+                            "SELECT count(*) FROM df.datasets WHERE id=ANY($1::uuid[])",
+                            [fresh_id, target_id],
+                        )
+                        == 2
+                    )
+                assert (
+                    await native.fetchval("SELECT name FROM public.devices WHERE id=1")
+                    == "preserved"
+                )
+                assert await native.fetchval("SELECT amount FROM public.orders WHERE id=1") == 999
         finally:
             await native.close()
 

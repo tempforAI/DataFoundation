@@ -16,7 +16,7 @@ from datafoundation.bridge.client import ZensClient
 from datafoundation.bridge.paired_sso import PairedSso, _unseal
 from datafoundation.config import Role, load_settings
 from datafoundation.store import Database
-from tests.bridge.test_bridge_edges import paired_rows
+from tests.bridge.test_bridge_edges import legacy_test_ring, paired_rows
 from tests.bridge.test_jwks_manifest_store import ReplicaDb
 from tests.bridge.test_pairing_runtime import paired_fixture
 from tests.bridge.test_sso_flow import Setup
@@ -37,7 +37,7 @@ async def test_rotate_sealed_only_and_no_duplicate_remote_exchange(
     monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
     settings, row, key = paired_rows()
-    old_secret = _unseal(settings, key)
+    old_secret = _unseal(await legacy_test_ring(settings), key)
     row["client_id"] = uuid4()
     new_secret = "zcs_" + secrets.token_urlsafe(32)
     expiry = datetime.now(UTC) + timedelta(minutes=59)
@@ -66,7 +66,7 @@ async def test_rotate_sealed_only_and_no_duplicate_remote_exchange(
     monkeypatch.setattr(pairing_admin, "load_paired_sso", load)
     if mode == "changed":
         row["client_id"] = uuid4()
-    fake = AdminDb(rows=[row, key])
+    fake = AdminDb(rows=[row, key], epoch_settings=settings)
     try:
         if mode == "success":
             assert (
@@ -102,7 +102,10 @@ async def test_admin_reset_preserves_business_and_idempotent(
 
     monkeypatch.setattr(pairing_admin, "suspend_tenant", suspend)
     fake = AdminDb(
-        rows=[{"state": "paired"}], values=[1], fetched=[{"id": tenant, "status": "active"}]
+        rows=[{"state": "paired"}],
+        values=[1],
+        fetched=[{"id": tenant, "status": "active"}],
+        epoch_settings=settings,
     )
     result = await pairing_admin.reset_pairing(cast(Database, fake), settings)
     assert result.changed and result.tenants_suspended == 1

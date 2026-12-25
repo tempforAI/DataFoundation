@@ -24,6 +24,7 @@ from datafoundation.connect.repository import (
 from datafoundation.connect.source import DatabaseSource, PostgresConfig
 from datafoundation.store.db import Tx
 from datafoundation.store.sealing import DecryptError
+from tests.support.source_epoch import legacy_epoch_rows
 
 TENANT = UUID(int=1)
 OWNER = UUID(int=2)
@@ -46,6 +47,11 @@ class Recorder:
         self.calls.append((" ".join(sql.split()), args))
         return "OK"
 
+    async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+        self.calls.append((" ".join(sql.split()), args))
+        assert "FROM df.key_epoch_state" in sql
+        return legacy_epoch_rows(MASTER)
+
     async def fetchrow(self, sql: str, *args: Any) -> dict[str, Any] | None:
         self.calls.append((" ".join(sql.split()), args))
         return self.result
@@ -59,13 +65,14 @@ async def test_create_sql_contains_no_clear_password_and_sealed_identity() -> No
     source = await create_database_source(
         Tx(driver), TENANT, OWNER, SPEC, MASTER, Secret("private-synthetic")
     )
-    assert len(driver.calls) == 2
-    insert, args = driver.calls[0]
+    assert len(driver.calls) == 3
+    assert "FROM df.key_epoch_state" in driver.calls[0][0]
+    insert, args = driver.calls[1]
     assert "INSERT INTO df.sources" in insert
     assert args[:3] == (source, TENANT, SPEC.key)
     assert "private-synthetic" not in repr(args)
     assert args[-1] == 1 and args[-2] == OWNER
-    sql, args = driver.calls[1]
+    sql, args = driver.calls[2]
     assert "ON CONFLICT (tenant_id, owner_kind, owner_id)" in sql
     assert args[:3] == (TENANT, source, 1)
     assert b"private-synthetic" not in args[-1]
@@ -74,8 +81,9 @@ async def test_create_sql_contains_no_clear_password_and_sealed_identity() -> No
     )
     result = await load_password(Tx(driver), TENANT, source, 1, MASTER)
     assert result.reveal() == "private-synthetic"
-    assert driver.calls[-1][1] == (TENANT, source, 1)
-    assert "c.tenant_id=s.tenant_id" in driver.calls[-1][0]
+    assert driver.calls[-2][1] == (TENANT, source, 1)
+    assert "c.tenant_id=s.tenant_id" in driver.calls[-2][0]
+    assert "FROM df.key_epoch_state" in driver.calls[-1][0]
     with pytest.raises(DecryptError):
         await load_password(Tx(driver), UUID(int=9), source, 1, MASTER)
     driver.calls.clear()
@@ -103,9 +111,10 @@ async def test_replace_sql_uses_locked_cas_erases_ciphertext_and_invalidates_con
     driver.result = {"config_version": 1, "credential_version": 1, "lifecycle": "disabled"}
     driver.calls.clear()
     assert await replace_password(Tx(driver), TENANT, SOURCE, 1, MASTER, Secret("replacement")) == 2
-    assert driver.calls[1][1][:3] == (TENANT, SOURCE, 2)
-    assert "config_version=config_version+1" in driver.calls[2][0]
-    assert driver.calls[2][1] == (TENANT, SOURCE, 2)
+    assert "FROM df.key_epoch_state" in driver.calls[1][0]
+    assert driver.calls[2][1][:3] == (TENANT, SOURCE, 2)
+    assert "config_version=config_version+1" in driver.calls[3][0]
+    assert driver.calls[3][1] == (TENANT, SOURCE, 2)
     driver.result = {"config_version": 2, "credential_version": 2, "lifecycle": "disabled"}
     driver.calls.clear()
     assert await replace_password(Tx(driver), TENANT, SOURCE, 2, MASTER, None) == 3

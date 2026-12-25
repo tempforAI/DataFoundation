@@ -97,6 +97,7 @@ DF_BACKUP_KEY=请运行 scripts/init-env.sh 生成
 # DF_WORKER_THREADS=2
 # DF_WORKER_TASK_MEMORY=512MiB
 # DF_TENANT_MAX_RUNNING_JOBS=2
+# cron 最小间隔由 df-server 与 df-worker 共用，worker 在执行前复核。
 # DF_SCHEDULE_MIN_INTERVAL_SECONDS=60
 
 # ---------- 权限、组织与审计(一般不用改)----------

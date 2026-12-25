@@ -10,6 +10,7 @@ import { Loading, RequestError } from '../../shared/RequestState';
 import { useRequest } from '../../shared/useRequest';
 import { DatasetRefresh } from './DatasetRefresh';
 import { DatasetRetire } from './DatasetRetire';
+import { DatasetLineage } from './DatasetLineage';
 
 type DatasetOut=paths['/api/v1/datasets/{id}']['get']['responses'][200]['content']['application/json'];
 type Column=components['schemas']['CatalogColumn'];
@@ -79,6 +80,7 @@ export function Dataset():ReactElement{
       {manages&&<Space wrap>{canEdit&&<Button onClick={()=>{setError(null);setEdit({basis:ds,label:ds.label,description:ds.description,row_meaning:ds.row_meaning});}}>编辑说明</Button>}<Button loading={busy} onClick={()=>{void catalog();}}>生成编目建议</Button><Link to="/catalog/suggestions">查看建议</Link></Space>}
       <DatasetRefresh key={ds.id} dataset={ds} manages={manages} onChanged={result.retry}/>
       <DatasetRetire key={'retire-'+ds.id} dataset={ds} feature={me.features.includes('df.dataset.manage')} disabled={busy||approval!==null||edit!==null} onRefresh={result.retry} onRetired={()=>{void navigate('/catalog',{replace:true});}}/>
+      {me.features.includes('df.catalog.view')&&<DatasetLineage key={'lineage-'+ds.id} dataset={ds.id} sourceLink={me.features.includes('df.source.manage')}/>}
       <Table<Column> size="small" rowKey="id" dataSource={ds.columns} pagination={{pageSize:20}}
         columns={[
           {title:'字段',dataIndex:'name',key:'name'},

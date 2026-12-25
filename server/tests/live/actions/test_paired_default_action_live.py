@@ -28,6 +28,7 @@ from datafoundation.connect.http import transport
 from datafoundation.jobs.queue import claim, finish
 from datafoundation.jobs.registry import JobContext
 from datafoundation.jobs.runtime import build_registry
+from datafoundation.startup import check_master_key
 from datafoundation.store import Database
 from datafoundation.store.sealing import platform_aad, seal
 from datafoundation.tenancy.principal import resolve_session
@@ -59,6 +60,7 @@ def test_actual_paired_composition_signed_callback_and_default_worker(
     calls: list[bytes] = []
 
     async def body(db: Database) -> None:
+        await check_master_key(db, settings)
         # Default loader genuinely fails closed before pairing.
         assert await load_paired_sso(db, settings) is None
         client_id = uuid4()

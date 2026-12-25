@@ -19,6 +19,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from datafoundation.audit.oplog import Actor, record
 from datafoundation.clock import SYSTEM_CLOCK, Clock
 from datafoundation.connect.master_sync.conversion import ConversionContext, OrgResolver
+from datafoundation.connect.master_sync.cron import (
+    CronTicks,
+    active_run,
+    cancel_unclaimed_run,
+    replace_slot,
+)
 from datafoundation.connect.master_sync.execution import ItemOutcome, UpstreamError, execute_plan
 from datafoundation.connect.master_sync.mapping import (
     DeletePolicy,
@@ -234,7 +240,9 @@ def schedule_document(
         expr = validate_cron(
             _string(value["cron"]), min_interval_seconds=min_interval, zone=zone, now=now
         )
-    except (ScheduleError, ZoneInfoNotFoundError, ValueError) as exc:
+    except ScheduleError as exc:
+        raise MappingError(exc.code) from exc
+    except (ZoneInfoNotFoundError, ValueError) as exc:
         raise MappingError("schedule_cron_invalid") from exc
     return {"type": "cron", "cron": expr, "timezone": timezone}
 
@@ -309,6 +317,18 @@ class MasterSyncCoordinator:
         self.managed_targets = managed_targets
         self.admission = admission
         self.clock, self.min_interval = clock, min_interval
+        # Pure metadata collaborator only. No registry or production capability
+        # is activated by constructing this object.
+        self.cron_ticks = CronTicks(self.cron_admit)
+
+    async def cron_admit(self, tx: Tx, tenant: UUID, row: Row, now: datetime) -> None:
+        if self.admission is None:
+            raise MappingError("mapping_invalid")
+        # A saved cadence may no longer satisfy this worker's current deployment limit.
+        schedule_document(_dict(row["schedule"]), now, self.min_interval)
+        spec = parse_spec(row, tenant)
+        owner, features = await _snapshot(tx, tenant, spec.owner_id)
+        await self.admission.check(tx, spec, owner, features, now)
 
     @asynccontextmanager
     async def _target_for_job(self, tenant: UUID) -> AsyncIterator[Target]:
@@ -371,12 +391,22 @@ class MasterSyncCoordinator:
         schedule: Mapping[str, object],
         *,
         update: bool = False,
+        cron_authorized: bool = False,
+        if_updated_at: datetime | None = None,
     ) -> UUID:
-        normalized_schedule = schedule_document(schedule, self.clock.now(), self.min_interval)
+        cron_requested = schedule.get("type") == "cron"
+        if cron_requested and (not cron_authorized or self.admission is None):
+            raise MappingError("schedule_cron_invalid")
         async with self.db.in_tenant(spec.tenant_id) as tx:
             _actor, features = await _snapshot(tx, spec.tenant_id, actor)
             if "df.master_sync.manage" not in features:
                 raise MappingError("permission_denied")
+            if cron_requested and schedule.get("timezone") is None:
+                zone = await tx.fetchval("SELECT timezone FROM df.org_snapshots")
+                if not isinstance(zone, str):
+                    raise MappingError("schedule_cron_invalid")
+                schedule = {**schedule, "timezone": zone}
+        normalized_schedule = schedule_document(schedule, self.clock.now(), self.min_interval)
         if self.targets is None:
             raise MappingError("zens_unavailable")
         target = await self.targets(spec.tenant_id)
@@ -410,13 +440,35 @@ class MasterSyncCoordinator:
                     operator.grants,
                     self.clock.now(),
                 )
+            cron_changed = cron_requested
+            preserve_slot = False
             if update:
                 old = await tx.fetchrow(
-                    "SELECT id,key,owner_id FROM df.master_syncs WHERE id=$1 FOR UPDATE", spec.id
+                    """SELECT id,key,owner_id,enabled,state,schedule,updated_at
+                       FROM df.master_syncs WHERE id=$1 FOR UPDATE""",
+                    spec.id,
                 )
                 if old is None or old["key"] != spec.key:
                     raise MappingError("master_sync_not_found")
-                if await tx.fetchval(
+                previous_schedule = _dict(old["schedule"])
+                cron_changed = cron_requested or previous_schedule.get("type") == "cron"
+                if cron_changed and if_updated_at is None:
+                    raise MappingError("version_conflict")
+                if if_updated_at is not None and old["updated_at"] != if_updated_at:
+                    raise MappingError("version_conflict")
+                if cron_changed:
+                    if not spec.enabled:
+                        await cancel_unclaimed_run(tx, spec.tenant_id, spec.id)
+                    elif await active_run(tx, spec.id):
+                        raise MappingError("master_sync_running")
+                    preserve_slot = (
+                        previous_schedule == normalized_schedule
+                        and bool(old["enabled"])
+                        and old["state"] == "ok"
+                        and spec.enabled
+                        and old["owner_id"] == spec.owner_id
+                    )
+                elif await tx.fetchval(
                     """SELECT EXISTS(SELECT 1 FROM df.master_sync_runs WHERE master_sync_id=$1
                                      AND status IN ('queued','running'))""",
                     spec.id,
@@ -457,6 +509,15 @@ class MasterSyncCoordinator:
                              $12,$13,$14,$15)""",
                     *values,
                 )
+            if cron_changed:
+                await replace_slot(
+                    tx,
+                    spec.tenant_id,
+                    spec.id,
+                    normalized_schedule,
+                    enabled=spec.enabled,
+                    preserve=preserve_slot,
+                )
             await record(
                 tx,
                 tenant_id=spec.tenant_id,
@@ -495,7 +556,10 @@ class MasterSyncCoordinator:
                 spec = parse_spec(row, tenant)
                 owner, owner_features = await _snapshot(tx, tenant, spec.owner_id)
                 await self.admission.check(tx, spec, owner, owner_features, self.clock.now())
-            if await tx.fetchval(
+            if _dict(row["schedule"]).get("type") == "cron":
+                if await active_run(tx, mapping_id):
+                    raise MappingError("master_sync_running")
+            elif await tx.fetchval(
                 """SELECT EXISTS(SELECT 1 FROM df.master_sync_runs WHERE master_sync_id=$1
                                  AND status IN ('queued','running'))""",
                 mapping_id,
@@ -716,9 +780,17 @@ class MasterSyncCoordinator:
             status,
         )
 
-    def register(self, registry: Registry) -> None:
+    def register(self, registry: Registry, *, cron_enabled: bool = False) -> None:
+        async def cron_followup(tx: Tx, ctx: JobContext, status: str) -> None:
+            await self.followup(tx, ctx, status)
+            if ctx.job.target_id is not None:
+                await self.cron_ticks.consume_due(tx, ctx.job.tenant_id, ctx.job.target_id)
+
         registry.register(
-            "master_sync", self.handler, timeout=timedelta(hours=1), followup=self.followup
+            "master_sync",
+            self.handler,
+            timeout=timedelta(hours=1),
+            followup=cron_followup if cron_enabled else self.followup,
         )
 
 

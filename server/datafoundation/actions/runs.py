@@ -16,13 +16,15 @@ from uuid import UUID, uuid4
 
 from datafoundation.audit.oplog import Actor, record
 from datafoundation.config import Secret
+from datafoundation.connect.credentials import CredentialEpoch, credential_ring, epoch_witness
 from datafoundation.jobs.errors import JobFailed, LeaseLost
 from datafoundation.jobs.queue import enqueue
 from datafoundation.jobs.registry import JobContext, Registry
 from datafoundation.policy.decision import PolicyError, decide_resource
 from datafoundation.policy.repository import load_snapshot_tx
 from datafoundation.store import Database, Row, Tx
-from datafoundation.store.sealing import DecryptError, Sealed, seal, unseal
+from datafoundation.store.key_epoch_db import DbKeyring
+from datafoundation.store.sealing import DecryptError, MasterKeyMismatch, Sealed
 
 from .params import ActionFailure, canonical, idem, masked, params_validate, summary
 
@@ -40,6 +42,8 @@ class Caller:
     agent_key: str = ""
     zens_request_id: str = ""
     author_trial: bool = False
+    # Internal dispatch witness, never supplied by a web/callback body.
+    credential_epoch: CredentialEpoch | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -163,12 +167,15 @@ def _aad(tenant: UUID, run: UUID, version: int) -> bytes:
 
 
 async def _seal_params(
-    tx: Tx, master: Secret, tenant: UUID, run: UUID, version: int, params: dict[str, Any]
+    tx: Tx, ring: DbKeyring, tenant: UUID, run: UUID, version: int, params: dict[str, Any]
 ) -> UUID:
     raw = canonical(params).encode()
     if len(raw) > 262128:
         raise ActionFailure("action_params_invalid")
-    stored = seal(master, raw, _aad(tenant, run, version))
+    try:
+        stored = ring.seal_active(raw, _aad(tenant, run, version))
+    except (DecryptError, MasterKeyMismatch):
+        raise ActionFailure("action_execution_failed") from None
     id = await tx.fetchval(
         """INSERT INTO df.sealed_secrets(tenant_id,owner_kind,owner_id,version,kek_id,
             wrapped_dek,dek_nonce,nonce,ciphertext)
@@ -187,7 +194,7 @@ async def _seal_params(
     return id
 
 
-async def _params(tx: Tx, master: Secret, tenant: UUID, row: Row) -> dict[str, Any]:
+async def _params(tx: Tx, ring: DbKeyring, tenant: UUID, row: Row) -> dict[str, Any]:
     stored = await tx.fetchrow(
         """SELECT kek_id,wrapped_dek,dek_nonce,nonce,ciphertext FROM df.sealed_secrets
         WHERE id=$1 AND owner_kind='action_params' AND owner_id=$2 AND version=$3""",
@@ -205,11 +212,11 @@ async def _params(tx: Tx, master: Secret, tenant: UUID, row: Row) -> dict[str, A
         stored["ciphertext"],
     )
     try:
-        value = json.loads(unseal(master, data, _aad(tenant, row["id"], row["action_version"])))
+        value = json.loads(ring.open(data, _aad(tenant, row["id"], row["action_version"])))
         if not isinstance(value, dict):
             raise ValueError
         return value
-    except (DecryptError, ValueError, TypeError):
+    except (DecryptError, MasterKeyMismatch, ValueError, TypeError):
         raise ActionFailure("action_execution_failed") from None
 
 
@@ -268,8 +275,24 @@ def _enabled(action: Row | None, caller: Caller) -> bool:
 
 
 class Actions:
-    def __init__(self, db: Database, master: Secret, backend: Backend) -> None:
+    def __init__(
+        self, db: Database, master: Secret, backend: Backend, *, previous: Secret | None = None
+    ) -> None:
         self.db, self.master, self.backend = db, master, backend
+        self.previous = previous
+
+    async def _ring(self, tx: Tx, expected: CredentialEpoch | None = None) -> DbKeyring:
+        # Every operation that can schedule or perform an effect requires the
+        # current configured key to authenticate the actual active DB epoch.
+        # A previous key can decrypt older declared envelopes, not authorize a
+        # standby process to perform work.
+        try:
+            ring = await credential_ring(tx, self.master, self.previous, for_write=True)
+            if expected is not None and epoch_witness(ring) != expected:
+                raise DecryptError("credential unavailable")
+            return ring
+        except DecryptError:
+            raise ActionFailure("action_execution_failed") from None
 
     async def propose(self, caller: Caller, action_id: UUID, params: dict[str, Any]) -> Run:
         # Lock action/source for serialization. Previews alone are bounded by
@@ -283,6 +306,7 @@ class Actions:
                 raise ActionFailure("action_disabled")
             schema = json.loads(action["params_schema"])
             normalized = params_validate(schema, params, action["max_affected_rows"] or 1000)
+            epoch = epoch_witness(await self._ring(tx))
             key = idem(
                 action_id, action["version"], action["idempotency_key_template"], schema, normalized
             )
@@ -308,7 +332,7 @@ class Actions:
                         raise ActionFailure("action_running")
                     if previous["action_version"] != action["version"]:
                         raise ActionFailure("action_changed")
-                    frozen = await _params(tx, self.master, caller.tenant, previous)
+                    frozen = await _params(tx, await self._ring(tx, epoch), caller.tenant, previous)
                     if frozen.get("source_config_version") != action["source_config_version"]:
                         raise ActionFailure("action_changed")
                     validate_target = getattr(self.backend, "validate_target", None)
@@ -332,7 +356,9 @@ class Actions:
                 )
             try:
                 async with asyncio.timeout(action["timeout_seconds"]):
-                    preview = await self.backend.preview(action, normalized, caller, tx)
+                    preview = await self.backend.preview(
+                        action, normalized, replace(caller, credential_epoch=epoch), tx
+                    )
             except TimeoutError:
                 raise ActionFailure("action_execution_failed") from None
             target = json.loads(action["target"])
@@ -348,7 +374,7 @@ class Actions:
             run = uuid4()
             secret_id = await _seal_params(
                 tx,
-                self.master,
+                await self._ring(tx, epoch),
                 caller.tenant,
                 run,
                 action["version"],
@@ -457,7 +483,9 @@ class Actions:
                 return await _terminal(tx, row, caller, "failed", "source_disabled")
             if caller.channel == "web" and action["irreversible"] and not confirm_irreversible:
                 raise ActionFailure("validation_failed")
-            frozen = await _params(tx, self.master, caller.tenant, row)
+            ring = await self._ring(tx)
+            epoch = epoch_witness(ring)
+            frozen = await _params(tx, ring, caller.tenant, row)
             if frozen.get("source_config_version") != action["source_config_version"]:
                 return await _terminal(tx, row, caller, "failed", "action_changed")
             validate_target = getattr(self.backend, "validate_target", None)
@@ -466,6 +494,7 @@ class Actions:
                     await validate_target(action, caller, tx)
                 except ActionFailure as exc:
                     return await _terminal(tx, row, caller, "failed", exc.code)
+            await self._ring(tx, epoch)
             updated = await tx.fetchrow(
                 """UPDATE df.action_runs SET status='running',confirmed_by=$2,
                     execute_request_id=$3,external_ref=$4 WHERE id=$1
@@ -598,7 +627,9 @@ class Actions:
             if not await _allowed(tx, caller, row["action_id"]) or not _enabled(action, caller):
                 result = await _terminal(tx, row, caller, "failed", "permission_denied")
                 return {"status": result.status}
-            frozen = await _params(tx, self.master, caller.tenant, row)
+            ring = await self._ring(tx)
+            epoch = epoch_witness(ring)
+            frozen = await _params(tx, ring, caller.tenant, row)
             if frozen.get("source_config_version") != action["source_config_version"]:
                 result = await _terminal(tx, row, caller, "failed", "action_changed")
                 return {"status": result.status}
@@ -609,7 +640,9 @@ class Actions:
                 except ActionFailure as exc:
                     result = await _terminal(tx, row, caller, "failed", exc.code)
                     return {"status": result.status}
+            await self._ring(tx, epoch)
             params = frozen["params"]
+            caller = replace(caller, credential_epoch=epoch)
             # Durable before external I/O: after process loss never dispatch again.
             marker = await tx.fetchval(
                 """UPDATE df.action_runs SET started_at=clock_timestamp() WHERE id=$1

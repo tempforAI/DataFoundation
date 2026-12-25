@@ -13,6 +13,7 @@ from datafoundation.bridge.org_snapshot import parse_pages, publish_snapshot
 from datafoundation.bridge.pairing import pair_once, sync_manifest
 from datafoundation.bridge.repository import LoginRepository
 from datafoundation.config import Role, load_settings
+from datafoundation.startup import check_master_key
 from datafoundation.store import Database
 from datafoundation.store.sealing import Sealed, platform_aad, unseal
 from tests.bridge.test_pairing_org import org_page, pair_result
@@ -40,6 +41,7 @@ def test_pairing_and_snapshot_replace_are_persistent(migrated_db: MetaDb) -> Non
 
         client = ZensClient(settings.zens_url, transport=httpx.MockTransport(respond))
         try:
+            await check_master_key(db, settings)
             assert await pair_once(db, settings, client)
             assert not await pair_once(db, settings, client)
             assert requested == 1

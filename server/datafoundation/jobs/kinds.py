@@ -1,7 +1,7 @@
 """任务种类与「谁能认领什么」(08 §2.7、§8.9;05 §2.3 `df_jobs_kind_check`)。
 
 - `ALL_KINDS`:元数据库表约束 `df_jobs_kind_check` 允许的全部种类。
-  期一基线 23 种及0014前向新增 `audit_export_run`;期四 `0017_enterprise.sql` 另加 4 种,
+  期一基线 23 种、0014 前向新增 `audit_export_run`、0017 新增 `master_sync_schedule`;期四另加 4 种,
   届时在这里追加,表约束与本常量由 `tests/jobs` 对拍。
 - `EMBEDDED_KINDS`:档 1 未部署 `df-worker`(`DF_JOBS_EMBEDDED=true`)时,`df-server`
   内嵌执行器**只**认领
@@ -24,6 +24,7 @@ ALL_KINDS: Final[tuple[str, ...]] = (
     "lake_maintenance",
     "sync_key_scan",
     "master_sync",
+    "master_sync_schedule",
     "source_discovery",
     "source_health",
     "file_ingest",

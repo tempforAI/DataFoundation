@@ -4261,6 +4261,118 @@
         "title": "GrantInput",
         "type": "object"
       },
+      "GraphEdge": {
+        "properties": {
+          "from": {
+            "title": "From",
+            "type": "string"
+          },
+          "to": {
+            "title": "To",
+            "type": "string"
+          },
+          "via": {
+            "$ref": "#/components/schemas/GraphVia"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "via"
+        ],
+        "title": "GraphEdge",
+        "type": "object"
+      },
+      "GraphNode": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "source",
+              "dataset"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "name",
+          "label"
+        ],
+        "title": "GraphNode",
+        "type": "object"
+      },
+      "GraphOut": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/GraphEdge"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "hidden_count": {
+            "title": "Hidden Count",
+            "type": "integer"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/GraphNode"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "nodes",
+          "edges",
+          "truncated",
+          "hidden_count"
+        ],
+        "title": "GraphOut",
+        "type": "object"
+      },
+      "GraphVia": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "registration",
+              "upload"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ],
+        "title": "GraphVia",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -5056,6 +5168,36 @@
         "title": "MarkBody",
         "type": "object"
       },
+      "MasterSyncCapabilities": {
+        "properties": {
+          "cron": {
+            "title": "Cron",
+            "type": "boolean"
+          },
+          "manual": {
+            "title": "Manual",
+            "type": "boolean"
+          },
+          "min_interval_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Interval Seconds"
+          }
+        },
+        "required": [
+          "manual",
+          "cron",
+          "min_interval_seconds"
+        ],
+        "title": "MasterSyncCapabilities",
+        "type": "object"
+      },
       "MasterSyncInput": {
         "additionalProperties": false,
         "properties": {
@@ -5305,6 +5447,106 @@
           "updated_at"
         ],
         "title": "MasterSyncOut",
+        "type": "object"
+      },
+      "MasterSyncUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "batch_size": {
+            "default": 500,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Batch Size",
+            "type": "integer"
+          },
+          "delete_policy": {
+            "$ref": "#/components/schemas/DeletePolicyBody"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldBody"
+            },
+            "maxItems": 500,
+            "title": "Fields",
+            "type": "array"
+          },
+          "filter": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Filter",
+            "type": "string"
+          },
+          "identity": {
+            "$ref": "#/components/schemas/IdentityBody"
+          },
+          "if_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "If Updated At"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "name": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "object_type": {
+            "title": "Object Type",
+            "type": "string"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/ScheduleBody"
+          },
+          "source_dataset_id": {
+            "format": "uuid",
+            "title": "Source Dataset Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source_dataset_id",
+          "object_type",
+          "identity",
+          "fields",
+          "schedule"
+        ],
+        "title": "MasterSyncUpdate",
         "type": "object"
       },
       "Me": {
@@ -12253,6 +12495,73 @@
         "summary": "Cancel Job"
       }
     },
+    "/api/v1/lineage/graph": {
+      "get": {
+        "operationId": "graph_api_v1_lineage_graph_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Node",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "default": "both",
+              "enum": [
+                "up",
+                "down",
+                "both"
+              ],
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "depth",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 10,
+              "minimum": 1,
+              "title": "Depth",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Graph"
+      }
+    },
     "/api/v1/master-syncs": {
       "get": {
         "operationId": "master_sync_list_api_v1_master_syncs_get",
@@ -12348,6 +12657,27 @@
         ]
       }
     },
+    "/api/v1/master-syncs/capabilities": {
+      "get": {
+        "operationId": "master_sync_capabilities_api_v1_master_syncs_capabilities_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasterSyncCapabilities"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Master Sync Capabilities",
+        "tags": [
+          "master-sync"
+        ]
+      }
+    },
     "/api/v1/master-syncs/{mapping_id}": {
       "delete": {
         "operationId": "master_sync_delete_api_v1_master_syncs__mapping_id__delete",
@@ -12360,6 +12690,23 @@
               "format": "uuid",
               "title": "Mapping Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "if_updated_at",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If Updated At"
             }
           }
         ],
@@ -12442,7 +12789,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MasterSyncInput"
+                "$ref": "#/components/schemas/MasterSyncUpdate"
               }
             }
           },

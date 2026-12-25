@@ -6,6 +6,7 @@ import asyncio
 import json
 import ssl
 import zlib
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -70,8 +71,14 @@ def origin(url: httpx.URL) -> tuple[str, str, int]:
 class PinnedTransport(httpx.AsyncBaseTransport):
     """New transport per hop prevents cross-host TLS pooling on shared IPs."""
 
-    def __init__(self, policy: EgressPolicy, tls: ssl.SSLContext) -> None:
+    def __init__(
+        self,
+        policy: EgressPolicy,
+        tls: ssl.SSLContext,
+        authorize: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
         self.policy = policy
+        self.authorize = authorize
         self.inner = httpx.AsyncHTTPTransport(
             verify=tls,
             trust_env=False,
@@ -82,6 +89,8 @@ class PinnedTransport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         _, host, port = origin(request.url)
         target = await pin_target(self.policy, host, port)
+        if self.authorize is not None:
+            await self.authorize()
         # httpcore's locked version passes sni_hostname to start_tls, preserving
         # hostname authentication even though the connection address is numeric.
         pinned = request.url.copy_with(host=str(target.ip), port=port)
@@ -186,6 +195,7 @@ async def request_json(
     limits: Limits = Limits(),
     auth_query: frozenset[str] = frozenset(),
     ca_pem: str | None = None,
+    authorize: Callable[[], Awaitable[None]] | None = None,
 ) -> JsonResponse:
     if form is not None and body is not None:
         raise HttpFailure("protocol_error")
@@ -209,7 +219,11 @@ async def request_json(
         async with asyncio.timeout(limits.total_seconds):
             for hop in range(limits.redirects + 1):
                 async with httpx.AsyncClient(
-                    transport=PinnedTransport(policy, tls),
+                    transport=(
+                        PinnedTransport(policy, tls)
+                        if authorize is None
+                        else PinnedTransport(policy, tls, authorize)
+                    ),
                     trust_env=False,
                     follow_redirects=False,
                     timeout=httpx.Timeout(limits.read_seconds, connect=limits.connect_seconds),

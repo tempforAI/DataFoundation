@@ -89,7 +89,7 @@ def test_product_worker_shared_export_budget_heartbeat(
                     raise AssertionError("actual worker heartbeat timed out")
                 assert re.fullmatch(
                     r"[^:]+:\d+:export-audit-catalog-[0-9a-f]{8}"
-                    + (":master-file-v1" if master_enabled else ""),
+                    + (":master-file-v1:master-cron-v1" if master_enabled else ""),
                     marker,
                 )
                 assert (
@@ -97,6 +97,11 @@ def test_product_worker_shared_export_budget_heartbeat(
                     is master_enabled
                 )
                 assert not await master_runtime.master_available(worker.db, settings)
+                assert (
+                    await master_runtime.master_cron_available(worker.db, server_settings)
+                    is master_enabled
+                )
+                assert not await master_runtime.master_cron_available(worker.db, settings)
                 assert beat_file.exists()
                 from datafoundation.ai.runtime import catalog_available
 

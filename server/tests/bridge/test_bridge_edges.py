@@ -18,19 +18,51 @@ from datafoundation.bridge.paths import AUTHORIZE_PAGE, Endpoint
 from datafoundation.bridge.repository import LoginRepository
 from datafoundation.bridge.sso import LoginError, LoginState
 from datafoundation.bridge.tokens import JWKSCache, TokenVerifier, Unauthorized
-from datafoundation.config import Role, load_settings
-from datafoundation.store import Database
-from datafoundation.store.sealing import platform_aad, seal
+from datafoundation.config import Role, Settings, load_settings
+from datafoundation.store import Database, Tx
+from datafoundation.store.key_epoch_db import DbKeyring, load_db_keyring
+from datafoundation.store.sealing import CANARY_NAME, CANARY_PLAINTEXT, platform_aad, seal
 from tests.support.env import base_env
 
 pytestmark = pytest.mark.security
 
 
+def legacy_epoch_rows(settings: Settings) -> list[dict[str, Any]]:
+    observed = seal(settings.master_key, CANARY_PLAINTEXT, platform_aad(CANARY_NAME, 1), 1)
+    return [
+        {
+            "phase": "legacy_unverified",
+            "generation": 1,
+            "active_kek_id": None,
+            "other_kek_id": None,
+            "canary_epoch": 1,
+            "canary_version": 1,
+            "canary_wrapped_dek": observed.wrapped_dek,
+            "canary_dek_nonce": observed.dek_nonce,
+            "canary_nonce": observed.nonce,
+            "canary_ciphertext": observed.ciphertext,
+        }
+    ]
+
+
+async def legacy_test_ring(settings: Settings) -> DbKeyring:
+    return await load_db_keyring(
+        cast(Tx, RecordingDb(epoch_settings=settings)), settings.master_key
+    )
+
+
 class RecordingDb:
-    def __init__(self, rows: list[Any] | None = None, values: list[Any] | None = None) -> None:
+    def __init__(
+        self,
+        rows: list[Any] | None = None,
+        values: list[Any] | None = None,
+        *,
+        epoch_settings: Settings | None = None,
+    ) -> None:
         self.calls: list[tuple[Any, ...]] = []
         self.rows = list(rows or [])
         self.values = list(values or [])
+        self.epoch_rows = legacy_epoch_rows(epoch_settings) if epoch_settings is not None else []
 
     @asynccontextmanager
     async def platform(self) -> AsyncIterator[RecordingDb]:
@@ -52,6 +84,8 @@ class RecordingDb:
 
     async def fetch(self, sql: str, *args: Any) -> list[Any]:
         self.calls.append(("fetch", sql, *args))
+        if "FROM df.key_epoch_state" in sql:
+            return self.epoch_rows
         return []
 
     async def fetchval(self, sql: str, *args: Any) -> Any:
@@ -171,7 +205,7 @@ async def test_paired_loader_fail_closed_default_and_changed_version() -> None:
     for disabled in disabled_rows:
         db = RecordingDb(rows=[disabled])
         assert await load_paired_sso(cast(Database, db), settings) is None
-    db = RecordingDb(rows=[row, key], values=[True, True, False])
+    db = RecordingDb(rows=[row, key], values=[True, True, False], epoch_settings=settings)
 
     def forbidden(_: httpx.Request) -> httpx.Response:
         raise AssertionError("SSO bootstrap must not contact upstream")
@@ -221,7 +255,9 @@ async def test_tampered_paired_bootstrap_is_rejected(mode: str) -> None:
         if mode == "wrong_aad":
             key["version"] = 2
     with pytest.raises(PairedSsoError):
-        await load_paired_sso(cast(Database, RecordingDb(rows=[row, second])), settings)
+        await load_paired_sso(
+            cast(Database, RecordingDb(rows=[row, second], epoch_settings=settings)), settings
+        )
 
 
 @pytest.mark.parametrize("header", ["Thu, 01 Jan 2026 00:01:00 GMT", "invalid"])

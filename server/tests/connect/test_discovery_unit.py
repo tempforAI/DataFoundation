@@ -26,6 +26,7 @@ from datafoundation.jobs.errors import JobFailed, JobNotNeeded, LeaseLost
 from datafoundation.jobs.queue import Job
 from datafoundation.jobs.registry import JobContext, Registry
 from datafoundation.store import Database, Tx
+from tests.support.source_epoch import legacy_epoch_rows
 
 TENANT, SOURCE, BATCH, JOB = (UUID(int=i) for i in range(1, 5))
 CONFIG = PostgresConfig(host="8.8.8.8", database="sales", username="reader", sslmode="require")
@@ -39,6 +40,7 @@ SETTINGS = Settings(
         "DF_DB_ADMIN_URL": Secret("postgresql://test@admin.example:5432/test"),
         "DF_EGRESS_ALLOW": (),
         "DF_MASTER_KEY": Secret(base64.b64encode(bytes(32)).decode()),
+        "DF_MASTER_KEY_PREVIOUS": None,
     },
 )
 
@@ -85,6 +87,8 @@ class MemoryTx:
 
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
         self.calls.append((sql, args))
+        if "FROM df.key_epoch_state" in sql:
+            return legacy_epoch_rows(SETTINGS.master_key)
         if "FROM df.datasets" in sql:
             return []
         if "df.source_objects" in sql:
@@ -211,7 +215,7 @@ async def test_registry_invalid_stale_and_failed_probe_outcomes(
     entry = registry.get("source_discovery")
     assert entry is not None
 
-    async def password(*args: Any) -> Secret:
+    async def password(*args: Any, **kwargs: Any) -> Secret:
         return Secret("synthetic")
 
     async def success(*args: Any) -> Discovery:

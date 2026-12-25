@@ -28,6 +28,7 @@ from tests.support.apptest import StaticReadiness
 from tests.support.env import base_env
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
+from tests.support.source_epoch import initialize_source_epoch
 from tests.support.tenants import new_member, new_tenant
 
 pytest_plugins = ["tests.live.connect.test_postgres_probe"]
@@ -53,6 +54,7 @@ def test_mounted_source_pages_real_connectors(
     settings = Settings(loaded.role, {**loaded.values, "DF_DATA_DIR": str(root)})
 
     async def body(db: Database) -> None:
+        await initialize_source_epoch(db, settings.master_key)
         tenant, foreign = await new_tenant(db), await new_tenant(db)
         owner = await new_member(db, tenant, identity="owner")
         member = await new_member(db, tenant)

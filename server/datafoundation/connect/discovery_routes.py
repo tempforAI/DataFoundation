@@ -38,7 +38,12 @@ async def discover_source(request: Request, id: UUID) -> DiscoveryAccepted:
     principal = current_principal(request)
     settings: Settings = request.app.state.settings
     db: Database = request.app.state.db
-    service = SourceService(db, settings.master_key, policy_from_settings(settings))
+    service = SourceService(
+        db,
+        settings.master_key,
+        policy_from_settings(settings),
+        previous=settings.master_key_previous,
+    )
     try:
         ticket = await service.discover(principal, id, request_id=UUID(request.state.request_id))
     except DiscoveryInProgress as exc:

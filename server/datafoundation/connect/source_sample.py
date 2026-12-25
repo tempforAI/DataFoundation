@@ -23,9 +23,11 @@ from datafoundation.config import Secret, Settings
 from datafoundation.policy.decision import ColumnRule, PolicyError, decide, decide_resource
 from datafoundation.policy.repository import Snapshot
 from datafoundation.store import Database, Tx
+from datafoundation.store.sealing import DecryptError
 from datafoundation.tenancy.principal import Principal
 
 from . import postgres
+from .credentials import read_credential_epoch
 from .direct_generation import binding_identity, invalid_originals, original_discovery
 from .egress import EgressPolicy, Rule, policy_from_settings
 from .native_identity import (
@@ -556,15 +558,30 @@ async def sample_object(
             raise SampleFailure()
         async with db.in_tenant(p.tenant_id) as tx:
             plan = await _plan(tx, p, source, obj, settings)
-            password = await load_password(
-                tx, p.tenant_id, source, plan.credential_version, settings.master_key
-            )
         admission.acquire(p, plan)
         releasable = True
         try:
             async with SOURCE_SLOTS.hold(p.tenant_id, source, plan.concurrency):
                 async with db.in_tenant(p.tenant_id) as tx:
                     if await _plan(tx, p, source, obj, settings) != plan:
+                        raise SampleFailure()
+                    epoch = await read_credential_epoch(
+                        tx, settings.master_key, settings.master_key_previous
+                    )
+                    password = await load_password(
+                        tx,
+                        p.tenant_id,
+                        source,
+                        plan.credential_version,
+                        settings.master_key,
+                        previous=settings.master_key_previous,
+                    )
+                    if (
+                        await read_credential_epoch(
+                            tx, settings.master_key, settings.master_key_previous
+                        )
+                        != epoch
+                    ):
                         raise SampleFailure()
                 result = await _remote_sample(plan, password, limit)
         except SourceBusy:
@@ -576,7 +593,13 @@ async def sample_object(
             if releasable:
                 admission.release(p, plan)
         async with db.in_tenant(p.tenant_id) as tx:
-            if await _plan(tx, p, source, obj, settings) != plan:
+            if (
+                await _plan(tx, p, source, obj, settings) != plan
+                or await read_credential_epoch(
+                    tx, settings.master_key, settings.master_key_previous
+                )
+                != epoch
+            ):
                 raise SampleFailure()
             await _record(
                 tx,
@@ -590,7 +613,7 @@ async def sample_object(
                 result,
             )
         return result
-    except (SampleFailure, SourceConflict, PolicyError) as exc:
+    except (SampleFailure, SourceConflict, PolicyError, DecryptError) as exc:
         code = exc.code if isinstance(exc, SampleFailure) else "source_object_not_found"
         try:
             async with db.in_tenant(p.tenant_id) as tx:

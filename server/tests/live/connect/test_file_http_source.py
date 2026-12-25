@@ -11,11 +11,13 @@ from datafoundation.connect.egress import EgressDenied, EgressPolicy, PinnedTarg
 from datafoundation.connect.file_http_source import FileHttpSources, SourceDefinition, _load_slots
 from datafoundation.connect.http import transport
 from datafoundation.connect.repository import SourceConflict
-from datafoundation.store import Database
+from datafoundation.pipeline.lineage_read import LineageRead, parse_node
+from datafoundation.store import CheckViolation, Database
 from datafoundation.tenancy.principal import resolve_session
 from tests.support.env import base_env
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
+from tests.support.source_epoch import initialize_source_epoch
 from tests.support.tenants import new_member, new_tenant
 
 
@@ -31,6 +33,7 @@ def test_real_http_and_file_source_registry(
     captured: list[bytes] = []
 
     async def body(db: Database) -> None:
+        await initialize_source_epoch(db, settings.master_key)
         tenant = await new_tenant(db)
         user = await new_member(db, tenant, identity="owner")
         principal = await resolve_session(db, user.token)
@@ -125,6 +128,15 @@ def test_real_http_and_file_source_registry(
             async with db.in_tenant(other) as tx:
                 with pytest.raises(SourceConflict, match="credential_missing"):
                     await _load_slots(tx, other, source.id, 2, settings.master_key, config)
+            with pytest.raises(SourceConflict):
+                await svc.enable(wrong, source.id)
+            async with db.in_tenant(tenant) as tx:
+                assert (
+                    await tx.fetchval(
+                        "SELECT count(*) FROM df.lineage_edges WHERE from_id=$1", str(source.id)
+                    )
+                    == 0
+                )
             assert (await svc.test_http(principal, source.id)).ok
             assert len(captured) == 1 and b"Bearer synthetic-new" in captured[0]
             enabled = await svc.enable(principal, source.id)
@@ -144,10 +156,93 @@ def test_real_http_and_file_source_registry(
                     ("id", "integer"),
                     ("name", "string"),
                 ]
+                edge = await tx.fetchrow(
+                    """SELECT from_id,to_id,via_type,via_id FROM df.lineage_edges WHERE to_id=$1""",
+                    str(dataset["id"]),
+                )
+                assert edge is not None and dict(edge) == {
+                    "from_id": str(source.id),
+                    "to_id": str(dataset["id"]),
+                    "via_type": "registration",
+                    "via_id": str(dataset["id"]),
+                }
+            graph = await LineageRead(db).graph(
+                principal, parse_node(f"source:{source.id}"), "down", 2
+            )
+            assert len(graph.edges) == 1 and graph.edges[0].via.id == dataset["id"]
             async with db.in_tenant(other) as tx:
                 assert (
                     await tx.fetchval(
                         "SELECT count(*) FROM df.datasets WHERE source_id=$1", source.id
+                    )
+                    == 0
+                )
+                assert (
+                    await tx.fetchval(
+                        "SELECT count(*) FROM df.lineage_edges WHERE from_id=$1", str(source.id)
+                    )
+                    == 0
+                )
+
+            second = await svc.create(
+                principal,
+                SourceDefinition("orders2", "Orders 2", "http_api", config),
+                {"token": Secret("synthetic-second")},
+            )
+            assert (await svc.test_http(principal, second.id)).ok
+            await migrated_db.owner_fetch(
+                "ALTER TABLE df.lineage_edges ADD CONSTRAINT test_reject_http "
+                "CHECK(via_type<>'registration') NOT VALID"
+            )
+            try:
+                with pytest.raises(CheckViolation):
+                    await svc.enable(principal, second.id)
+            finally:
+                await migrated_db.owner_fetch(
+                    "ALTER TABLE df.lineage_edges DROP CONSTRAINT test_reject_http"
+                )
+            async with db.in_tenant(tenant) as tx:
+                assert (
+                    await tx.fetchval("SELECT lifecycle FROM df.sources WHERE id=$1", second.id)
+                    == "draft"
+                )
+                assert (
+                    await tx.fetchval(
+                        "SELECT count(*) FROM df.datasets WHERE source_id=$1", second.id
+                    )
+                    == 0
+                )
+                assert (
+                    await tx.fetchval(
+                        "SELECT count(*) FROM df.lineage_edges WHERE from_id=$1", str(second.id)
+                    )
+                    == 0
+                )
+            assert (await svc.enable(principal, second.id)).lifecycle == "enabled"
+            async with db.in_tenant(tenant) as tx:
+                assert (
+                    await tx.fetchval(
+                        "SELECT count(*) FROM df.lineage_edges WHERE from_id=$1", str(second.id)
+                    )
+                    == 1
+                )
+                # Explicit synthetic legacy shape: existing dataset has no edge.
+                # Re-enable unchanged must not retrospectively invent provenance.
+                await tx.execute("DELETE FROM df.lineage_edges WHERE from_id=$1", str(second.id))
+                await tx.execute(
+                    "UPDATE df.sources SET lifecycle='disabled' WHERE id=$1", second.id
+                )
+            assert (await svc.enable(principal, second.id)).lifecycle == "enabled"
+            async with db.in_tenant(tenant) as tx:
+                assert (
+                    await tx.fetchval(
+                        "SELECT count(*) FROM df.datasets WHERE source_id=$1", second.id
+                    )
+                    == 1
+                )
+                assert (
+                    await tx.fetchval(
+                        "SELECT count(*) FROM df.lineage_edges WHERE from_id=$1", str(second.id)
                     )
                     == 0
                 )

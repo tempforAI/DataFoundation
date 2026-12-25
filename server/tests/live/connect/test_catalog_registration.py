@@ -29,6 +29,7 @@ from tests.support.apptest import StaticReadiness
 from tests.support.env import base_env
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
+from tests.support.source_epoch import initialize_source_epoch
 from tests.support.tenants import new_member, new_tenant
 
 pytest_plugins = ["tests.live.connect.test_postgres_probe"]
@@ -50,6 +51,7 @@ def test_current_real_discovery_registered_pg_table(
     )
 
     async def body(db: Database) -> None:
+        await initialize_source_epoch(db, settings.master_key)
         # DDL only in the dedicated fixture database created by target.
         native = await asyncpg.connect(live_dsn("pg16"), database=config.database)
         try:

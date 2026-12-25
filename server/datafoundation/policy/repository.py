@@ -167,10 +167,17 @@ async def load_snapshot_tx(
     channel: str,
     *,
     stale_seconds: int = 600,
+    dataset_ids: frozenset[UUID] | None = None,
 ) -> Snapshot:
-    """No transaction cache: ABAC self-check must see uncommitted mutations."""
+    """No transaction cache; optional bounded target scope, never partial ACL."""
     return await _load_snapshot_tx(
-        tx, tenant_id, user_id, channel, stale_seconds=stale_seconds, cache=None
+        tx,
+        tenant_id,
+        user_id,
+        channel,
+        stale_seconds=stale_seconds,
+        cache=None,
+        dataset_ids=dataset_ids,
     )
 
 
@@ -182,7 +189,14 @@ async def _load_snapshot_tx(
     *,
     stale_seconds: int,
     cache: SnapshotCache | None,
+    dataset_ids: frozenset[UUID] | None = None,
 ) -> Snapshot:
+    if dataset_ids is not None and (
+        cache is not None
+        or len(dataset_ids) > 200
+        or not all(isinstance(id_, UUID) for id_ in dataset_ids)
+    ):
+        raise PolicyError("invalid scoped policy targets")
     if not 60 <= stale_seconds <= 900:
         raise PolicyError("invalid freshness limit")
     if channel not in {"web", "sql", "agent", "dashboard"}:
@@ -259,7 +273,11 @@ async def _load_snapshot_tx(
         policy_version=tenant["policy_version"],
         timezone=snap["timezone"],
     )
-    result = await _catalog_snapshot(tx, p)
+    result = (
+        await _catalog_snapshot(tx, p)
+        if dataset_ids is None
+        else await _catalog_snapshot(tx, p, dataset_ids=dataset_ids)
+    )
     if cache is not None:
         boundary = tuple(x for g in result.grants for x in (g.valid_from, g.valid_until))
         weight = max(1, len(result.grants) + sum(len(d.columns) + 1 for d in result.datasets))
@@ -297,17 +315,42 @@ async def load_app_snapshot_tx(tx: Tx, tenant_id: UUID, app_id: UUID) -> Snapsho
     return await _catalog_snapshot(tx, p)
 
 
-async def _catalog_snapshot(tx: Tx, p: PolicyPrincipal) -> Snapshot:
+async def _catalog_snapshot(
+    tx: Tx, p: PolicyPrincipal, *, dataset_ids: frozenset[UUID] | None = None
+) -> Snapshot:
     tenant_id = p.tenant_id
     grant_rows = await tx.fetch("SELECT * FROM df.grants ORDER BY id LIMIT 5001")
     if len(grant_rows) > 5000:
         raise PolicyError("too many grants")
     grants = tuple(_grant(r, tenant_id) for r in grant_rows)
-    datasets = await tx.fetch("SELECT id,space,name,kind,origin FROM df.datasets ORDER BY id")
-    column_rows = await tx.fetch(
-        """SELECT id,dataset_id,name,source_column,engine_type,sensitivity,mask_fn,semantic_type,
-                  removed_at FROM df.dataset_columns ORDER BY ordinal,id"""
-    )
+    if dataset_ids is None:
+        datasets = await tx.fetch("SELECT id,space,name,kind,origin FROM df.datasets ORDER BY id")
+        column_rows = await tx.fetch(
+            """SELECT id,dataset_id,name,source_column,engine_type,sensitivity,
+                      mask_fn,semantic_type,
+                      removed_at FROM df.dataset_columns ORDER BY ordinal,id"""
+        )
+    elif not dataset_ids:
+        datasets = []
+        column_rows = []
+    else:
+        ids = sorted(dataset_ids)
+        datasets = await tx.fetch(
+            """SELECT id,space,name,kind,origin FROM df.datasets
+               WHERE id=ANY($1::uuid[]) ORDER BY id""",
+            ids,
+        )
+        column_rows = await tx.fetch(
+            """SELECT id,dataset_id,name,source_column,engine_type,sensitivity,
+                      mask_fn,semantic_type,
+                      removed_at FROM df.dataset_columns WHERE dataset_id=ANY($1::uuid[])
+                      ORDER BY dataset_id,ordinal,id LIMIT 20001""",
+            ids,
+        )
+        if len(column_rows) > 20000:
+            # An incomplete set of column identities/filter inputs cannot
+            # safely authorize discover, even if some target columns are visible.
+            raise PolicyError("scoped policy catalog too large")
     kinds = {r["id"]: r["kind"] for r in datasets}
     grouped: dict[UUID, list[ColumnSpec]] = {}
     for c in column_rows:

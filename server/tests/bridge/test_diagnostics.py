@@ -26,7 +26,7 @@ from datafoundation.bridge.paired_auth import _unseal
 from datafoundation.bridge.paths import Endpoint
 from datafoundation.config import Settings
 from datafoundation.store import Database, StoreError
-from tests.bridge.test_bridge_edges import paired_rows
+from tests.bridge.test_bridge_edges import legacy_epoch_rows, legacy_test_ring, paired_rows
 from tests.bridge.test_token_verifier import b64, encode
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.security]
@@ -87,7 +87,10 @@ class ReadDb:
         return self.installation
 
     async def fetch(self, sql: str, *args: Any) -> list[Any]:
-        assert self.context == "platform" and "df.list_tenants()" in sql
+        assert self.context == "platform"
+        if "FROM df.key_epoch_state" in sql:
+            return legacy_epoch_rows(self.settings)
+        assert "df.list_tenants()" in sql
         assert args == (64,)
         return self.tenants
 
@@ -283,7 +286,7 @@ async def test_diagnostic_orchestration(
     settings = db.settings
     link, key, installation = db.link, db.key, db.installation
     assert link is not None and key is not None and installation is not None
-    credential = _unseal(settings, key)
+    credential = _unseal(await legacy_test_ring(settings), key)
     private = Ed25519PrivateKey.generate()
     kid = "zk_20261224_87654321"
     calls: list[str] = []

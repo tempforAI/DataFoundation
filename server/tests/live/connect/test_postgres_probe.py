@@ -169,6 +169,7 @@ def test_service_crud_audit_real_source(
     from datafoundation.store import Database
     from datafoundation.tenancy.principal import resolve_session
     from tests.support.metadb_fixtures import with_db
+    from tests.support.source_epoch import initialize_source_epoch
     from tests.support.tenants import new_member, new_tenant
 
     config, password, policy, _, _ = target
@@ -194,7 +195,9 @@ def test_service_crud_audit_real_source(
                     "UPDATE df.tenants SET org_authz_version=1,org_synced_at=clock_timestamp()"
                 )
                 await tx.execute("UPDATE df.org_snapshots SET synced_at=clock_timestamp()")
-        svc = SourceService(db, Secret(base64.b64encode(bytes(range(32))).decode()), policy)
+        master = Secret(base64.b64encode(bytes(range(32))).decode())
+        await initialize_source_epoch(db, master)
+        svc = SourceService(db, master, policy)
         spec = DatabaseSource("customer", "Customer", "postgresql", config)
         with pytest.raises(SourceConflict, match="permission_denied"):
             await svc.create(p_member, spec, password)

@@ -26,6 +26,7 @@ from tests.live.connect.test_postgres_probe import target  # noqa: F401
 from tests.support.env import base_env
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import APP_VERSION, with_db
+from tests.support.source_epoch import initialize_source_epoch
 from tests.support.tenants import new_member, new_tenant
 
 pytestmark = pytest.mark.live
@@ -139,6 +140,7 @@ def test_actual_identity_unknown_and_same_shape_replacement_across_discoveries(
     )
 
     async def body(db: Database) -> None:
+        await initialize_source_epoch(db, settings.master_key)
         tenant = await new_tenant(db)
         owner = await new_member(db, tenant, identity="owner")
         async with db.in_tenant(tenant) as tx:

@@ -174,3 +174,27 @@ async def test_metadata_only_save_and_enqueue_recheck(tmp_path: Path) -> None:
         snapshot, _ = await _snapshot(tx, T, U)
         with pytest.raises(MappingError, match="permission_denied"):
             await reader.check(tx, SPEC, snapshot, frozenset(), service.clock.now())
+
+
+def test_cron_worker_uses_validated_deployment_interval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ext = tmp_path / "extensions"
+    ext.mkdir()
+    loaded = load_settings(
+        base_env(
+            DF_ENGINE_MEMORY_BUDGET="1GiB",
+            DF_WORKER_CONCURRENCY="1",
+            DF_WORKER_TASK_MEMORY="256MiB",
+            DF_SCHEDULE_MIN_INTERVAL_SECONDS="120",
+        ),
+        Role.WORKER,
+    )
+    cfg = Settings(loaded.role, {**loaded.values, "DF_DATA_DIR": str(tmp_path)})
+    registry = Registry()
+    registry.register("file_ingest", unused_job)
+    monkeypatch.setattr(runtime, "container_memory_mib", lambda: 1280)
+    binding = runtime.register_shared_cron_worker(registry, cast(Database, object()), cfg, ext)
+    coordinator = getattr(binding.repair.ticks.admit, "__self__", None)
+    assert isinstance(coordinator, MasterSyncCoordinator)
+    assert coordinator.min_interval == 120

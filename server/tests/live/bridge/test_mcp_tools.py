@@ -21,6 +21,7 @@ from tests.bridge.test_sso_flow import Setup
 from tests.support.env import random_key
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
+from tests.support.source_epoch import initialize_source_epoch
 from tests.support.tenants import new_member, new_tenant
 
 pytestmark = [pytest.mark.live, pytest.mark.security]
@@ -114,7 +115,9 @@ def test_signed_mcp_real_policy_audit_scope_and_preview(migrated_db: MetaDb) -> 
         setup.tenant, setup.user, setup.install = str(tenant), str(owner.user_id), str(installation)
         repo = LoginRepository(db)
         backend = PreviewOnly()
-        service = Actions(db, Secret(random_key()), backend)
+        master = Secret(random_key())
+        await initialize_source_epoch(db, master)
+        service = Actions(db, master, backend)
         tools = Tools(db, action_propose=ActionPreview(service))
         app = FastAPI()
         app.state.clock = SYSTEM_CLOCK

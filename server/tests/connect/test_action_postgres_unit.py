@@ -207,6 +207,7 @@ async def call(
     max_rows: int = 2,
     plan: Plan = PLAN,
     lease: SourceLease | None = None,
+    authorize: Any = None,
 ) -> native.NativeResult:
     return await native.execute_postgres_action(
         CFG,
@@ -219,6 +220,7 @@ async def call(
         max_rows=max_rows,
         expected_identity=IDENTITY,
         source_lease=lease,
+        authorize=authorize,
     )
 
 
@@ -428,3 +430,30 @@ async def test_connect_pin_and_server_settings(monkeypatch: pytest.MonkeyPatch) 
     lease = await slots.acquire(tenant, source, 1, timeout_s=0)
     assert (await call(preview=True, lease=lease)).status == "failed"
     assert slots.active_weight(tenant, source) == 0
+
+
+@pytest.mark.security
+@pytest.mark.asyncio
+async def test_epoch_recheck_before_dml_and_commit(setup: Conn) -> None:
+    checks = 0
+
+    async def stale_before_dml() -> None:
+        raise ActionFailure("permission_denied")
+
+    before = len([sql for sql in setup.executed if sql.startswith("UPDATE")])
+    result = await call(preview=False, expected=1, authorize=stale_before_dml)
+    assert result.status == "failed" and result.code == "permission_denied"
+    assert setup.tx.rolled and not setup.tx.committed
+    assert len([sql for sql in setup.executed if sql.startswith("UPDATE")]) == before
+
+    async def stale_before_commit() -> None:
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            raise ActionFailure("permission_denied")
+
+    setup.tx = Tx()
+    result = await call(preview=False, expected=1, authorize=stale_before_commit)
+    assert checks == 2 and result.status == "failed" and result.code == "permission_denied"
+    assert setup.tx.rolled and not setup.tx.committed
+    assert len([sql for sql in setup.executed if sql.startswith("UPDATE")]) == before + 1

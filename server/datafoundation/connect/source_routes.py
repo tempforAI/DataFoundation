@@ -261,9 +261,12 @@ class SourceCatalog:
         policy = await self._policy(principal)
         spec, slots = self._input(principal, body)
         if isinstance(spec, DatabaseSource):
-            view = await SourceService(self.db, self.settings.master_key, policy).create(
-                principal, spec, slots["password"]
-            )
+            view = await SourceService(
+                self.db,
+                self.settings.master_key,
+                policy,
+                previous=self.settings.master_key_previous,
+            ).create(principal, spec, slots["password"])
         else:
             view = await FileHttpSources(self.db, self.settings).create(principal, spec, slots)
         return await self.detail(principal, view.id, created=True)
@@ -277,7 +280,9 @@ class SourceCatalog:
         if "credentials" in changes and changes != {"credentials"}:
             raise SourceConflict("validation_failed")
         policy = await self._policy(principal)
-        service = SourceService(self.db, self.settings.master_key, policy)
+        service = SourceService(
+            self.db, self.settings.master_key, policy, previous=self.settings.master_key_previous
+        )
         files = FileHttpSources(self.db, self.settings)
         async with self.db.in_tenant(principal.tenant_id) as tx:
             await service._permission(tx, principal, id, manage=True)
@@ -379,7 +384,9 @@ class SourceCatalog:
 
     async def impact(self, principal: Principal, id: UUID) -> ImpactOut:
         policy = await self._policy(principal)
-        service = SourceService(self.db, self.settings.master_key, policy)
+        service = SourceService(
+            self.db, self.settings.master_key, policy, previous=self.settings.master_key_previous
+        )
         async with self.db.in_tenant(principal.tenant_id) as tx:
             await service._permission(tx, principal, id, manage=True)
             snapshot = await load_snapshot_tx(tx, principal.tenant_id, principal.user_id, "web")
@@ -432,7 +439,9 @@ class SourceCatalog:
 
     async def disable(self, principal: Principal, id: UUID, body: ImpactConfirm) -> SourceOut:
         policy = await self._policy(principal)
-        service = SourceService(self.db, self.settings.master_key, policy)
+        service = SourceService(
+            self.db, self.settings.master_key, policy, previous=self.settings.master_key_previous
+        )
         # Conservative: only truly dependency-free sources can be changed.
         # Existing HTTP-specific dataset pause is not exposed here until
         # indirect dependency handling is complete.
@@ -443,11 +452,15 @@ class SourceCatalog:
         if body.delete_data:
             raise SourceConflict("source_in_use")
         policy = await self._policy(principal)
-        service = SourceService(self.db, self.settings.master_key, policy)
+        service = SourceService(
+            self.db, self.settings.master_key, policy, previous=self.settings.master_key_previous
+        )
         await service.delete(principal, id, body.impact_digest)
 
     async def _saved_kind(self, principal: Principal, id: UUID, policy: EgressPolicy) -> str:
-        service = SourceService(self.db, self.settings.master_key, policy)
+        service = SourceService(
+            self.db, self.settings.master_key, policy, previous=self.settings.master_key_previous
+        )
         async with self.db.in_tenant(principal.tenant_id) as tx:
             await service._permission(tx, principal, id, manage=True)
             row = await _row(tx, id)
@@ -456,7 +469,9 @@ class SourceCatalog:
     async def _reserve_pg_test(
         self, principal: Principal, id: UUID | None, policy: EgressPolicy
     ) -> None:
-        service = SourceService(self.db, self.settings.master_key, policy)
+        service = SourceService(
+            self.db, self.settings.master_key, policy, previous=self.settings.master_key_previous
+        )
         async with self.db.in_tenant(principal.tenant_id) as tx:
             await _active(tx, principal)
             await _feature(tx, principal)
@@ -492,9 +507,12 @@ class SourceCatalog:
             if params:
                 raise SourceConflict("validation_failed")
             await self._reserve_pg_test(principal, id, policy)
-            return await SourceService(self.db, self.settings.master_key, policy).test(
-                principal, id
-            )
+            return await SourceService(
+                self.db,
+                self.settings.master_key,
+                policy,
+                previous=self.settings.master_key_previous,
+            ).test(principal, id)
         if kind == "http_api":
             service = FileHttpSources(self.db, self.settings)
             async with self.db.in_tenant(principal.tenant_id) as tx:
@@ -517,9 +535,12 @@ class SourceCatalog:
             if params:
                 raise SourceConflict("validation_failed")
             async with self.db.in_tenant(principal.tenant_id) as tx:
-                await SourceService(self.db, self.settings.master_key, policy)._permission(
-                    tx, principal, id, manage=True
-                )
+                await SourceService(
+                    self.db,
+                    self.settings.master_key,
+                    policy,
+                    previous=self.settings.master_key_previous,
+                )._permission(tx, principal, id, manage=True)
                 row = await _row(tx, id)
                 ready = await tx.fetchval(
                     "SELECT EXISTS(SELECT 1 FROM df.file_versions WHERE source_id=$1 "
@@ -593,7 +614,12 @@ class SourceCatalog:
         policy = await self._policy(principal)
         kind = await self._saved_kind(principal, id, policy)
         if kind == "postgresql":
-            await SourceService(self.db, self.settings.master_key, policy).enable(principal, id)
+            await SourceService(
+                self.db,
+                self.settings.master_key,
+                policy,
+                previous=self.settings.master_key_previous,
+            ).enable(principal, id)
         elif kind in ("http_api", "file"):
             await FileHttpSources(self.db, self.settings).enable(principal, id)
         else:

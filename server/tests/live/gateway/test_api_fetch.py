@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hmac
 import ipaddress
 import json
 import threading
@@ -33,10 +34,13 @@ from datafoundation.gateway.api_fetch import ApiFetch
 from datafoundation.gateway.rewrite import GatewayError
 from datafoundation.store import Database
 from datafoundation.tenancy.principal import resolve_session
+from tests.live.connect.test_source_epoch_live import _prepared
+from tests.live.store.test_key_epoch_db_live import _transition
 from tests.support.apptest import StaticReadiness
-from tests.support.env import base_env
+from tests.support.env import base_env, random_key
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
+from tests.support.source_epoch import initialize_source_epoch
 from tests.support.tenants import new_member, new_tenant
 
 
@@ -47,15 +51,22 @@ def b64(value: bytes) -> str:
 @pytest.mark.live
 @pytest.mark.security
 @pytest.mark.req("11:11-17")
-@pytest.mark.parametrize("inherited", [False, True])
+@pytest.mark.parametrize(
+    ("inherited", "oauth_epoch"),
+    [
+        pytest.param(False, False, id="False"),
+        pytest.param(True, False, id="True"),
+        pytest.param(False, True, id="oauth-cached-epoch"),
+    ],
+)
 def test_signed_api_post_read_policy(
-    migrated_db: MetaDb, monkeypatch: pytest.MonkeyPatch, inherited: bool
+    migrated_db: MetaDb, monkeypatch: pytest.MonkeyPatch, inherited: bool, oauth_epoch: bool
 ) -> None:
-    settings = load_settings(
-        base_env(db_url=migrated_db.app_dsn, admin_url=migrated_db.owner_dsn), Role.SERVER
-    )
+    env = base_env(db_url=migrated_db.app_dsn, admin_url=migrated_db.owner_dsn)
+    settings = load_settings(env, Role.SERVER)
 
     async def body(db: Database) -> None:
+        await initialize_source_epoch(db, settings.master_key)
         tenant, other = await new_tenant(db), await new_tenant(db)
         member = await new_member(db, tenant)
         owner = await new_member(db, tenant, identity="owner")
@@ -83,12 +94,48 @@ def test_signed_api_post_read_policy(
                     "SELECT installation_id FROM df.zens_installations"
                 )
         requests: list[bytes] = []
+        token_requests = 0
         revoke = False
         fail = False
 
         async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            nonlocal token_requests
             try:
                 header = await reader.readuntil(b"\r\n\r\n")
+                if oauth_epoch and header.startswith(b"POST /token "):
+                    # A real client_credentials exchange, not a mocked Reader.
+                    headers = dict(
+                        (key.lower(), value.strip())
+                        for key, value in (
+                            line.split(b":", 1) for line in header.split(b"\r\n")[1:] if line
+                        )
+                    )
+                    length = int(headers.get(b"content-length", b"0"))
+                    body_bytes = await reader.readexactly(length)
+                    expected = b"Basic " + base64.b64encode(
+                        b"fixture-client:synthetic-client-secret"
+                    )
+                    authenticated = (
+                        hmac.compare_digest(headers.get(b"authorization", b""), expected)
+                        and b"grant_type=client_credentials" in body_bytes
+                    )
+                    if authenticated:
+                        token_requests += 1
+                    status = b"200 OK" if authenticated else b"401 Unauthorized"
+                    payload = (
+                        b'{"access_token":"synthetic-api-token","expires_in":3600}'
+                        if authenticated
+                        else b'{"error":"invalid_client"}'
+                    )
+                    writer.write(
+                        b"HTTP/1.1 "
+                        + status
+                        + b"\r\nContent-Type: application/json\r\nConnection: close\r\n"
+                        + f"Content-Length: {len(payload)}\r\n\r\n".encode()
+                        + payload
+                    )
+                    await writer.drain()
+                    return
                 requests.append(header)
                 if revoke:
                     async with db.in_tenant(tenant) as tx:
@@ -128,7 +175,17 @@ def test_signed_api_post_read_policy(
         spec = {
             "spec_version": 1,
             "base_url": f"http://fixture.test:{port}",
-            "auth": {"type": "bearer", "secret": "token"},
+            "auth": (
+                {
+                    "type": "oauth2_client_credentials",
+                    "token_url": f"http://fixture.test:{port}/token",
+                    "client_id": "fixture-client",
+                    "secret": "token",
+                    "client_auth": "basic",
+                }
+                if oauth_epoch
+                else {"type": "bearer", "secret": "token"}
+            ),
             "test_endpoint": "items",
             "read_endpoints": [
                 {
@@ -161,7 +218,11 @@ def test_signed_api_post_read_policy(
             created = await sources.create(
                 owner_principal,
                 SourceDefinition("api_fixture", "API Fixture", "http_api", spec),
-                {"token": Secret("synthetic-api-token")},
+                {
+                    "token": Secret(
+                        "synthetic-client-secret" if oauth_epoch else "synthetic-api-token"
+                    )
+                },
             )
             source = created.id
             assert (await sources.test_http(owner_principal, source, {"sku": "probe"})).ok
@@ -345,6 +406,48 @@ def test_signed_api_post_read_policy(
             assert result.row_count == 1
             assert b"Bearer synthetic-api-token" in requests[1]
             assert len(service._readers) == 1
+            if oauth_epoch:
+                # Probe and first fetch each used a separate real token exchange.
+                assert token_requests == 2 and len(requests) == 2
+                key, cached = next(iter(service._readers.items()))
+                assert (await service.fetch(caller, dataset, {"sku": "sku-2"})).rows == result.rows
+                assert token_requests == 2 and len(requests) == 3
+                assert b"Bearer synthetic-api-token" in requests[-1]
+                next_master = Secret(random_key())
+                await _prepared(migrated_db, settings.master_key, next_master)
+                # Same active K1, different generation: the old cached OAuth
+                # reader must not reset throttling or send its cached token.
+                with pytest.raises(GatewayError, match="permission_denied"):
+                    await service.fetch(caller, dataset, {"sku": "prepared"})
+                assert token_requests == 2 and len(requests) == 3
+                assert len(service._readers) == 1 and service._readers[key] is cached
+
+                await _transition(migrated_db, "rewrapping", 2, 1, 4)
+                with pytest.raises(GatewayError, match="permission_denied"):
+                    await service.fetch(caller, dataset, {"sku": "old-node"})
+                assert token_requests == 2 and len(requests) == 3
+                assert len(service._readers) == 1 and service._readers[key] is cached
+
+                # A different process/cache with authorized K2 + K1 previous
+                # still reads the actual sealed K1 client secret until rewrap.
+                fresh_settings = load_settings(
+                    env
+                    | {
+                        "DF_MASTER_KEY": next_master.reveal(),
+                        "DF_MASTER_KEY_PREVIOUS": settings.master_key.reveal(),
+                    },
+                    Role.SERVER,
+                )
+                fresh = ApiFetch(db, fresh_settings)
+                assert (await fresh.fetch(caller, dataset, {"sku": "new-node"})).rows == result.rows
+                assert token_requests == 3 and len(requests) == 4
+                assert len(fresh._readers) == 1 and fresh._readers[key] is not cached
+                assert (
+                    await fresh.fetch(caller, dataset, {"sku": "new-cached"})
+                ).rows == result.rows
+                assert token_requests == 3 and len(requests) == 5
+                assert b"Bearer synthetic-api-token" in requests[-1]
+                return
             with pytest.raises(GatewayError, match="api_params_invalid"):
                 await service.fetch(caller, dataset, {})
             assert len(requests) == 2

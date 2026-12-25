@@ -20,8 +20,10 @@ from datafoundation.policy.decision import PolicyError, decide_resource
 from datafoundation.policy.repository import Snapshot, load_snapshot_tx
 from datafoundation.store import Database, Tx
 from datafoundation.store.db import Row
+from datafoundation.store.sealing import DecryptError
 from datafoundation.tenancy.principal import Principal
 
+from .credentials import CredentialEpoch, read_credential_epoch
 from .discovery_enqueue import DiscoveryTicket, schedule_discovery
 from .egress import EgressDenied, EgressPolicy, pin_target
 from .postgres import ProbeResult, probe_postgres
@@ -128,8 +130,17 @@ class SourceService:
         db: Database,
         master: Secret,
         policy: EgressPolicy,
+        *,
+        previous: Secret | None = None,
     ) -> None:
         self.db, self.master, self.policy = db, master, policy
+        self.previous = previous
+
+    async def _epoch(self, tx: Tx, *, for_write: bool = False) -> CredentialEpoch:
+        try:
+            return await read_credential_epoch(tx, self.master, self.previous, for_write=for_write)
+        except DecryptError:
+            raise SourceConflict("credential_missing") from None
 
     async def _permission(
         self, tx: Tx, principal: Principal, source: UUID, *, manage: bool
@@ -215,7 +226,13 @@ class SourceService:
             ):
                 raise SourceConflict("source_name_taken")
             source = await create_database_source(
-                tx, principal.tenant_id, principal.user_id, spec, self.master, password
+                tx,
+                principal.tenant_id,
+                principal.user_id,
+                spec,
+                self.master,
+                password,
+                previous=self.previous,
             )
             await self._audit(tx, principal, source, "source.create", key=spec.key, type=spec.kind)
             return await self._view(tx, principal, source)
@@ -226,10 +243,11 @@ class SourceService:
         source: UUID,
         expected: Row,
         config: PostgresConfig,
-        password: Secret,
+        password: Secret | None,
         *,
         allow_actions: bool,
-    ) -> ProbeResult:
+        candidate: bool = False,
+    ) -> tuple[ProbeResult, CredentialEpoch]:
         try:
             async with SOURCE_SLOTS.hold(principal.tenant_id, source, expected["max_concurrency"]):
                 # The bounded wait does not keep a metadata transaction or
@@ -239,9 +257,26 @@ class SourceService:
                     current = await _row(tx, source)
                     if current != expected:
                         raise SourceConflict("source_version_conflict")
-                return await probe_postgres(
+                    epoch = await self._epoch(tx, for_write=candidate)
+                    if not candidate:
+                        password = await load_password(
+                            tx,
+                            principal.tenant_id,
+                            source,
+                            current["credential_version"],
+                            self.master,
+                            previous=self.previous,
+                        )
+                        if await self._epoch(tx) != epoch:
+                            raise SourceConflict("source_version_conflict")
+                    if password is None:
+                        raise SourceConflict("credential_missing")
+                outcome = await probe_postgres(
                     config, password, self.policy, allow_actions=allow_actions
                 )
+                return outcome, epoch
+        except DecryptError:
+            raise SourceConflict("credential_missing") from None
         except SourceBusy:
             raise SourceConflict("source_busy") from None
         except SourceCloseUnconfirmed:
@@ -258,18 +293,19 @@ class SourceService:
             )
             if not isinstance(config, PostgresConfig):
                 raise SourceConflict("source_type_unsupported")
-            password = await load_password(
-                tx, principal.tenant_id, source, row["credential_version"], self.master
-            )
             fingerprint = _fingerprint(row)
-        outcome = await self._probe_registered(
-            principal, source, row, config, password, allow_actions=row["allow_actions"]
+        outcome, epoch = await self._probe_registered(
+            principal, source, row, config, None, allow_actions=row["allow_actions"]
         )
         async with self.db.in_tenant(principal.tenant_id) as tx:
             await self._permission(tx, principal, source, manage=True)
             current = await _row(tx, source, locked=True)
-            if _fingerprint(current) != fingerprint or not await record_probe(
-                tx, principal.tenant_id, source, row["config_version"], outcome
+            if (
+                _fingerprint(current) != fingerprint
+                or await self._epoch(tx) != epoch
+                or not await record_probe(
+                    tx, principal.tenant_id, source, row["config_version"], outcome
+                )
             ):
                 raise SourceConflict("source_version_conflict")
             await self._audit(tx, principal, source, "source.test", category=outcome.category)
@@ -292,18 +328,29 @@ class SourceService:
                     "postgresql", self.policy.mode, json.loads(row["config"])
                 )
         outcome = None
+        epoch = None
         if config is not None:
             if not isinstance(config, PostgresConfig) or password is None:
                 raise SourceConflict("source_test_failed")
-            outcome = await self._probe_registered(
-                principal, source, row, config, password, allow_actions=row["allow_actions"]
+            outcome, epoch = await self._probe_registered(
+                principal,
+                source,
+                row,
+                config,
+                password,
+                allow_actions=row["allow_actions"],
+                candidate=True,
             )
             if not outcome.ok:
                 raise SourceConflict("source_test_failed")
         async with self.db.in_tenant(principal.tenant_id) as tx:
             await self._permission(tx, principal, source, manage=True)
             current = await _row(tx, source, locked=True)
-            if _fingerprint(current) != fingerprint or current["lifecycle"] != row["lifecycle"]:
+            if (
+                _fingerprint(current) != fingerprint
+                or current["lifecycle"] != row["lifecycle"]
+                or (epoch is not None and await self._epoch(tx, for_write=True) != epoch)
+            ):
                 raise SourceConflict("source_version_conflict")
             version = await replace_password(
                 tx,
@@ -313,6 +360,7 @@ class SourceService:
                 self.master,
                 password,
                 verified=outcome,
+                previous=self.previous,
             )
             await self._audit(
                 tx,
@@ -427,25 +475,22 @@ class SourceService:
             )
             fingerprint = _fingerprint(row)
             previous_updated = row["updated_at"]
-            password = None
-            if changed and row["lifecycle"] == "enabled":
-                if not isinstance(spec.config, PostgresConfig):
-                    raise SourceConflict("source_type_unsupported")
-                password = await load_password(
-                    tx, principal.tenant_id, source, row["credential_version"], self.master
-                )
+            needs_probe = changed and row["lifecycle"] == "enabled"
+            if needs_probe and not isinstance(spec.config, PostgresConfig):
+                raise SourceConflict("source_type_unsupported")
         outcome = None
+        epoch = None
         if changed:
             try:
                 await pin_target(self.policy, spec.config.host, spec.config.port)
             except EgressDenied as exc:
                 if exc.category != "dns_failed":
                     raise
-            if password is not None:
+            if needs_probe:
                 if not isinstance(spec.config, PostgresConfig):
                     raise SourceConflict("source_type_unsupported")
-                outcome = await self._probe_registered(
-                    principal, source, row, spec.config, password, allow_actions=spec.allow_actions
+                outcome, epoch = await self._probe_registered(
+                    principal, source, row, spec.config, None, allow_actions=spec.allow_actions
                 )
                 if not outcome.ok:
                     raise SourceConflict("source_test_failed")
@@ -456,6 +501,7 @@ class SourceService:
                 _fingerprint(current) != fingerprint
                 or current["updated_at"] != previous_updated
                 or current["lifecycle"] != row["lifecycle"]
+                or (epoch is not None and await self._epoch(tx) != epoch)
             ):
                 raise SourceConflict("source_version_conflict")
             if await tx.fetchval(
@@ -525,7 +571,13 @@ class SourceService:
             if impact.count:
                 raise SourceConflict("source_in_use")
             await replace_password(
-                tx, principal.tenant_id, source, row["config_version"], self.master, None
+                tx,
+                principal.tenant_id,
+                source,
+                row["config_version"],
+                self.master,
+                None,
+                previous=self.previous,
             )
             await tx.execute(
                 """UPDATE df.sources SET lifecycle='deleted',deleted_at=clock_timestamp(),

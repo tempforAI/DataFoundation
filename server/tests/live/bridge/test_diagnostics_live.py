@@ -28,6 +28,7 @@ from datafoundation.bridge.diagnostics import check_zens
 from datafoundation.bridge.pairing import pair_once
 from datafoundation.bridge.paths import Endpoint
 from datafoundation.config import Role, load_settings
+from datafoundation.startup import check_master_key
 from datafoundation.store import Database
 from tests.bridge.test_pairing_org import pair_result
 from tests.bridge.test_sso_flow import b64
@@ -249,6 +250,7 @@ def test_native_zens_diagnostic_readonly_real_tls_and_active_service_account(
             client_tls = ssl.create_default_context(cafile=str(ca)) if secure else True
             bootstrap = ZensClient(origin, tls=client_tls, allow_http=not secure)
             try:
+                await check_master_key(db, settings)
                 assert await pair_once(db, settings, bootstrap)
             finally:
                 await bootstrap.aclose()

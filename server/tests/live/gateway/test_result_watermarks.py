@@ -44,7 +44,11 @@ async def _new(db: Database, tenant: UUID, user: UUID, turn: UUID) -> str | None
 @pytest.mark.security
 @pytest.mark.req("11:11-10")
 def test_forward_watermark_and_cleanup(ns_empty_db: MetaDb) -> None:
-    files = migrate.load_migrations()
+    all_files = migrate.load_migrations()
+    cutoff = next(
+        i for i, file in enumerate(all_files) if file.version == "0016_agent_result_watermarks"
+    )
+    files = all_files[: cutoff + 1]
     assert files[-2].version == "0015_source_object_identity"
     assert files[-1].version == "0016_agent_result_watermarks"
     run(migrate.migrate(ns_empty_db.owner_secret, APP_VERSION, files[:-1]))

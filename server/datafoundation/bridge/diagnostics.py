@@ -24,6 +24,8 @@ from datafoundation.bridge.service_tokens import ServiceTokenCache
 from datafoundation.bridge.tokens import JWKSCache, TokenVerifier, Unauthorized
 from datafoundation.config import Settings
 from datafoundation.store import Database, StoreError
+from datafoundation.store.key_epoch_db import load_db_keyring
+from datafoundation.store.sealing import MasterKeyMismatch
 
 _STEPS = ("dns", "tcp", "tls", "jwks", "service_token", "org_version")
 _CONNECT_SECONDS = 3.0
@@ -235,6 +237,9 @@ async def _link(db: Database, settings: Settings, origin: _Origin) -> tuple[_Lin
                 """SELECT version,kek_id,wrapped_dek,dek_nonce,nonce,ciphertext,updated_at
                    FROM df.platform_secrets WHERE name='zens_client_secret'"""
             )
+            if key is None:
+                return None, "pairing_invalid"
+            ring = await load_db_keyring(tx, settings.master_key, settings.master_key_previous)
         if key is None:
             return None, "pairing_invalid"
         if (
@@ -256,14 +261,14 @@ async def _link(db: Database, settings: Settings, origin: _Origin) -> tuple[_Lin
             return None, "pairing_invalid"
         return _Link(
             UUID(str(row["client_id"])),
-            _unseal(settings, key),
+            _unseal(ring, key),
             row["paired_at"],
             int(key["version"]),
             key["updated_at"],
         ), "ok"
     except StoreError:
         return None, "database_unavailable"
-    except (PairedSsoError, KeyError, TypeError, ValueError, OSError):
+    except (PairedSsoError, MasterKeyMismatch, KeyError, TypeError, ValueError, OSError):
         return None, "pairing_invalid"
 
 

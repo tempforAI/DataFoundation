@@ -64,7 +64,11 @@ async def test_worker_jwks_requires_current_pair_both_sides(revoked_after_io: bo
         ),
         Role.WORKER,
     )
-    db = RecordingDb(rows=[row, key], values=[True, False] if revoked_after_io else [False])
+    db = RecordingDb(
+        rows=[row, key],
+        values=[True, False] if revoked_after_io else [False],
+        epoch_settings=settings,
+    )
     calls: list[str] = []
     kid = "zk_20261224_87654321"
 

@@ -263,7 +263,7 @@ _SPECS: tuple[_Spec, ...] = (
     _spec("DF_WORKER_THREADS", W, _int(1, 16), 2),
     _spec("DF_WORKER_TASK_MEMORY", W, _memory_mib(256, 8192), 512),
     _spec("DF_TENANT_MAX_RUNNING_JOBS", SW, _int(1, 16), 2),
-    _spec("DF_SCHEDULE_MIN_INTERVAL_SECONDS", S, _int(60, 86400)),
+    _spec("DF_SCHEDULE_MIN_INTERVAL_SECONDS", SW, _int(60, 86400)),
     _spec("DF_ORG_POLL_SECONDS", S, _int(10, 300), 30),
     _spec("DF_ORG_MAX_STALE_SECONDS", S, _int(60, 3600), 600),
     _spec("DF_INHERIT_TTL_SECONDS", S, _int(10, 600), 60),

@@ -20,6 +20,7 @@ from datafoundation.bridge.org_snapshot import parse_pages, publish_snapshot
 from datafoundation.bridge.paired_sso import PairedSsoError, load_paired_sso
 from datafoundation.bridge.paths import AUTHORIZE_PAGE, Endpoint
 from datafoundation.config import Role, load_settings
+from datafoundation.startup import check_master_key
 from datafoundation.store import Database
 from datafoundation.store.sealing import platform_aad, seal
 from datafoundation.tenancy.principal import Unauthenticated, resolve_session
@@ -135,6 +136,7 @@ def test_paired_sso_composition_session_refresh_and_key_change(migrated_db: Meta
                 },
             )
 
+        await check_master_key(db, settings)
         transport = httpx.MockTransport(upstream)
         assert await load_paired_sso(db, settings, transport=transport) is None
         baseline = create_app(settings, db, Readiness(db))

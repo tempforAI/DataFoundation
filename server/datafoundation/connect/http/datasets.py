@@ -191,6 +191,16 @@ async def register_endpoints(
                 if old is None
                 else "masked",
             )
+        if old is None:
+            # Only the newly committed registration has this transaction's
+            # actual provenance; never backfill an existing/legacy dataset.
+            await tx.execute(
+                """INSERT INTO df.lineage_edges(tenant_id,from_type,from_id,to_type,to_id,
+                   via_type,via_id) VALUES($1,'source',$2,'dataset',$3,'registration',$3)""",
+                tenant,
+                str(source),
+                str(dataset),
+            )
         await record(
             tx,
             tenant_id=tenant,

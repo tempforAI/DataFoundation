@@ -33,6 +33,7 @@ from tests.support.apptest import StaticReadiness
 from tests.support.env import base_env
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
+from tests.support.source_epoch import initialize_source_epoch
 from tests.support.tenants import new_member, new_tenant
 
 pytestmark = pytest.mark.live
@@ -79,6 +80,7 @@ def test_actual_verify_full_gateway_private_system_ca_and_native_cancel(
     extension = Path(os.environ["DF_TEST_ENGINE_EXT_DIR"])
 
     async def body(db: Database) -> None:
+        await initialize_source_epoch(db, settings.master_key)
         tenant = await new_tenant(db)
         owner = await new_member(db, tenant, identity="owner")
         peer = await new_member(db, tenant)

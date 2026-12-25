@@ -13,11 +13,15 @@ import stat
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import duckdb
 
-from .factory import EngineUnavailable, SnapshotSpec, open_locked_snapshot
+from .factory import EngineCleanupFailed, EngineUnavailable, SnapshotSpec, open_locked_snapshot
+
+if TYPE_CHECKING:
+    from datafoundation.connect.postgres_attach import PreparedPostgres
 
 
 def _parent(spec: SnapshotSpec) -> Path:
@@ -34,7 +38,9 @@ def _parent(spec: SnapshotSpec) -> Path:
 
 
 @contextmanager
-def worker_snapshot(spec: SnapshotSpec) -> Iterator[duckdb.DuckDBPyConnection]:
+def worker_snapshot(
+    spec: SnapshotSpec, *, postgres_mount: PreparedPostgres | None = None
+) -> Iterator[duckdb.DuckDBPyConnection]:
     """Create exclusively, close native instance, then remove only owned spill.
 
     Never reclaim a pre-existing task directory. A failed factory or native
@@ -53,14 +59,18 @@ def worker_snapshot(spec: SnapshotSpec) -> Iterator[duckdb.DuckDBPyConnection]:
         except Exception:
             raise EngineUnavailable("worker spill directory unavailable") from None
         # The native factory validates the absolute path and binds permissions.
-        connection = open_locked_snapshot(spec)
+        connection = (
+            open_locked_snapshot(spec, postgres_mount=postgres_mount)
+            if postgres_mount is not None
+            else open_locked_snapshot(spec)
+        )
         try:
             yield connection
         finally:
             try:
                 connection.close()
             except Exception:
-                raise EngineUnavailable("worker instance close failed") from None
+                raise EngineCleanupFailed("worker instance close failed") from None
             # Check identity before deletion. A stale task never removes a
             # replacement directory. rmtree uses fd-based traversal on Linux.
             try:

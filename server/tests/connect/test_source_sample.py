@@ -23,8 +23,10 @@ from datafoundation.policy.repository import Snapshot
 from datafoundation.store import Database, Tx
 from tests.connect.test_service_unit import CONFIG, NOW, PRINCIPAL, SOURCE, TENANT, USER
 from tests.support.env import base_env
+from tests.support.source_epoch import legacy_epoch_rows
 
 OBJ, BATCH, DATASET, ID, SECRET_ID = (UUID(int=i) for i in range(10, 15))
+
 SETTINGS = load_settings(base_env(), Role.SERVER)
 COLS = (s.SampleColumn('safe"id', "integer", "integer"), s.SampleColumn("bin", "binary", "bytea"))
 BOUND = RelationIdentity(DatabaseIdentity("123", 42), 123).bind(1)
@@ -126,6 +128,8 @@ class FakeTx:
         return self.batch if "source_discoveries" in sql else self.obj
 
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+        if "FROM df.key_epoch_state" in sql:
+            return legacy_epoch_rows(SETTINGS.master_key)
         if "df.datasets" in sql:
             return self.datasets
         if "df.dataset_columns" in sql:
@@ -443,7 +447,7 @@ async def test_sample_audit_commit_and_recheck_failure(monkeypatch: pytest.Monke
             raise SourceConflict("permission_denied")
         return replace(PLAN, policy_version=2) if state["change"] else PLAN
 
-    async def load(*args: Any) -> Secret:
+    async def load(*args: Any, **kwargs: Any) -> Secret:
         return Secret("never log")
 
     async def remote(*args: Any) -> s.SampleResult:

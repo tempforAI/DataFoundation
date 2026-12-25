@@ -140,7 +140,7 @@ class DB:
 
 
 class Source:
-    def __init__(self, *args: Any) -> None:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._sources = self
 
     async def _policy(self, *args: Any) -> EgressPolicy:

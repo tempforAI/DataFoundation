@@ -13,12 +13,13 @@ from uuid import UUID
 import httpx
 
 from datafoundation.bridge.client import BridgeError
-from datafoundation.bridge.paired_sso import _unseal, load_paired_sso
+from datafoundation.bridge.paired_sso import PairedSsoError, _unseal, load_paired_sso
 from datafoundation.bridge.paths import Endpoint
 from datafoundation.clock import SYSTEM_CLOCK
 from datafoundation.config import Settings
 from datafoundation.store import Database, StoreError, Tx
-from datafoundation.store.sealing import platform_aad, seal
+from datafoundation.store.key_epoch_db import load_db_keyring, seal_for_write
+from datafoundation.store.sealing import MasterKeyMismatch, platform_aad
 from datafoundation.tenancy.provision import suspend_tenant
 
 
@@ -27,7 +28,16 @@ class PairAdminError(Exception):
 
 
 async def _replace(tx: Tx, settings: Settings, plaintext: bytes, version: int) -> None:
-    sealed = seal(settings.master_key, plaintext, platform_aad("zens_client_secret", version))
+    try:
+        sealed = await seal_for_write(
+            tx,
+            settings.master_key,
+            plaintext,
+            platform_aad("zens_client_secret", version),
+            previous=settings.master_key_previous,
+        )
+    except MasterKeyMismatch:
+        raise PairAdminError("master_key_mismatch") from None
     changed = await tx.execute(
         """UPDATE df.platform_secrets SET version=$1,kek_id=$2,wrapped_dek=$3,
              dek_nonce=$4,nonce=$5,ciphertext=$6,updated_at=clock_timestamp()
@@ -84,9 +94,16 @@ async def rotate_pairing_secret(
                     or link["zens_url"] != settings.zens_url.rstrip("/")
                     or link["base_url"] != str(settings.callback_url).rstrip("/")
                     or link["web_origin"] != str(settings.public_url).rstrip("/")
-                    or not hmac.compare_digest(_unseal(settings, key), paired.credentials[1])
                 ):
                     raise PairAdminError("pairing_changed")
+                try:
+                    ring = await load_db_keyring(
+                        tx, settings.master_key, settings.master_key_previous, for_write=True
+                    )
+                    if not hmac.compare_digest(_unseal(ring, key), paired.credentials[1]):
+                        raise PairAdminError("pairing_changed")
+                except (MasterKeyMismatch, PairedSsoError):
+                    raise PairAdminError("master_key_mismatch") from None
                 value = await paired.client.request(
                     Endpoint.ROTATE_CREDENTIAL, basic=paired.credentials
                 )

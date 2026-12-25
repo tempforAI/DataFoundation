@@ -12,12 +12,21 @@ import inspect
 import io
 import json
 import re
+from dataclasses import replace
 from datetime import datetime
 from typing import Literal, cast
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    StrictBool,
+    model_validator,
+)
 
 from datafoundation.api.errors import ApiError
 from datafoundation.api.routes import API_PREFIX, RouteSpec, current_principal, page_route
@@ -26,6 +35,11 @@ from datafoundation.connect.master_sync.coordinator import (
     MasterSyncCoordinator,
     _snapshot,
     parse_spec,
+)
+from datafoundation.connect.master_sync.cron import (
+    cancel_unclaimed_run,
+    disable_locked,
+    replace_slot,
 )
 from datafoundation.connect.master_sync.execution import UpstreamError
 from datafoundation.connect.master_sync.mapping import MappingError
@@ -117,6 +131,10 @@ class MasterSyncInput(StrictBody):
     owner_id: UUID | None = None
 
 
+class MasterSyncUpdate(MasterSyncInput):
+    if_updated_at: AwareDatetime | None = None
+
+
 class RunInput(StrictBody):
     full: StrictBool = False
 
@@ -158,6 +176,12 @@ class MasterSyncOut(MasterSyncInput):
     created_at: datetime
     updated_at: datetime
     last_run: RunOut | None = None
+
+
+class MasterSyncCapabilities(BaseModel):
+    manual: bool
+    cron: bool
+    min_interval_seconds: int | None
 
 
 class MasterSyncList(BaseModel):
@@ -228,6 +252,8 @@ def _error(exc: MappingError | UpstreamError) -> ApiError:
         "master_sync_running",
         "permission_denied",
         "schedule_cron_invalid",
+        "schedule_interval_too_short",
+        "version_conflict",
     }:
         return ApiError(exc.code)
     return ApiError(
@@ -306,6 +332,36 @@ def create_master_router(coordinator: MasterSyncCoordinator | None = None) -> AP
     @page_route(
         router,
         "GET",
+        "/master-syncs/capabilities",
+        spec=_READ,
+        response_model=MasterSyncCapabilities,
+    )
+    async def master_sync_capabilities(request: Request) -> MasterSyncCapabilities:
+        from datafoundation.config import Settings
+        from datafoundation.connect.master_sync.runtime import (
+            master_available,
+            master_cron_available,
+        )
+
+        actual = getattr(request.app.state, "master_sync_coordinator", None)
+        settings = getattr(request.app.state, "settings", None)
+        # Presentation only: never exercise an injected/fake coordinator or
+        # report a marker merely because the schema supports the schedule.
+        if (
+            not isinstance(actual, MasterSyncCoordinator)
+            or actual.db is not database(request)
+            or not isinstance(settings, Settings)
+        ):
+            return MasterSyncCapabilities(manual=False, cron=False, min_interval_seconds=None)
+        manual = await master_available(actual.db, settings)
+        cron = manual and await master_cron_available(actual.db, settings)
+        return MasterSyncCapabilities(
+            manual=manual, cron=cron, min_interval_seconds=actual.min_interval
+        )
+
+    @page_route(
+        router,
+        "GET",
         "/master-syncs",
         spec=_READ,
         response_model=MasterSyncList,
@@ -328,15 +384,24 @@ def create_master_router(coordinator: MasterSyncCoordinator | None = None) -> AP
         return MasterSyncList(items=[_mapping_view(row) for row in rows], total=count)
 
     async def save(request: Request, body: MasterSyncInput, existing: Row | None) -> MasterSyncOut:
-        actual = await worker(request)
         actor = current_principal(request)
         if existing is None and body.key is None or existing is not None and body.key is not None:
             raise ApiError("mapping_invalid")
-        if body.schedule.type != "manual":
-            # No periodic source-reader scheduling is installed in this component.
-            # Accepting an enabled cron prematurely would report a schedule that cannot run.
-            raise ApiError("schedule_cron_invalid")
-        values = body.model_dump(exclude_unset=True) | {
+        # A new/edited schedule requires the actual current async capability,
+        # not a cached UI flag. An unchanged disable is a metadata-only path.
+        cron_requested = body.schedule.type == "cron"
+        stamp = body.if_updated_at if isinstance(body, MasterSyncUpdate) else None
+        existing_schedule = None
+        if existing is not None:
+            existing_schedule = existing["schedule"]
+            if isinstance(existing_schedule, str):
+                existing_schedule = json.loads(existing_schedule)
+        existing_cron = (
+            isinstance(existing_schedule, dict) and existing_schedule.get("type") == "cron"
+        )
+        if (cron_requested or existing_cron) and existing is not None and stamp is None:
+            raise ApiError("version_conflict")
+        values = body.model_dump(exclude_unset=True, exclude={"if_updated_at"}) | {
             "filter": body.filter,
             "batch_size": body.batch_size,
             "enabled": body.enabled,
@@ -347,11 +412,49 @@ def create_master_router(coordinator: MasterSyncCoordinator | None = None) -> AP
         }
         try:
             spec = parse_spec(values, actor.tenant_id)
+            schedule = body.schedule.model_dump(exclude_unset=True)
+            if existing is not None and existing_cron and not body.enabled:
+                unchanged = schedule == existing_schedule and spec == replace(
+                    parse_spec(existing, actor.tenant_id), enabled=False
+                )
+                if unchanged:
+                    # Disabling must not depend on a functioning external target.
+                    async with database(request).in_tenant(actor.tenant_id) as tx:
+                        _p, features = await _snapshot(tx, actor.tenant_id, actor.user_id)
+                        if "df.master_sync.manage" not in features:
+                            raise ApiError("permission_denied")
+                        current = await tx.fetchrow(
+                            "SELECT * FROM df.master_syncs WHERE id=$1 FOR UPDATE", spec.id
+                        )
+                        if current is None:
+                            raise ApiError("master_sync_not_found")
+                        if current["updated_at"] != stamp:
+                            raise ApiError("version_conflict")
+                        await disable_locked(tx, actor.tenant_id, spec.id, current)
+                        await record(
+                            tx,
+                            tenant_id=actor.tenant_id,
+                            action="master_sync.update",
+                            actor=Actor("member", str(actor.user_id)),
+                            target_type="master_sync",
+                            target_id=str(spec.id),
+                            after={"enabled": False},
+                        )
+                    return _mapping_view(await find(request, spec.id))
+            actual = await worker(request)
+            if cron_requested:
+                capability = getattr(request.app.state, "master_sync_cron_available", None)
+                if not callable(capability) or not inspect.iscoroutinefunction(capability):
+                    raise ApiError("schedule_cron_invalid")
+                if await capability() is not True:
+                    raise ApiError("worker_required")
             mapping_id = await actual.save(
                 spec,
                 actor.user_id,
-                body.schedule.model_dump(exclude_unset=True),
+                schedule,
                 update=existing is not None,
+                cron_authorized=cron_requested,
+                if_updated_at=stamp,
             )
         except (MappingError, UpstreamError) as exc:
             raise _error(exc) from None
@@ -389,12 +492,14 @@ def create_master_router(coordinator: MasterSyncCoordinator | None = None) -> AP
         response_model_exclude_unset=True,
     )
     async def master_sync_update(
-        request: Request, mapping_id: UUID, body: MasterSyncInput
+        request: Request, mapping_id: UUID, body: MasterSyncUpdate
     ) -> MasterSyncOut:
         return await save(request, body, await find(request, mapping_id))
 
     @page_route(router, "DELETE", "/master-syncs/{mapping_id}", spec=_WRITE, status_code=204)
-    async def master_sync_delete(request: Request, mapping_id: UUID) -> Response:
+    async def master_sync_delete(
+        request: Request, mapping_id: UUID, if_updated_at: AwareDatetime | None = None
+    ) -> Response:
         await worker(request)
         actor = current_principal(request)
         async with database(request).in_tenant(actor.tenant_id) as tx:
@@ -405,11 +510,23 @@ def create_master_router(coordinator: MasterSyncCoordinator | None = None) -> AP
             if "df.master_sync.manage" not in features:
                 raise ApiError("permission_denied")
             found = await tx.fetchrow(
-                "SELECT id FROM df.master_syncs WHERE id=$1 FOR UPDATE", mapping_id
+                "SELECT id,schedule,updated_at FROM df.master_syncs WHERE id=$1 FOR UPDATE",
+                mapping_id,
             )
             if found is None:
                 raise ApiError("master_sync_not_found")
-            if await tx.fetchval(
+            schedule = found["schedule"]
+            if isinstance(schedule, str):
+                schedule = json.loads(schedule)
+            if isinstance(schedule, dict) and schedule.get("type") == "cron":
+                if if_updated_at is None or found["updated_at"] != if_updated_at:
+                    raise ApiError("version_conflict")
+                try:
+                    await cancel_unclaimed_run(tx, actor.tenant_id, mapping_id)
+                    await replace_slot(tx, actor.tenant_id, mapping_id, schedule, enabled=False)
+                except MappingError as exc:
+                    raise _error(exc) from None
+            elif await tx.fetchval(
                 """SELECT EXISTS(SELECT 1 FROM df.master_sync_runs WHERE master_sync_id=$1
                                    AND status IN ('queued','running'))""",
                 mapping_id,

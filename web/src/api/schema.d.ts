@@ -1,4 +1,4 @@
-// 由 gen-api 生成,勿手改。输入 src/api/openapi.json 的 SHA-256:7712e7ed3c6fbd4d96a82a47808005e754bfc77a9c105c8c839f5d386389bd54
+// 由 gen-api 生成,勿手改。输入 src/api/openapi.json 的 SHA-256:e08c59f042b86e10a4f3edc8f39316f9d9599d9f411b4b84c3ab13a1631af4dd
 export interface paths {
     "/api/v1/action-runs": {
         parameters: {
@@ -725,6 +725,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lineage/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Graph */
+        get: operations["graph_api_v1_lineage_graph_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/master-syncs": {
         parameters: {
             query?: never;
@@ -737,6 +754,23 @@ export interface paths {
         put?: never;
         /** Master Sync Create */
         post: operations["master_sync_create_api_v1_master_syncs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master-syncs/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Master Sync Capabilities */
+        get: operations["master_sync_capabilities_api_v1_master_syncs_capabilities_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2822,6 +2856,55 @@ export interface components {
             /** Version */
             version?: number | null;
         };
+        /** GraphEdge */
+        GraphEdge: {
+            /** From */
+            from: string;
+            /** To */
+            to: string;
+            via: components["schemas"]["GraphVia"];
+        };
+        /** GraphNode */
+        GraphNode: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "source" | "dataset";
+        };
+        /** GraphOut */
+        GraphOut: {
+            /** Edges */
+            edges: components["schemas"]["GraphEdge"][];
+            /** Hidden Count */
+            hidden_count: number;
+            /** Nodes */
+            nodes: components["schemas"]["GraphNode"][];
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** GraphVia */
+        GraphVia: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "registration" | "upload";
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -3086,6 +3169,15 @@ export interface components {
             property: string;
             value: components["schemas"]["JsonValue"];
         };
+        /** MasterSyncCapabilities */
+        MasterSyncCapabilities: {
+            /** Cron */
+            cron: boolean;
+            /** Manual */
+            manual: boolean;
+            /** Min Interval Seconds */
+            min_interval_seconds: number | null;
+        };
         /** MasterSyncInput */
         MasterSyncInput: {
             /**
@@ -3194,6 +3286,44 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** MasterSyncUpdate */
+        MasterSyncUpdate: {
+            /**
+             * Batch Size
+             * @default 500
+             */
+            batch_size: number;
+            delete_policy?: components["schemas"]["DeletePolicyBody"];
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /** Fields */
+            fields: components["schemas"]["FieldBody"][];
+            /**
+             * Filter
+             * @default
+             */
+            filter: string;
+            identity: components["schemas"]["IdentityBody"];
+            /** If Updated At */
+            if_updated_at?: string | null;
+            /** Key */
+            key?: string | null;
+            /** Name */
+            name: string;
+            /** Object Type */
+            object_type: string;
+            /** Owner Id */
+            owner_id?: string | null;
+            schedule: components["schemas"]["ScheduleBody"];
+            /**
+             * Source Dataset Id
+             * Format: uuid
+             */
+            source_dataset_id: string;
         };
         /** Me */
         Me: {
@@ -6319,6 +6449,39 @@ export interface operations {
             };
         };
     };
+    graph_api_v1_lineage_graph_get: {
+        parameters: {
+            query: {
+                node: string;
+                direction?: "up" | "down" | "both";
+                depth?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     master_sync_list_api_v1_master_syncs_get: {
         parameters: {
             query?: {
@@ -6384,6 +6547,26 @@ export interface operations {
             };
         };
     };
+    master_sync_capabilities_api_v1_master_syncs_capabilities_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterSyncCapabilities"];
+                };
+            };
+        };
+    };
     master_sync_get_api_v1_master_syncs__mapping_id__get: {
         parameters: {
             query?: never;
@@ -6426,7 +6609,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MasterSyncInput"];
+                "application/json": components["schemas"]["MasterSyncUpdate"];
             };
         };
         responses: {
@@ -6452,7 +6635,9 @@ export interface operations {
     };
     master_sync_delete_api_v1_master_syncs__mapping_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                if_updated_at?: string | null;
+            };
             header?: never;
             path: {
                 mapping_id: string;

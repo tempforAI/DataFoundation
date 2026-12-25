@@ -127,7 +127,10 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
         if booted.settings.tier == 1:
             from datafoundation.connect.master_sync.admission import FileAdmissionReader
             from datafoundation.connect.master_sync.coordinator import MasterSyncCoordinator
-            from datafoundation.connect.master_sync.runtime import master_available
+            from datafoundation.connect.master_sync.runtime import (
+                master_available,
+                master_cron_available,
+            )
             from datafoundation.connect.master_sync.target import target_factory
 
             admission = FileAdmissionReader(Path(booted.settings.data_dir))
@@ -142,7 +145,11 @@ async def run_server(env: Mapping[str, str], *, port: int = HTTP_PORT) -> None:
             async def master_ready() -> bool:
                 return await master_available(booted.db, booted.settings)
 
+            async def master_cron_ready() -> bool:
+                return await master_cron_available(booted.db, booted.settings)
+
             app.state.master_sync_available = master_ready
+            app.state.master_sync_cron_available = master_cron_ready
         if paired is not None:
             bridge.include_verified_protocol(paired)
         bridge_task = asyncio.create_task(bridge.run(stop, lambda: server.started))
@@ -241,7 +248,11 @@ def clear_worker_tmp(data_root: Path) -> None:
 async def run_worker(booted: Booted, stop: asyncio.Event) -> None:
     """`df-worker` 主循环:任务运行时(认领全部种类、心跳行、维护排程,08 §8.6、14 §8.1)。"""
     from datafoundation.ai.runtime import mark_catalog
-    from datafoundation.connect.master_sync.runtime import register_shared_master_worker
+    from datafoundation.connect.master_sync.runtime import (
+        MasterCronWorker,
+        register_shared_cron_worker,
+        register_shared_master_worker,
+    )
     from datafoundation.engine.factory import EngineUnavailable
     from datafoundation.gateway.assembly import container_memory_mib
     from datafoundation.gateway.exports.runtime import register_shared_export_worker
@@ -250,26 +261,34 @@ async def run_worker(booted: Booted, stop: asyncio.Event) -> None:
 
     registry = build_registry(booted.settings, db=booted.db)
     worker_id: str | None = None
+    master_cron: MasterCronWorker | None = None
     if booted.settings.tier == 1:
         try:
-            # Only the proved combined registry returns the master marker.
-            # Unknown cgroup limits or an insufficient budget must never
-            # advertise master work. Do not reuse a partially built registry.
-            worker_id = register_shared_master_worker(
+            # The fifth marker is emitted only with the actual combined budget,
+            # schedule handler and mandatory repair hook. Never reuse a partial
+            # registration after an unavailable capability.
+            master_cron = register_shared_cron_worker(
                 registry, booted.db, booted.settings, EXTENSION_DIR
             )
+            worker_id = master_cron.worker_id
         except EngineUnavailable:
             registry = build_registry(booted.settings, db=booted.db)
             try:
-                worker_id = register_shared_export_worker(
-                    registry,
-                    booted.settings,
-                    EXTENSION_DIR,
-                    container_limit_mib=container_memory_mib(),
+                worker_id = register_shared_master_worker(
+                    registry, booted.db, booted.settings, EXTENSION_DIR
                 )
             except EngineUnavailable:
-                raise StartupFailed(EXIT_CONFIG, ["worker_engine_budget_unavailable"]) from None
-            worker_id = mark_catalog(worker_id, registry)
+                registry = build_registry(booted.settings, db=booted.db)
+                try:
+                    worker_id = register_shared_export_worker(
+                        registry,
+                        booted.settings,
+                        EXTENSION_DIR,
+                        container_limit_mib=container_memory_mib(),
+                    )
+                except EngineUnavailable:
+                    raise StartupFailed(EXIT_CONFIG, ["worker_engine_budget_unavailable"]) from None
+                worker_id = mark_catalog(worker_id, registry)
     else:
         worker_id = mark_catalog(new_worker_id(), registry)
     runtime = Runtime(
@@ -280,6 +299,7 @@ async def run_worker(booted: Booted, stop: asyncio.Event) -> None:
         alive_file=HEARTBEAT_FILE,
         registry=registry,
         worker_id=worker_id,
+        master_cron=master_cron,
     )
     from datafoundation.operational_metrics import publish_metrics
 

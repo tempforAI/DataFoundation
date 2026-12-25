@@ -22,8 +22,13 @@ from sqlglot import exp
 
 from datafoundation.clock import SYSTEM_CLOCK
 from datafoundation.config import Settings
+from datafoundation.connect.credentials import CredentialEpoch
 from datafoundation.connect.egress import EgressPolicy
-from datafoundation.connect.file_http_source import FileHttpSources, _load_slots
+from datafoundation.connect.file_http_source import (
+    FileHttpSources,
+    _load_slots,
+    http_credential_epoch,
+)
 from datafoundation.connect.http.datasets import endpoint_binding
 from datafoundation.connect.http.reader import Reader
 from datafoundation.connect.http.shape import project
@@ -244,6 +249,9 @@ class ApiFetch:
         # Cache Reader by tenant, source, config, credential, and current egress
         # policy. Never silently replace a live reader bypassing rate limiting.
         self._readers: dict[tuple[UUID, UUID, int, int, EgressPolicy], Reader] = {}
+        self._reader_epochs: dict[
+            tuple[UUID, UUID, int, int, EgressPolicy], CredentialEpoch | None
+        ] = {}
 
     async def _plan(
         self,
@@ -412,37 +420,111 @@ class ApiFetch:
                         original.credential_version,
                         original.policy,
                     )
-                    reader = self._readers.get(key)
-                    if reader is None:
-                        # Refuse a new reader when full, rather than evicting a
-                        # current source's active concurrency/token bucket.
-                        if len(self._readers) >= 1024:
-                            raise GatewayError("source_busy", "API reader capacity reached")
-                        slots = await _load_slots(
+                    epoch = await http_credential_epoch(
+                        tx,
+                        self.settings.master_key,
+                        self.settings.master_key_previous,
+                        original.config,
+                    )
+                    slots = (
+                        {}
+                        if epoch is None
+                        else await _load_slots(
                             tx,
                             caller.tenant_id,
                             original.source_id,
                             original.credential_version,
                             self.settings.master_key,
                             original.config,
+                            previous=self.settings.master_key_previous,
                         )
-                        reader = self._readers.get(key)
-                        if reader is None:
-                            reader = Reader(
-                                original.config,
-                                slots,
-                                original.policy,
-                                concurrency=original.concurrency,
+                    )
+                    if (
+                        await http_credential_epoch(
+                            tx,
+                            self.settings.master_key,
+                            self.settings.master_key_previous,
+                            original.config,
+                        )
+                        != epoch
+                    ):
+                        raise GatewayError("permission_denied", "API credential epoch changed")
+                    reader = self._readers.get(key)
+                    if reader is None:
+                        if len(self._readers) >= 1024:
+                            raise GatewayError("source_busy", "API reader capacity reached")
+                        reader = Reader(
+                            original.config,
+                            slots,
+                            original.policy,
+                            concurrency=original.concurrency,
+                        )
+                        self._readers[key] = reader
+                        self._reader_epochs[key] = epoch
+                    elif self._reader_epochs.get(key) != epoch or not reader.matches_credentials(
+                        slots
+                    ):
+                        # Never replace a potentially active reader and reset
+                        # its semaphore/token bucket on an epoch change. Old
+                        # process/cache is conservatively unavailable until
+                        # the coordinated drain; a fresh node can load it.
+                        raise GatewayError("permission_denied", "API credential epoch changed")
+
+                async def authorize_reader() -> None:
+                    if epoch is None:
+                        return
+                    try:
+                        async with self.db.in_tenant(caller.tenant_id) as scoped:
+                            latest = await self._plan(
+                                scoped, caller, dataset, expected=expected, visible_sets=memo
                             )
-                            self._readers[key] = reader
+                            if latest != original:
+                                raise SourceConflict("source_version_conflict")
+                            if (
+                                await http_credential_epoch(
+                                    scoped,
+                                    self.settings.master_key,
+                                    self.settings.master_key_previous,
+                                    original.config,
+                                )
+                                != epoch
+                            ):
+                                raise SourceConflict("source_version_conflict")
+                            fresh = await _load_slots(
+                                scoped,
+                                caller.tenant_id,
+                                original.source_id,
+                                original.credential_version,
+                                self.settings.master_key,
+                                original.config,
+                                previous=self.settings.master_key_previous,
+                            )
+                            if fresh != slots:
+                                raise SourceConflict("credential_missing")
+                    except (SourceConflict, GatewayError, PolicyError):
+                        raise GatewayError(
+                            "permission_denied", "API authorization changed"
+                        ) from None
+
                 # No transaction held across outbound HTTP, then re-read all
                 # current authorization before touching the raw response.
-                loaded = await reader.read(original.endpoint["key"], clean, max_rows=max_rows)
+                loaded = await reader.read(
+                    original.endpoint["key"], clean, max_rows=max_rows, authorize=authorize_reader
+                )
                 async with self.db.in_tenant(caller.tenant_id) as tx:
                     latest = await self._plan(
                         tx, caller, dataset, expected=expected, visible_sets=memo
                     )
-                    if latest != original:
+                    if (
+                        latest != original
+                        or await http_credential_epoch(
+                            tx,
+                            self.settings.master_key,
+                            self.settings.master_key_previous,
+                            original.config,
+                        )
+                        != epoch
+                    ):
                         raise GatewayError("permission_denied", "API policy or source changed")
                 # Commit prior policy read before native execution. Revocations
                 # can now commit while the bounded private projection operates.
@@ -451,7 +533,16 @@ class ApiFetch:
                     final = await self._plan(
                         tx, caller, dataset, expected=expected, visible_sets=memo
                     )
-                    if final != latest:
+                    if (
+                        final != latest
+                        or await http_credential_epoch(
+                            tx,
+                            self.settings.master_key,
+                            self.settings.master_key_previous,
+                            original.config,
+                        )
+                        != epoch
+                    ):
                         raise GatewayError("permission_denied", "API policy or source changed")
                     nbytes = len(
                         json.dumps(result.rows, ensure_ascii=False, separators=(",", ":")).encode()

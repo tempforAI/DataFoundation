@@ -66,7 +66,8 @@ async def test_worker_target_actual_sealed_auth_jwks_binding_and_revocation() ->
             row,
             key,
             {"installation_id": UUID(setup.install), "service_account_id": UUID(setup.account)},
-        ]
+        ],
+        epoch_settings=settings,
     )
 
     async def respond(req: httpx.Request) -> httpx.Response:
@@ -127,14 +128,14 @@ async def test_worker_target_actual_sealed_auth_jwks_binding_and_revocation() ->
         wrong_env = env | {"DF_CALLBACK_URL": ""}
         with pytest.raises(PairedSsoError):
             await load_paired_auth(
-                cast(Database, RecordingDb(rows=[row, key])),
+                cast(Database, RecordingDb(rows=[row, key], epoch_settings=settings)),
                 load_settings(wrong_env, Role.WORKER),
                 transport=httpx.MockTransport(respond),
             )
         assert not calls
         with pytest.raises(BridgeError, match="permission_denied") as mismatch:
             async with worker_target(
-                cast(Database, RecordingDb(rows=[row, key])),
+                cast(Database, RecordingDb(rows=[row, key], epoch_settings=settings)),
                 load_settings(wrong_env, Role.WORKER),
                 tenant,
                 transport=httpx.MockTransport(respond),

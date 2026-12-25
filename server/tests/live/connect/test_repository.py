@@ -18,6 +18,7 @@ from datafoundation.store import Database
 from datafoundation.store.sealing import DecryptError
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
+from tests.support.source_epoch import initialize_source_epoch
 from tests.support.tenants import new_tenant
 
 pytestmark = pytest.mark.live
@@ -30,6 +31,7 @@ def test_credential_storage_and_tenant_rls(migrated_db: MetaDb) -> None:
         tenant = await new_tenant(db)
         other = await new_tenant(db)
         master = Secret(base64.b64encode(bytes(range(32))).decode())
+        await initialize_source_epoch(db, master)
         wrong = Secret(base64.b64encode(bytes(reversed(range(32)))).decode())
         spec = DatabaseSource(
             "customer",
@@ -113,6 +115,7 @@ def test_probe_cas_and_enable_preconditions(migrated_db: MetaDb) -> None:
         tenant = await new_tenant(db)
         other = await new_tenant(db)
         master = Secret(base64.b64encode(bytes(range(32))).decode())
+        await initialize_source_epoch(db, master)
         spec = DatabaseSource(
             "customer",
             "Customer",

@@ -12,9 +12,9 @@ from uuid import UUID, uuid4
 
 from datafoundation.config import Secret
 from datafoundation.store.db import Tx
-from datafoundation.store.sealing import Sealed
+from datafoundation.store.sealing import DecryptError, Sealed
 
-from .credentials import seal_password, unseal_password
+from .credentials import credential_ring, seal_password, unseal_password
 from .postgres import ProbeResult
 from .source import DatabaseSource
 
@@ -58,9 +58,17 @@ async def create_database_source(
     spec: DatabaseSource,
     master: Secret,
     password: Secret | None,
+    *,
+    previous: Secret | None = None,
 ) -> UUID:
     source = uuid4()
-    sealed = seal_password(master, tenant, source, 1, password) if password is not None else None
+    sealed = None
+    if password is not None:
+        try:
+            ring = await credential_ring(tx, master, previous, for_write=True)
+            sealed = seal_password(ring, tenant, source, 1, password)
+        except DecryptError:
+            raise SourceConflict("credential_missing") from None
     await tx.execute(
         """INSERT INTO df.sources
         (id,tenant_id,key,name,type,description,config,allow_actions,max_concurrency,
@@ -93,6 +101,7 @@ async def replace_password(
     password: Secret | None,
     *,
     verified: ProbeResult | None = None,
+    previous: Secret | None = None,
 ) -> int:
     row = await tx.fetchrow(
         """SELECT config_version,credential_version,lifecycle FROM df.sources
@@ -121,9 +130,12 @@ async def replace_password(
             source,
         )
     else:
-        await _write(
-            tx, tenant, source, version, seal_password(master, tenant, source, version, password)
-        )
+        try:
+            ring = await credential_ring(tx, master, previous, for_write=True)
+            value = seal_password(ring, tenant, source, version, password)
+        except DecryptError:
+            raise SourceConflict("credential_missing") from None
+        await _write(tx, tenant, source, version, value)
     await tx.execute(
         """UPDATE df.sources SET credential_version=$3,config_version=config_version+1,
         discovery_status=CASE WHEN discovery_status='succeeded'
@@ -162,6 +174,8 @@ async def load_password(
     source: UUID,
     expected_credential_version: int,
     master: Secret,
+    *,
+    previous: Secret | None = None,
 ) -> Secret:
     row = await tx.fetchrow(
         """SELECT c.kek_id,c.wrapped_dek,c.dek_nonce,c.nonce,c.ciphertext
@@ -179,7 +193,8 @@ async def load_password(
     sealed = Sealed(
         row["kek_id"], row["wrapped_dek"], row["dek_nonce"], row["nonce"], row["ciphertext"]
     )
-    return unseal_password(master, tenant, source, expected_credential_version, sealed)
+    ring = await credential_ring(tx, master, previous)
+    return unseal_password(ring, tenant, source, expected_credential_version, sealed)
 
 
 _PROBE_CATEGORIES = frozenset(

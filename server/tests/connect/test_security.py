@@ -19,6 +19,7 @@ from datafoundation.connect.source import (
     parse_database_config,
 )
 from datafoundation.store.sealing import DecryptError
+from tests.support.source_epoch import synthetic_ring
 
 BASE = {"host": "db.example.com", "database": "sales", "username": "reader"}
 
@@ -51,12 +52,15 @@ def test_credential_aad_prevents_tenant_source_and_version_replay() -> None:
     master = Secret(base64.b64encode(b"x" * 32).decode())
     password = database_password({"password": "synthetic-credential"})
     tenant, source = UUID(int=1), UUID(int=2)
-    sealed = seal_password(master, tenant, source, 1, password)
+    sealed = seal_password(synthetic_ring(master), tenant, source, 1, password)
     assert b"synthetic-credential" not in sealed.ciphertext
-    assert unseal_password(master, tenant, source, 1, sealed).reveal() == password.reveal()
+    assert (
+        unseal_password(synthetic_ring(master), tenant, source, 1, sealed).reveal()
+        == password.reveal()
+    )
     for args in ((UUID(int=3), source, 1), (tenant, UUID(int=4), 1), (tenant, source, 2)):
         with pytest.raises(DecryptError, match="credential unavailable"):
-            unseal_password(master, *args, sealed)
+            unseal_password(synthetic_ring(master), *args, sealed)
     assert "synthetic-credential" not in repr(password)
 
 

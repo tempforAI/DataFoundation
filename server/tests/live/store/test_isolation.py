@@ -162,28 +162,48 @@ def test_owner_retention_cleanup_can_delete_audit_rows(migrated_db: MetaDb) -> N
 
 
 @pytest.mark.req("05:05-06")
-def test_only_five_security_definer_functions_all_locked_down(migrated_db: MetaDb) -> None:
+def test_only_declared_security_definer_functions_all_locked_down(migrated_db: MetaDb) -> None:
     rows = run(
         migrated_db.owner_fetch(
-            """SELECT p.proname, p.proconfig,
-                      has_function_privilege('df_app', p.oid, 'EXECUTE') AS app_exec,
-                      EXISTS (SELECT 1
-                                FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
-                               WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public_exec
-                 FROM pg_proc AS p JOIN pg_namespace AS n ON n.oid = p.pronamespace
-                WHERE n.nspname = 'df' AND p.prosecdef ORDER BY p.proname"""
+            """SELECT p.proname, p.proconfig, pg_get_userbyid(p.proowner) AS owner_role,
+                       p.prorettype='pg_catalog.trigger'::regtype AS returns_trigger,
+                       ARRAY(SELECT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+                             WHERE t.tgfoid=p.oid AND NOT t.tgisinternal
+                             ORDER BY c.relname) AS trigger_tables,
+                       has_function_privilege('df_app', p.oid, 'EXECUTE') AS app_exec,
+                       EXISTS (SELECT 1
+                                 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                                WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public_exec
+                  FROM pg_proc AS p JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                 WHERE n.nspname = 'df' AND p.prosecdef ORDER BY p.proname"""
         )
     )
-    assert [r["proname"] for r in rows] == [
+    # The five original cross-tenant functions retain their exact application
+    # callable boundary. New forward fences are trigger-only, not an expansion
+    # of cross-tenant application calls. Their precise attached table is proven.
+    callable_names = {
         "claim_job",
         "list_tenants",
         "release_host_jobs",
         "resolve_app_key",
         "resolve_session",
-    ]
+    }
+    trigger_only = {
+        "identity_envelope_epoch_fence": "master_sync_state",
+        "lake_provision_status_fence": "tenant_lake_catalogs",
+        "platform_envelope_epoch_fence": "platform_secrets",
+        "tenant_envelope_epoch_fence": "sealed_secrets",
+    }
+    assert [r["proname"] for r in rows] == sorted(callable_names | set(trigger_only))
     for row in rows:
-        assert any(str(c).startswith("search_path=") for c in row["proconfig"] or [])
-        assert row["app_exec"] and not row["public_exec"]
+        name = row["proname"]
+        assert [str(x).replace(" ", "") for x in row["proconfig"]] == ["search_path=pg_catalog,df"]
+        assert row["owner_role"] == migrated_db.owner and not row["public_exec"]
+        if name in callable_names:
+            assert row["app_exec"] and not row["returns_trigger"] and row["trigger_tables"] == []
+        else:
+            assert not row["app_exec"] and row["returns_trigger"]
+            assert row["trigger_tables"] == [trigger_only[name]]
 
 
 @pytest.mark.req("05:05-06")

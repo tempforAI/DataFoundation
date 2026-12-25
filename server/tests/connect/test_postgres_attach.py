@@ -18,6 +18,7 @@ import pytest
 
 from datafoundation.config import Role, Secret, load_settings
 from datafoundation.connect import postgres_attach as a
+from datafoundation.connect.credentials import CredentialEpoch
 from datafoundation.connect.egress import EgressPolicy, PinnedTarget
 from datafoundation.connect.native_identity import (
     DB_IDENTITY_SQL,
@@ -28,6 +29,7 @@ from datafoundation.connect.source import PostgresConfig
 from datafoundation.store import Database
 from tests.connect.test_service_unit import NOW, SOURCE, TENANT
 from tests.support.env import base_env
+from tests.support.source_epoch import legacy_epoch_rows
 
 DATASET, BATCH, OBJ = (UUID(int=i) for i in range(20, 23))
 SETTINGS = load_settings(base_env(), Role.SERVER)
@@ -55,6 +57,7 @@ BINDING = a._Binding(
     30,
     (COLUMN,),
     None,
+    CredentialEpoch("legacy_unverified", 1, 1, 1, None),
 )
 RAW = [("id", "integer", "int4", "pg_catalog", None, 32, 0, "")]
 
@@ -109,6 +112,8 @@ class Memory:
         return self.obj
 
     async def fetch(self, sql: str, *args: Any) -> Any:
+        if "FROM df.key_epoch_state" in sql:
+            return legacy_epoch_rows(SETTINGS.master_key)
         if "df.source_object_columns" in sql:
             return self.source_cols
         if "df.dataset_columns" in sql:
@@ -168,7 +173,7 @@ async def test_preparation_one_shot_expiry_current_rules(monkeypatch: pytest.Mon
     db = cast(Database, mem)
     secret = Secret("synthetic")
 
-    async def load(*args: Any) -> Secret:
+    async def load(*args: Any, **kwargs: Any) -> Secret:
         return secret
 
     async def pin(*args: Any) -> PinnedTarget:

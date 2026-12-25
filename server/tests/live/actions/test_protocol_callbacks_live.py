@@ -23,6 +23,7 @@ from tests.live.actions.test_runs_live import SyntheticBackend
 from tests.support.env import random_key
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
+from tests.support.source_epoch import initialize_source_epoch
 from tests.support.tenants import new_member, new_tenant
 
 
@@ -73,7 +74,9 @@ def test_signed_callbacks_real_pg_replay_and_terminal_mapping(migrated_db: MetaD
                     owner.user_id,
                 )
             backend = SyntheticBackend()
-            service = Actions(db, Secret(random_key()), backend)
+            master = Secret(random_key())
+            await initialize_source_epoch(db, master)
+            service = Actions(db, master, backend)
             adapter = ActionCallbacks(service, wait_seconds=0)
 
             async def current() -> bool:

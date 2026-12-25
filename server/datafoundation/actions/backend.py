@@ -19,6 +19,7 @@ from sqlglot import exp
 
 from datafoundation.config import Settings
 from datafoundation.connect.action_postgres import execute_postgres_action
+from datafoundation.connect.credentials import CredentialEpoch, read_credential_epoch
 from datafoundation.connect.egress import EgressPolicy, Rule, policy_from_settings
 from datafoundation.connect.file_http_source import _load_slots
 from datafoundation.connect.http.action import HttpAction
@@ -44,6 +45,7 @@ class Prepared:
     policy: EgressPolicy
     snapshot: Snapshot
     tx: Tx
+    credential_epoch: CredentialEpoch
 
 
 class ProductionBackend:
@@ -112,7 +114,24 @@ class ProductionBackend:
                     Rule.parse(r["host"] or r["cidr"]) for r in rules if r["kind"] == "restrict"
                 ),
             )
-            yield Prepared(caller.tenant, source, policy, snap, tx)
+            epoch = await self._epoch(tx)
+            if caller.credential_epoch is not None and caller.credential_epoch != epoch:
+                raise ActionFailure("permission_denied")
+            yield Prepared(caller.tenant, source, policy, snap, tx, epoch)
+
+    async def _epoch(self, tx: Tx) -> CredentialEpoch:
+        try:
+            return await read_credential_epoch(
+                tx, self.settings.master_key, self.settings.master_key_previous, for_write=True
+            )
+        except DecryptError:
+            raise ActionFailure("permission_denied") from None
+
+    async def _authorize_epoch(self, prepared: Prepared) -> None:
+        # Same transaction owns the ordinary authorization/source locks. This
+        # fresh READ COMMITTED statement doesn't create a second metadata Tx.
+        if await self._epoch(prepared.tx) != prepared.credential_epoch:
+            raise ActionFailure("permission_denied")
 
     async def _shape(
         self, p: Prepared, target: dict[str, Any]
@@ -173,7 +192,9 @@ class ProductionBackend:
             p.source["id"],
             p.source["credential_version"],
             self.settings.master_key,
+            previous=self.settings.master_key_previous,
         )
+        await self._authorize_epoch(p)
         # The current metadata authorization transaction holds source/tenant
         # locks. Never wait across them for a process-local native slot.
         try:
@@ -194,11 +215,13 @@ class ProductionBackend:
             timeout=action["timeout_seconds"],
             expected_identity=native_identity,
             source_lease=lease,
+            authorize=lambda: self._authorize_epoch(p),
         )
         if not preview:
             return result
         if result.status != "succeeded":
             raise ActionFailure(result.code)
+        await self._authorize_epoch(p)
         rows = await self._protect_preview(
             p,
             caller,
@@ -302,14 +325,17 @@ class ProductionBackend:
             p.source["credential_version"],
             self.settings.master_key,
             config,
+            previous=self.settings.master_key_previous,
         )
-        adapter = HttpAction(config, slots, p.policy)
+        await self._authorize_epoch(p)
+        adapter = HttpAction(config, slots, p.policy, authorize=lambda: self._authorize_epoch(p))
         target = json.loads(action["target"])
         endpoint = target.get("write_endpoint")
         if not isinstance(endpoint, str):
             raise ActionFailure("action_target_not_found")
         if preview:
             await adapter.preview(endpoint, params)
+            await self._authorize_epoch(p)
             return Preview(None)
         result = await adapter.execute(endpoint, params, idempotency_key)
         return Outcome(

@@ -25,6 +25,7 @@ from datafoundation.tenancy.principal import resolve_session
 from tests.live.connect.test_postgres_probe import target  # noqa: F401
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
+from tests.support.source_epoch import initialize_source_epoch
 from tests.support.tenants import new_member, new_tenant
 
 pytestmark = pytest.mark.live
@@ -49,10 +50,12 @@ def test_real_source_ddl_marks_only_matching_dataset_and_hides_removed_column(
             "DF_DB_ADMIN_URL": Secret("postgresql://unit@meta-admin.example:5432/unit"),
             "DF_EGRESS_ALLOW": (),
             "DF_MASTER_KEY": master,
+            "DF_MASTER_KEY_PREVIOUS": None,
         },
     )
 
     async def body(db: Database) -> None:
+        await initialize_source_epoch(db, master)
         tenant, other = await new_tenant(db), await new_tenant(db)
         owner, outsider = (
             await new_member(db, tenant, identity="owner"),

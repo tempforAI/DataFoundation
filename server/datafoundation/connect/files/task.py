@@ -330,10 +330,11 @@ async def _land(ctx: JobContext, root: Path, extensions: Path) -> dict[str, Any]
             current = await tx.fetchrow(
                 """SELECT f.id FROM df.file_versions f JOIN df.sources s
                     ON s.id=f.source_id AND s.tenant_id=f.tenant_id
-                    WHERE f.id=$1 AND f.job_id=$2 AND f.status='ready'
+                    WHERE f.id=$1 AND f.job_id=$2 AND f.source_id=$3 AND f.status='ready'
                     AND s.type='file' AND s.lifecycle IN ('draft','enabled') FOR UPDATE OF f""",
                 version,
                 ctx.job.id,
+                row["source_id"],
             )
             if current is None:
                 raise JobNotNeeded("file_version_not_ready")
@@ -354,7 +355,7 @@ async def _land(ctx: JobContext, root: Path, extensions: Path) -> dict[str, Any]
                     actor,
                     item.rows,
                 )
-                if dataset is None:
+                if not isinstance(dataset, UUID):
                     raise JobFailed("dataset_name_taken")
                 for ordinal, (name, kind) in enumerate(item.columns, 1):
                     logical = "decimal(38,10)" if kind == "decimal" else kind
@@ -369,6 +370,16 @@ async def _land(ctx: JobContext, root: Path, extensions: Path) -> dict[str, Any]
                         logical,
                         _SAFE_TYPES[kind],
                     )
+                # New committed dataset only: provenance uses the already
+                # authorized, locked current file-version/source binding.
+                await tx.execute(
+                    """INSERT INTO df.lineage_edges(tenant_id,from_type,from_id,to_type,to_id,
+                       via_type,via_id) VALUES($1,'source',$2,'dataset',$3,'upload',$4)""",
+                    ctx.job.tenant_id,
+                    str(row["source_id"]),
+                    str(dataset),
+                    str(version),
+                )
             await tx.execute(
                 """UPDATE df.tenants SET file_bytes_used=file_bytes_used+$2,
                    usage_updated_at=clock_timestamp(),policy_version=policy_version+1

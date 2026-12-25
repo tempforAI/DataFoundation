@@ -2,7 +2,8 @@
 
 Internal only: the locked connection is not a user-SQL authorization boundary.
 The gateway and OS-level read-only mount remain mandatory. Source/lake attachment
-and production instance management are intentionally not implemented here.
+and production instance management are not registered here. The reserved
+one-use local lake hook is synthetic-only and does not enable runtime mounting.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import duckdb
 
 if TYPE_CHECKING:
     from datafoundation.connect.postgres_attach import PreparedPostgres
+    from datafoundation.engine.lake_mount import _NativeLake
 
 Role = Literal["server", "worker"]
 _BUILTIN_EXTENSIONS = frozenset({"core_functions", "icu", "json", "parquet"})
@@ -170,7 +172,10 @@ def _verify(
 
 
 def open_locked_snapshot(
-    spec: SnapshotSpec, *, postgres_mount: PreparedPostgres | None = None
+    spec: SnapshotSpec,
+    *,
+    postgres_mount: PreparedPostgres | None = None,
+    lake_mount: _NativeLake | None = None,
 ) -> duckdb.DuckDBPyConnection:
     """Create a unique phase-one snapshot instance, or fail closed.
 
@@ -179,8 +184,20 @@ def open_locked_snapshot(
     is independently verified and locked before it is returned.
     """
     con: duckdb.DuckDBPyConnection | None = None
+    native_lake: _NativeLake | None = None
     try:
         directories, spill = _paths(spec)
+        if lake_mount is not None:
+            from .lake_mount import _NativeLake as NativeLake
+
+            if type(lake_mount) is not NativeLake:
+                raise EngineUnavailable("typed lake mount required")
+            native_lake = lake_mount
+            if postgres_mount is not None:
+                raise EngineUnavailable("combined mount unavailable")
+            # DuckDB canonicalizes allowed_directories order. Preserve exact
+            # ordered self-check by supplying the canonical sorted list.
+            directories = sorted([*directories, *native_lake.directories(spec)])
         extension_dir = _directory(spec.extension_dir)
         if (
             type(spec.threads) is not int
@@ -232,11 +249,19 @@ def open_locked_snapshot(
             from datafoundation.connect.postgres_attach import attach_prepared
 
             attach_prepared(con, spec.tenant_id, postgres_mount)
+        if native_lake is not None:
+            native_lake.attach(con, spec)
         con.execute("SET enable_external_access = false")
         con.execute("SET lock_configuration = true")
         _verify(con, spec, directories, spill)
+        if native_lake is not None and con.execute(
+            "SELECT current_setting('pg_connection_limit')"
+        ).fetchone() != (2,):
+            raise EngineUnavailable("lake connection budget self-check failed")
         return con
     except Exception:
+        if native_lake is not None:
+            native_lake.discard()
         if postgres_mount is not None:
             postgres_mount.discard()
         if con is not None:

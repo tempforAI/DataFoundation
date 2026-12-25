@@ -6,6 +6,7 @@ import asyncio
 import base64
 import copy
 import math
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -124,6 +125,10 @@ class Reader:
         self._token: Secret | None = None
         self._expires: datetime | None = None
 
+    def matches_credentials(self, slots: dict[str, Secret]) -> bool:
+        """Never expose cached secret bytes to the caller."""
+        return self._slots == slots
+
     async def _rate_limit(self) -> None:
         async with self._rate_lock:
             while True:
@@ -155,8 +160,16 @@ class Reader:
         except KeyError:
             raise HttpFailure("auth_failed") from None
 
-    async def _oauth(self, auth: dict[str, Any], limits: Limits, force: bool = False) -> str:
+    async def _oauth(
+        self,
+        auth: dict[str, Any],
+        limits: Limits,
+        force: bool = False,
+        authorize: Callable[[], Awaitable[None]] | None = None,
+    ) -> str:
         async with self._oauth_lock:
+            if authorize is not None:
+                await authorize()
             if (
                 not force
                 and self._token is not None
@@ -191,6 +204,8 @@ class Reader:
             else:
                 form = fields
             await self._rate_limit()
+            if authorize is not None:
+                await authorize()
             # Token endpoint redirects are deliberately disabled: never forward
             # an application secret to another endpoint.
             result = await request_json(
@@ -208,7 +223,10 @@ class Reader:
                 ),
                 auth_query=frozenset(fields),
                 ca_pem=self._ca_pem,
+                authorize=authorize,
             )
+            if authorize is not None:
+                await authorize()
             _status(result.status)
             response = auth.get("response", {})
             token = json_path(result.data, response.get("access_token_path", "$.access_token"))
@@ -229,7 +247,13 @@ class Reader:
             return token
 
     async def _auth(
-        self, headers: dict[str, str], query: dict[str, Any], limits: Limits, *, force: bool
+        self,
+        headers: dict[str, str],
+        query: dict[str, Any],
+        limits: Limits,
+        *,
+        force: bool,
+        authorize: Callable[[], Awaitable[None]] | None = None,
     ) -> frozenset[str]:
         auth = self._spec["auth"]
         kind = auth["type"]
@@ -243,7 +267,9 @@ class Reader:
             if kind == "oauth2_client_credentials":
                 inject = auth.get("inject", {})
                 loc, name = inject.get("in", "header"), inject.get("name", "Authorization")
-                value = inject.get("prefix", "Bearer ") + await self._oauth(auth, limits, force)
+                value = inject.get("prefix", "Bearer ") + await self._oauth(
+                    auth, limits, force, authorize
+                )
             else:
                 loc, name, value = auth["in"], auth["name"], self._slot(auth)
             if loc == "header":
@@ -261,6 +287,7 @@ class Reader:
         body: Any,
         query: dict[str, Any],
         limits: Limits,
+        authorize: Callable[[], Awaitable[None]] | None = None,
     ) -> JsonResponse:
         retry = self._spec.get("retry", {})
         statuses = retry.get("retry_on_status", [429, 502, 503, 504])
@@ -272,7 +299,9 @@ class Reader:
             auth_query: frozenset[str] = frozenset()
             base = checked_url(self._spec["base_url"])
             if origin(url) == origin(base):
-                auth_query = await self._auth(current_headers, current_query, limits, force=False)
+                auth_query = await self._auth(
+                    current_headers, current_query, limits, force=False, authorize=authorize
+                )
             else:
                 current_headers.clear()
                 # Server-supplied pagination hosts must not receive credentials.
@@ -285,6 +314,8 @@ class Reader:
                         params=[(k, v) for k, v in url.params.multi_items() if k != name]
                     )
             await self._rate_limit()
+            if authorize is not None:
+                await authorize()
             try:
                 response = await request_json(
                     self._policy,
@@ -295,7 +326,10 @@ class Reader:
                     limits=limits,
                     auth_query=auth_query,
                     ca_pem=self._ca_pem,
+                    authorize=authorize,
                 )
+                if authorize is not None:
+                    await authorize()
                 if (
                     response.status == 401
                     and self._spec["auth"]["type"] == "oauth2_client_credentials"
@@ -304,12 +338,14 @@ class Reader:
                     and origin(url) == origin(base)
                 ):
                     refreshed = True
-                    await self._oauth(self._spec["auth"], limits, True)
+                    await self._oauth(self._spec["auth"], limits, True, authorize)
                     current_headers, current_query = dict(headers), dict(query)
                     auth_query = await self._auth(
-                        current_headers, current_query, limits, force=False
+                        current_headers, current_query, limits, force=False, authorize=authorize
                     )
                     await self._rate_limit()
+                    if authorize is not None:
+                        await authorize()
                     response = await request_json(
                         self._policy,
                         endpoint["method"],
@@ -319,7 +355,10 @@ class Reader:
                         limits=limits,
                         auth_query=auth_query,
                         ca_pem=self._ca_pem,
+                        authorize=authorize,
                     )
+                    if authorize is not None:
+                        await authorize()
                 if response.status not in statuses or attempt + 1 == max_attempts:
                     return response
                 retry_after = _retry_seconds(response.retry_after, self._clock)
@@ -336,7 +375,13 @@ class Reader:
         raise HttpFailure("upstream_error")
 
     async def read(
-        self, key: str, params: dict[str, Any], *, realtime: bool = True, max_rows: int = 1000
+        self,
+        key: str,
+        params: dict[str, Any],
+        *,
+        realtime: bool = True,
+        max_rows: int = 1000,
+        authorize: Callable[[], Awaitable[None]] | None = None,
     ) -> ReadResult:
         endpoint = next((e for e in self._spec.get("read_endpoints", []) if e["key"] == key), None)
         if endpoint is None:
@@ -363,7 +408,7 @@ class Reader:
         try:
             async with asyncio.timeout(timeout), self._sem:
                 return await self._read(
-                    endpoint, params, self._limits(realtime, timeout), pages, rows
+                    endpoint, params, self._limits(realtime, timeout), pages, rows, authorize
                 )
         except TimeoutError:
             raise HttpFailure("timeout") from None
@@ -375,6 +420,7 @@ class Reader:
         limits: Limits,
         page_cap: int,
         row_cap: int,
+        authorize: Callable[[], Awaitable[None]] | None = None,
     ) -> ReadResult:
         header_values = {**self._spec.get("default_headers", {}), **ep.get("headers", {})}
         headers = render(header_values, params, mode="header")
@@ -403,7 +449,7 @@ class Reader:
                 paging[pagination["page_param"]] = counter
                 if pagination.get("size_param"):
                     paging[pagination["size_param"]] = pagination["size"]
-            response = await self._page(ep, url, headers, body, query, limits)
+            response = await self._page(ep, url, headers, body, query, limits, authorize)
             _status(response.status)
             check = ep.get("error_check", self._spec.get("error_check"))
             if check is not None:

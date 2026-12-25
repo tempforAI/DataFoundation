@@ -16,6 +16,7 @@ from datafoundation.store import Database, Row, Tx
 from tests.support.env import random_key
 from tests.support.metadb import MetaDb, run
 from tests.support.metadb_fixtures import with_db
+from tests.support.source_epoch import initialize_source_epoch
 from tests.support.tenants import new_member, new_tenant
 
 
@@ -90,7 +91,9 @@ def test_action_state_machine_real_pg_no_external_writes(migrated_db: MetaDb) ->
                 user.user_id,
             )
         backend = SyntheticBackend()
-        service = Actions(db, Secret(random_key()), backend)
+        master = Secret(random_key())
+        await initialize_source_epoch(db, master)
+        service = Actions(db, master, backend)
         caller = Caller(tenant, user.user_id, "web", uuid4())
         wrong = Caller(other, outsider.user_id, "web", uuid4())
 

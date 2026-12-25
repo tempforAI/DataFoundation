@@ -2,7 +2,7 @@
 DO $$
 DECLARE
   v_platform text[] := ARRAY['df_schema_migrations','zens_link','zens_jwks_keys','platform_secrets',
-                             'sso_login_states','df_worker_heartbeats'];
+                             'sso_login_states','df_worker_heartbeats','key_epoch_canaries','key_epoch_state'];
   v_append   text[] := ARRAY['access_log','audit_log','audit_anchors','audit_integrity_checks','ai_usage','semantic_releases'];
   v_expr     text   := '(tenant_id = (current_setting(''app.tenant_id''::text))::uuid)';
   r record;
@@ -64,6 +64,54 @@ BEGIN
       RAISE EXCEPTION '检查 c:df_app 对只增表 % 有 UPDATE 或 DELETE', r.t;
     END IF;
   END LOOP;
+  FOR r IN SELECT unnest(ARRAY['key_epoch_state','key_epoch_canaries']) AS t LOOP
+    IF to_regclass('df.' || r.t) IS NOT NULL AND (
+       has_table_privilege('df_app', 'df.' || r.t, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')) THEN
+      RAISE EXCEPTION '检查 c:应用角色不得写密钥纪元表 %', r.t;
+    END IF;
+  END LOOP;
+  IF to_regclass('df.sync_initial_attempts') IS NOT NULL AND (
+     NOT has_table_privilege('df_app','df.sync_initial_attempts','SELECT') OR
+     NOT has_table_privilege('df_app','df.sync_initial_attempts','INSERT') OR
+     has_table_privilege('df_app','df.sync_initial_attempts','UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')) THEN
+    RAISE EXCEPTION '检查 c:同步首次运行开始日记必须只增';
+  END IF;
+  -- 精确列出允许的新 SECURITY DEFINER: 原应用跨租户 API 与仅触发器权限不可混用。
+  FOR r IN SELECT p.proname, p.proconfig, pg_get_userbyid(p.proowner) AS owner_role,
+                  p.prorettype='pg_catalog.trigger'::regtype AS is_trigger,
+                  has_function_privilege('df_app',p.oid,'EXECUTE') AS app_exec,
+                  EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+                           WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS public_exec,
+                  ARRAY(SELECT c.relname::text FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+                        WHERE t.tgfoid=p.oid AND NOT t.tgisinternal ORDER BY c.relname) AS trigger_tables
+             FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+            WHERE n.nspname='df' AND p.prosecdef
+  LOOP
+    IF r.public_exec OR r.owner_role<>current_user OR
+       coalesce(replace(array_to_string(r.proconfig,','),' ',''),'')<>'search_path=pg_catalog,df' THEN
+      RAISE EXCEPTION '检查 c:SECURITY DEFINER % 权限或路径不合格', r.proname;
+    END IF;
+    IF r.proname=ANY(ARRAY['claim_job','list_tenants','release_host_jobs','resolve_app_key','resolve_session']) THEN
+      IF NOT r.app_exec OR r.is_trigger OR cardinality(r.trigger_tables)<>0 THEN
+        RAISE EXCEPTION '检查 c:原特权函数 % 形状不合格', r.proname;
+      END IF;
+    ELSIF r.proname=ANY(ARRAY['identity_envelope_epoch_fence','lake_provision_status_fence',
+                              'platform_envelope_epoch_fence','tenant_envelope_epoch_fence']) THEN
+      IF r.app_exec OR NOT r.is_trigger OR r.trigger_tables<>ARRAY[CASE r.proname
+        WHEN 'identity_envelope_epoch_fence' THEN 'master_sync_state'
+        WHEN 'lake_provision_status_fence' THEN 'tenant_lake_catalogs'
+        WHEN 'platform_envelope_epoch_fence' THEN 'platform_secrets'
+        WHEN 'tenant_envelope_epoch_fence' THEN 'sealed_secrets' END] THEN
+        RAISE EXCEPTION '检查 c:限定触发器 % 权限或绑定不合格', r.proname;
+      END IF;
+    ELSE
+      RAISE EXCEPTION '检查 c:未声明的 SECURITY DEFINER %', r.proname;
+    END IF;
+  END LOOP;
+  IF EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+             WHERE n.nspname='df' AND p.prosecdef GROUP BY p.proname HAVING count(*)<>1) THEN
+    RAISE EXCEPTION '检查 c:SECURITY DEFINER 名称重复';
+  END IF;
   IF has_schema_privilege('df_app', 'df', 'CREATE') THEN
     RAISE EXCEPTION '检查 c:df_app 不得在 df 模式建对象';
   END IF;
@@ -72,7 +120,8 @@ BEGIN
   FOR r IN
     SELECT con.conname, src.relname AS src, dst.relname AS dst,
            (SELECT a.attname FROM pg_attribute AS a WHERE a.attrelid = con.conrelid AND a.attnum = con.conkey[1]) AS first_col,
-           cardinality(con.conkey) AS ncols
+           cardinality(con.conkey) AS ncols,
+           (SELECT a.attname FROM pg_attribute AS a WHERE a.attrelid = dst.oid AND a.attnum = con.confkey[1]) AS dst_col
       FROM pg_constraint AS con
       JOIN pg_class AS src ON src.oid = con.conrelid
       JOIN pg_class AS dst ON dst.oid = con.confrelid
@@ -80,6 +129,10 @@ BEGIN
        AND dst.relname <> 'tenants'
        AND con.conparentid = 0
   LOOP
+    IF r.src = 'key_epoch_state' AND r.dst = 'key_epoch_canaries' AND r.ncols = 1
+       AND r.first_col IN ('active_kek_id','other_kek_id') AND r.dst_col = 'kek_id' THEN
+      CONTINUE;  -- 指定的全局密钥纪元引用，不涉及租户数据。
+    END IF;
     IF r.first_col <> 'tenant_id' OR r.ncols < 2 THEN
       RAISE EXCEPTION '检查 e:外键 %(% → %)不是以 tenant_id 开头的复合外键', r.conname, r.src, r.dst;
     END IF;

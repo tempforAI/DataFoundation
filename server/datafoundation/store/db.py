@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import asyncpg
@@ -107,9 +107,14 @@ class Database:
         self._pool.terminate()
 
     @asynccontextmanager
-    async def in_tenant(self, tenant_id: UUID) -> AsyncIterator[Tx]:
+    async def in_tenant(
+        self, tenant_id: UUID, *, isolation: Literal["repeatable_read"] | None = None
+    ) -> AsyncIterator[Tx]:
         """租户事务:行级安全以 `tenant_id` 生效(05 §1.4)。"""
-        async with self._transaction() as tx:
+        transaction = (
+            self._transaction() if isolation is None else self._transaction(isolation=isolation)
+        )
+        async with transaction as tx:
             await tx.execute(_SET_TENANT, str(tenant_id))
             yield tx
 
@@ -120,10 +125,16 @@ class Database:
             yield tx
 
     @asynccontextmanager
-    async def _transaction(self) -> AsyncIterator[Tx]:
+    async def _transaction(
+        self, *, isolation: Literal["repeatable_read"] | None = None
+    ) -> AsyncIterator[Tx]:
         conn = await _guard(self._pool.acquire())
         try:
-            transaction = conn.transaction()
+            # Start the actual isolation before set_config; RR is not read-only
+            # because the canonical policy loader obtains tenant FOR SHARE.
+            transaction = (
+                conn.transaction() if isolation is None else conn.transaction(isolation=isolation)
+            )
             await _guard(transaction.start())
             try:
                 yield Tx(conn)

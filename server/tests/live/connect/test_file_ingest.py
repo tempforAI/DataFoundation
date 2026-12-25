@@ -19,7 +19,8 @@ from datafoundation.jobs import runtime
 from datafoundation.jobs.queue import claim, finish
 from datafoundation.jobs.registry import JobContext
 from datafoundation.jobs.runtime import build_registry
-from datafoundation.store import Database
+from datafoundation.pipeline.lineage_read import LineageRead, parse_node
+from datafoundation.store import CheckViolation, Database
 from datafoundation.tenancy.principal import resolve_session
 from tests.support.env import base_env, random_key
 from tests.support.metadb import MetaDb, run
@@ -162,8 +163,71 @@ def test_real_upload_worker_preview_rls_and_quota(
                 )
                 == 2
             )
+            edge = await tx.fetchrow(
+                """SELECT from_id,to_id,via_type,via_id FROM df.lineage_edges
+                   WHERE to_id=$1""",
+                str(dataset["id"]),
+            )
+            assert edge is not None and dict(edge) == {
+                "from_id": str(source),
+                "to_id": str(dataset["id"]),
+                "via_type": "upload",
+                "via_id": str(version),
+            }
+        graph = await LineageRead(db).graph(principal, parse_node(f"source:{source}"), "down", 2)
+        assert len(graph.edges) == 1
+        assert graph.edges[0].via.type == "upload" and graph.edges[0].via.id == version
         async with db.in_tenant(other) as tx:
             assert await tx.fetchval("SELECT count(*) FROM df.datasets WHERE name='selected'") == 0
+            assert (
+                await tx.fetchval(
+                    "SELECT count(*) FROM df.lineage_edges WHERE from_id=$1", str(source)
+                )
+                == 0
+            )
+
+        # Actual constraint failure at lineage commit rolls back dataset/columns
+        # and quota, not a partial landed registration. Only synthetic test DB.
+        failed_version = await service.upload(principal, source, "rollback.csv", chunks(data))
+        parse_job = await claim(db, ("file_ingest",), 2, "test-worker")
+        assert parse_job and parse_job.target_id == failed_version
+        parse_result = await entry.handler(JobContext(db, parse_job, SYSTEM_CLOCK))
+        async with db.in_tenant(tenant) as tx:
+            assert await finish(tx, parse_job, "done", result=parse_result)
+            used = await tx.fetchval("SELECT file_bytes_used FROM df.tenants WHERE id=$1", tenant)
+        failed_id = await service.land(principal, failed_version, (Selection("rejected"),))
+        failed = await claim(db, ("file_ingest",), 2, "test-worker")
+        assert failed and failed.id == failed_id
+        await migrated_db.owner_fetch(
+            "ALTER TABLE df.lineage_edges ADD CONSTRAINT test_reject_upload "
+            "CHECK(via_type<>'upload') NOT VALID"
+        )
+        try:
+            with pytest.raises(CheckViolation):
+                await entry.handler(JobContext(db, failed, SYSTEM_CLOCK))
+        finally:
+            await migrated_db.owner_fetch(
+                "ALTER TABLE df.lineage_edges DROP CONSTRAINT test_reject_upload"
+            )
+        async with db.in_tenant(tenant) as tx:
+            assert await finish(tx, failed, "failed", error="synthetic_constraint")
+            assert await tx.fetchval("SELECT count(*) FROM df.datasets WHERE name='rejected'") == 0
+            assert (
+                await tx.fetchval(
+                    "SELECT count(*) FROM df.lineage_edges WHERE via_id=$1", str(failed_version)
+                )
+                == 0
+            )
+            assert (
+                await tx.fetchval("SELECT file_bytes_used FROM df.tenants WHERE id=$1", tenant)
+                == used
+            )
+            assert (
+                await tx.fetchval(
+                    "SELECT count(*) FROM df.lineage_edges WHERE from_id=$1", str(source)
+                )
+                == 1
+            )
         new_job = await service.reparse(principal, version, UploadOptions(delimiter=";"))
         assert new_job != job.id
         async with db.in_tenant(tenant) as tx:

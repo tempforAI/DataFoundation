@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Any
 from uuid import uuid4
@@ -61,12 +62,18 @@ class NativeResult:
 
 
 async def _connect(
-    config: PostgresConfig, password: Secret, policy: EgressPolicy, timeout: int
+    config: PostgresConfig,
+    password: Secret,
+    policy: EgressPolicy,
+    timeout: int,
+    authorize: Callable[[], Awaitable[None]] | None = None,
 ) -> Any:
     target = await pin_target(policy, config.host, config.port)
     if policy.mode == "saas" and config.sslmode in ("disable", "allow", "prefer"):
         raise ProbeFailure("tls_failed")
     ssl = _tls(config, target.host, str(target.ip))
+    if authorize is not None:
+        await authorize()
     return await asyncpg.connect(
         host=str(target.ip),
         port=target.port,
@@ -333,6 +340,7 @@ async def execute_postgres_action(
     timeout: int = 10,
     expected_identity: BoundIdentity,
     source_lease: SourceLease | None = None,
+    authorize: Callable[[], Awaitable[None]] | None = None,
 ) -> NativeResult:
     # Production supplies the lease from the authorized source snapshot;
     # direct adapter tests exercise the native contract independently.
@@ -346,7 +354,7 @@ async def execute_postgres_action(
         ):
             raise ActionFailure("action_sql_forbidden")
         try:
-            con = await _connect(config, password, policy, timeout)
+            con = await _connect(config, password, policy, timeout, authorize)
         except (EgressDenied, ProbeFailure, asyncpg.PostgresError, OSError, TimeoutError):
             return NativeResult("failed", code="action_execution_failed")
     finally:
@@ -365,6 +373,7 @@ async def execute_postgres_action(
             max_rows=max_rows,
             timeout=timeout,
             expected_identity=expected_identity,
+            authorize=authorize,
         )
     finally:
         try:
@@ -412,6 +421,7 @@ async def _execute_connected(
     max_rows: int,
     timeout: int,
     expected_identity: BoundIdentity,
+    authorize: Callable[[], Awaitable[None]] | None = None,
 ) -> NativeResult:
     tx = None
     committing = False
@@ -432,6 +442,8 @@ async def _execute_connected(
             query, values = preview_select(plan, params)
             before = list(await con.fetch(query, *values))
         statement, values = bind_postgres(plan.statement, params)
+        if authorize is not None:
+            await authorize()
         tag = await con.execute(statement, *values)
         count = _count(tag)
         if preview:
@@ -452,6 +464,10 @@ async def _execute_connected(
             await tx.rollback()
             tx = None
             return NativeResult("failed", code="action_preview_stale")
+        # No side effect is committed after a failed current-epoch check.
+        # After COMMIT succeeds, cleanup/rotation cannot turn it into failure.
+        if authorize is not None:
+            await authorize()
         committing = True
         await tx.commit()
         tx = None

@@ -18,10 +18,12 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 import secrets
 import socket
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import datafoundation
 from datafoundation.actions.backend import ProductionBackend
@@ -37,6 +39,9 @@ from datafoundation.jobs.executor import Executor
 from datafoundation.jobs.registry import Registry
 from datafoundation.startup import EXTENSION_DIR
 from datafoundation.store import Database, StoreError
+
+if TYPE_CHECKING:
+    from datafoundation.connect.master_sync.runtime import MasterCronWorker
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +71,12 @@ def build_registry(
     if settings.tier == 1:
         register_file_ingest(registry, Path(settings.data_dir), EXTENSION_DIR)
     if db is not None:
-        Actions(db, settings.master_key, ProductionBackend(db, settings)).register(registry)
+        Actions(
+            db,
+            settings.master_key,
+            ProductionBackend(db, settings),
+            previous=settings.master_key_previous,
+        ).register(registry)
         register_catalog(registry, available_gateway(db, settings))
     return registry
 
@@ -86,11 +96,33 @@ class Runtime:
         alive_file: Path | None = None,
         housekeeping_seconds: float = HOUSEKEEPING_SECONDS,
         claim_interval: float | None = None,
+        master_cron: MasterCronWorker | None = None,
     ) -> None:
         self.db = db
         self.clock = clock
         self.role = role
         self.worker_id = worker_id or new_worker_id()
+        marker = self.worker_id.split(":")[-1] == "master-cron-v1"
+        registered_tick = registry is not None and registry.get("master_sync_schedule") is not None
+        if marker or registered_tick or master_cron is not None:
+            from datafoundation.connect.master_sync.cron import TICK_KIND
+            from datafoundation.connect.master_sync.runtime import CRON_PATTERN
+
+            if (
+                not marker
+                or master_cron is None
+                or re.fullmatch(CRON_PATTERN, self.worker_id) is None
+                or role != "worker"
+                or settings.role is not Role.WORKER
+                or settings.tier != 1
+                or registry is None
+                or registry is not master_cron.registry
+                or self.worker_id != master_cron.worker_id
+                or registry.get(TICK_KIND) is None
+                or master_cron.repair.db is not db
+            ):
+                raise ValueError("cron worker registration incomplete")
+        self.master_cron = master_cron
         self.alive_file = alive_file
         self.housekeeping_seconds = housekeeping_seconds
         self.executor = Executor(
@@ -141,6 +173,15 @@ class Runtime:
             await self._beat()
         except StoreError:
             log.warning("worker.heartbeat_failed")
+        if self.master_cron is not None:
+            from datafoundation.connect.master_sync.mapping import MappingError
+
+            try:
+                async with asyncio.timeout(5):
+                    await self.master_cron.repair.batch()
+            except (TimeoutError, StoreError, MappingError):
+                # Repair is retried by the next bounded housekeeping pass.
+                log.warning("jobs.master_cron_repair_failed")
         now = self.clock.now()
         if self._refill_at is None or now >= self._refill_at:
             try:

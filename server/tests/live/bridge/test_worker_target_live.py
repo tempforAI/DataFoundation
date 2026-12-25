@@ -10,12 +10,17 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 
+from datafoundation.bridge import pairing
 from datafoundation.bridge.client import BridgeError, ZensClient
-from datafoundation.bridge.pairing import pair_once
+from datafoundation.bridge.manifest import manifest
+from datafoundation.bridge.pairing import pair_once, parse_pair_result
 from datafoundation.bridge.paths import Endpoint
 from datafoundation.bridge.worker_target import worker_target
-from datafoundation.config import Role, load_settings
-from datafoundation.store import Database, migrate
+from datafoundation.config import Role, Secret, Settings, load_settings
+from datafoundation.startup import check_master_key
+from datafoundation.store import Database, Tx, migrate
+from datafoundation.store.sealing import CANARY_NAME, CANARY_PLAINTEXT, Sealed, platform_aad, seal
+from datafoundation.tenancy.provision import provision_tenant
 from tests.bridge.test_pairing_org import pair_result
 from tests.bridge.test_sso_flow import Setup, b64
 from tests.support.env import base_env
@@ -25,11 +30,56 @@ from tests.support.metadb_fixtures import with_db
 _KID = "zk_20261224_12345678"
 
 
+async def _seed_historical_0011_pair(
+    db: Database,
+    settings: Settings,
+    client: ZensClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Persist the historical 0011 envelope shape before the real migration.
+
+    The new runtime does not attempt to load a keyring when 0018 is missing.
+    This fixture deliberately uses the old actual epoch1 sealing primitive and
+    original pairing SQL persistence, not a missing-table product fallback.
+    """
+    document = manifest(settings)
+    code = settings.pairing_code
+    assert isinstance(code, Secret)
+    body = await client.request(
+        Endpoint.PAIR, body={"pairing_code": code.reveal(), "manifest": document}
+    )
+    result = parse_pair_result(body)
+
+    async def old_seal(
+        tx: Tx, current: Secret, plaintext: bytes, aad: bytes, *, previous: Secret | None = None
+    ) -> Sealed:
+        return seal(current, plaintext, aad, 1)
+
+    async with db.platform() as tx:
+        canary = seal(settings.master_key, CANARY_PLAINTEXT, platform_aad(CANARY_NAME, 1), 1)
+        await tx.execute(
+            """INSERT INTO df.platform_secrets
+               (name,version,kek_id,wrapped_dek,dek_nonce,nonce,ciphertext)
+               VALUES($1,1,1,$2,$3,$4,$5)""",
+            CANARY_NAME,
+            canary.wrapped_dek,
+            canary.dek_nonce,
+            canary.nonce,
+            canary.ciphertext,
+        )
+        with monkeypatch.context() as historical:
+            historical.setattr(pairing, "seal_for_write", old_seal)
+            await pairing._persist(tx, settings, result, document)
+    for tid, installation in result.installations:
+        if installation.status == "active":
+            await provision_tenant(db, tid, installation)
+
+
 @pytest.mark.live
 @pytest.mark.security
 @pytest.mark.parametrize("legacy", [False, True])
 def test_independent_worker_current_sealed_pair_and_installation(
-    ns_empty_db: MetaDb, legacy: bool
+    ns_empty_db: MetaDb, legacy: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     migrated_db = ns_empty_db
     files = migrate.load_migrations()
@@ -130,7 +180,11 @@ def test_independent_worker_current_sealed_pair_and_installation(
             migrated_db.app_secret, max_size=2, application_name="df-test-independent-worker"
         )
         try:
-            assert await pair_once(server_db, server_settings, bootstrap)
+            if legacy:
+                await _seed_historical_0011_pair(server_db, server_settings, bootstrap, monkeypatch)
+            else:
+                await check_master_key(server_db, server_settings)
+                assert await pair_once(server_db, server_settings, bootstrap)
             before = len(calls)
             async with server_db.platform() as tx:
                 keys_before = await tx.fetch("SELECT * FROM df.zens_jwks_keys ORDER BY kid")

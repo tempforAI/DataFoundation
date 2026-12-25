@@ -19,6 +19,7 @@ from datafoundation.jobs.registry import JobContext, Registry
 from datafoundation.store import Tx
 from datafoundation.store.sealing import DecryptError
 
+from .credentials import read_credential_epoch
 from .drift import mark_drift
 from .egress import EgressDenied, Rule, policy_from_settings
 from .native_identity import BoundIdentity, parse_bound
@@ -377,9 +378,6 @@ def register_discovery(registry: Registry, settings: Settings) -> None:
                 )
                 if not isinstance(config, PostgresConfig):
                     raise JobFailed("source_type_unsupported")
-                password = await load_password(
-                    tx, ctx.job.tenant_id, source, row["credential_version"], settings.master_key
-                )
                 rules = await tx.fetch(
                     """SELECT kind,host,cidr::text FROM df.tenant_egress_rules
                     WHERE expires_at IS NULL OR expires_at>clock_timestamp() ORDER BY id""",
@@ -411,8 +409,33 @@ def register_discovery(registry: Registry, settings: Settings) -> None:
                     )
                     if fresh != row or fresh_rules != rules:
                         raise JobNotNeeded("discovery_configuration_changed")
+                    epoch = await read_credential_epoch(
+                        tx, settings.master_key, settings.master_key_previous
+                    )
+                    password = await load_password(
+                        tx,
+                        ctx.job.tenant_id,
+                        source,
+                        row["credential_version"],
+                        settings.master_key,
+                        previous=settings.master_key_previous,
+                    )
+                    if (
+                        await read_credential_epoch(
+                            tx, settings.master_key, settings.master_key_previous
+                        )
+                        != epoch
+                    ):
+                        raise JobNotNeeded("discovery_configuration_changed")
                 result = await discover_postgres(config, password, policy)
             async with ctx.tenant() as tx:
+                if (
+                    await read_credential_epoch(
+                        tx, settings.master_key, settings.master_key_previous
+                    )
+                    != epoch
+                ):
+                    raise JobNotNeeded("discovery_configuration_changed")
                 count, columns, truncated = await persist_snapshot(
                     tx, ctx, source, discovery, version, result
                 )

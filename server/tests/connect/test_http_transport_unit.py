@@ -197,16 +197,48 @@ def test_credential_slots_validation_and_wrong_kind() -> None:
     from datafoundation.connect.http.credentials import seal_slots, unseal_slots
     from datafoundation.store.sealing import DecryptError, seal
     from tests.support.env import random_key
+    from tests.support.source_epoch import synthetic_ring
 
     master = Secret(random_key())
     tenant, source = uuid4(), uuid4()
     for values in ({}, {"bad key": Secret("x")}, {"okay": Secret("x" * 16385)}):
         with pytest.raises(ValueError):
-            seal_slots(master, tenant, source, 1, values)
+            seal_slots(synthetic_ring(master), tenant, source, 1, values)
     for payload in (
         b'{"kind":"db","slots":{"x":"a"}}',
         b'{"kind":"http_api","slots":{"bad key":1}}',
     ):
         invalid = seal(master, payload, credential_aad(tenant, source, 1))
         with pytest.raises(DecryptError):
-            unseal_slots(master, tenant, source, 1, invalid)
+            unseal_slots(synthetic_ring(master), tenant, source, 1, invalid)
+
+
+@pytest.mark.asyncio
+@pytest.mark.security
+async def test_epoch_guard_stops_second_actual_redirect_hop(mock: list[Any]) -> None:
+    current = True
+    checks = 0
+
+    async def authorize() -> None:
+        nonlocal checks
+        checks += 1
+        if not current:
+            raise HttpFailure("permission_denied")
+
+    def first(req: httpx.Request) -> httpx.Response:
+        nonlocal current
+        assert req.headers["Authorization"] == "Bearer synthetic"
+        current = False
+        return response(302, b"", location="https://fixture.test/next")
+
+    mock.extend([first, response()])
+    with pytest.raises(HttpFailure, match="permission_denied"):
+        await request_json(
+            POLICY,
+            "GET",
+            "https://fixture.test",
+            headers={"Authorization": "Bearer synthetic"},
+            limits=Limits(redirects=1),
+            authorize=authorize,
+        )
+    assert checks == 2 and len(mock) == 1

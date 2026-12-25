@@ -170,7 +170,12 @@ def _services(request: Request) -> tuple[Principal, Definitions, Actions]:
     return (
         principal,
         Definitions(db),
-        Actions(db, settings.master_key, ProductionBackend(db, settings)),
+        Actions(
+            db,
+            settings.master_key,
+            ProductionBackend(db, settings),
+            previous=settings.master_key_previous,
+        ),
     )
 
 

@@ -6,6 +6,7 @@ Only the configured origin is contacted. Installation provisioning is separately
 
 from __future__ import annotations
 
+import hmac
 import json
 import re
 from dataclasses import dataclass, field
@@ -15,10 +16,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from datafoundation.bridge.client import ZensClient
 from datafoundation.bridge.manifest import EXTENSION_KEY, PROTOCOL_VERSION, SCOPES, manifest
+from datafoundation.bridge.paired_auth import PairedSsoError, _unseal
 from datafoundation.bridge.paths import AUTHORIZE_PAGE, OPEN_API_PREFIX, Endpoint
 from datafoundation.config import Secret, Settings
-from datafoundation.store import Database, Tx
-from datafoundation.store.sealing import platform_aad, seal
+from datafoundation.store import Database, StoreError, Tx
+from datafoundation.store.key_epoch_db import load_db_keyring, seal_for_write
+from datafoundation.store.sealing import MasterKeyMismatch, platform_aad
 from datafoundation.tenancy.provision import Installation, provision_tenant
 
 
@@ -150,8 +153,12 @@ async def _persist(
             "WHERE name='zens_client_secret'),0)+1"
         )
     )
-    sealed = seal(
-        settings.master_key, result.credential.encode(), platform_aad("zens_client_secret", version)
+    sealed = await seal_for_write(
+        tx,
+        settings.master_key,
+        result.credential.encode(),
+        platform_aad("zens_client_secret", version),
+        previous=settings.master_key_previous,
     )
     await tx.execute(
         """INSERT INTO df.platform_secrets
@@ -208,24 +215,39 @@ async def pair_once(db: Database, settings: Settings, client: ZensClient) -> boo
     if not isinstance(code, Secret):
         return False
     document = manifest(settings)
-    async with db.platform() as tx:
-        locked = await tx.fetchval(
-            "SELECT pg_try_advisory_xact_lock(df.advisory_key('df_pairing'))"
-        )
-        if locked is not True:
-            return False
-        state = await tx.fetchval("SELECT state FROM df.zens_link WHERE id=1")
-        if state is not None and state != "unpaired":
-            return False
-        body = await client.request(
-            Endpoint.PAIR,
-            body={
-                "pairing_code": code.reveal(),
-                "manifest": document,
-            },
-        )
-        result = parse_pair_result(body)
-        await _persist(tx, settings, result, document)
+    remote_received = False
+    try:
+        async with db.platform() as tx:
+            locked = await tx.fetchval(
+                "SELECT pg_try_advisory_xact_lock(df.advisory_key('df_pairing'))"
+            )
+            if locked is not True:
+                return False
+            state = await tx.fetchval("SELECT state FROM df.zens_link WHERE id=1")
+            if state is not None and state != "unpaired":
+                return False
+            # Do not consume a one-use remote code if we already know this node
+            # cannot write the active era. No epoch lock/snapshot crosses HTTP:
+            # _persist resolves again inside the actual write transaction.
+            await load_db_keyring(
+                tx, settings.master_key, settings.master_key_previous, for_write=True
+            )
+            body = await client.request(
+                Endpoint.PAIR,
+                body={
+                    "pairing_code": code.reveal(),
+                    "manifest": document,
+                },
+            )
+            remote_received = True
+            result = parse_pair_result(body)
+            await _persist(tx, settings, result, document)
+    except (MasterKeyMismatch, StoreError) as exc:
+        if remote_received:
+            raise PairingError("pairing_remote_may_have_succeeded") from None
+        if isinstance(exc, MasterKeyMismatch):
+            raise PairingError("master_key_mismatch") from None
+        raise
     # Credentials must be durable first. Subsequent installation polling retries provisioning.
     for tid, row in result.installations:
         if row.status == "active":
@@ -233,56 +255,90 @@ async def pair_once(db: Database, settings: Settings, client: ZensClient) -> boo
     return True
 
 
+async def _manifest_credential_current(
+    tx: Tx, settings: Settings, credentials: tuple[str, str]
+) -> None:
+    """No cached credential or epoch authorization grants a remote write."""
+    key = await tx.fetchrow(
+        """SELECT version,kek_id,wrapped_dek,dek_nonce,nonce,ciphertext
+           FROM df.platform_secrets WHERE name='zens_client_secret'"""
+    )
+    if key is None:
+        raise PairingError("pairing_changed")
+    try:
+        ring = await load_db_keyring(
+            tx, settings.master_key, settings.master_key_previous, for_write=True
+        )
+        if not hmac.compare_digest(_unseal(ring, key), credentials[1]):
+            raise PairingError("pairing_changed")
+    except (MasterKeyMismatch, PairedSsoError):
+        raise PairingError("master_key_mismatch") from None
+
+
 async def sync_manifest(
     db: Database, settings: Settings, client: ZensClient, credentials: tuple[str, str]
 ) -> bool:
     """Submit changed manifest only for the existing paired origin and client."""
     document = manifest(settings)
-    async with db.platform() as tx:
-        await tx.execute("SELECT pg_advisory_xact_lock(df.advisory_key('df_pairing'))")
-        row = await tx.fetchrow(
-            """SELECT state,client_id,zens_url,base_url,web_origin,manifest
-               FROM df.zens_link WHERE id=1"""
-        )
-        if row is None or row["state"] != "paired" or str(row["client_id"]) != credentials[0]:
-            return False
-        if (
-            row["zens_url"] != settings.zens_url.rstrip("/")
-            or row["base_url"] != document["base_url"]
-            or row["web_origin"] != document["web_origin"]
-        ):
-            raise PairingError("origin_changed")
-        old = row["manifest"]
-        if isinstance(old, str):
-            old = json.loads(old)
-        if old == document:
-            return False
-        response = await client.request(
-            Endpoint.MANIFEST, basic=credentials, body={"manifest": document}
-        )
-        scopes = response.get("scopes")
-        if (
-            response.get("protocol_version") != PROTOCOL_VERSION
-            or response.get("status") != "active"
-            or not isinstance(scopes, dict)
-        ):
-            raise PairingError("invalid_manifest_result")
-        requested, allowed = _strings(scopes.get("requested")), _strings(scopes.get("allowed"))
-        if set(requested) != set(SCOPES) or not set(requested) <= set(allowed):
-            raise PairingError("invalid_manifest_result")
-        warnings = tuple(
-            w
-            for w in _strings(response.get("manifest_warnings", []))
-            if re.fullmatch(r"[a-z][a-z0-9_]{0,63}", w)
-        )
-        await tx.execute(
-            """UPDATE df.zens_link SET manifest=$1,scopes_requested=$2,scopes_allowed=$3,
-                 manifest_warnings=$4,updated_at=clock_timestamp()
-               WHERE id=1 AND client_id=$5""",
-            json.dumps(document),
-            list(requested),
-            list(allowed),
-            list(warnings),
-            UUID(credentials[0]),
-        )
-        return True
+    remote_received = False
+    try:
+        async with db.platform() as tx:
+            await tx.execute("SELECT pg_advisory_xact_lock(df.advisory_key('df_pairing'))")
+            row = await tx.fetchrow(
+                """SELECT state,client_id,zens_url,base_url,web_origin,manifest
+                   FROM df.zens_link WHERE id=1"""
+            )
+            if row is None or row["state"] != "paired" or str(row["client_id"]) != credentials[0]:
+                return False
+            if (
+                row["zens_url"] != settings.zens_url.rstrip("/")
+                or row["base_url"] != document["base_url"]
+                or row["web_origin"] != document["web_origin"]
+            ):
+                raise PairingError("origin_changed")
+            old = row["manifest"]
+            if isinstance(old, str):
+                old = json.loads(old)
+            if old == document:
+                return False
+            await _manifest_credential_current(tx, settings, credentials)
+            response = await client.request(
+                Endpoint.MANIFEST, basic=credentials, body={"manifest": document}
+            )
+            remote_received = True
+            scopes = response.get("scopes")
+            if (
+                response.get("protocol_version") != PROTOCOL_VERSION
+                or response.get("status") != "active"
+                or not isinstance(scopes, dict)
+            ):
+                raise PairingError("invalid_manifest_result")
+            requested, allowed = _strings(scopes.get("requested")), _strings(scopes.get("allowed"))
+            if set(requested) != set(SCOPES) or not set(requested) <= set(allowed):
+                raise PairingError("invalid_manifest_result")
+            warnings = tuple(
+                w
+                for w in _strings(response.get("manifest_warnings", []))
+                if re.fullmatch(r"[a-z][a-z0-9_]{0,63}", w)
+            )
+            try:
+                await _manifest_credential_current(tx, settings, credentials)
+            except (PairingError, StoreError):
+                # A remote mutation may already have committed, never blindly
+                # auto-resubmit it on this stale cached authorization.
+                raise PairingError("manifest_remote_may_have_succeeded") from None
+            await tx.execute(
+                """UPDATE df.zens_link SET manifest=$1,scopes_requested=$2,scopes_allowed=$3,
+                     manifest_warnings=$4,updated_at=clock_timestamp()
+                   WHERE id=1 AND client_id=$5""",
+                json.dumps(document),
+                list(requested),
+                list(allowed),
+                list(warnings),
+                UUID(credentials[0]),
+            )
+            return True
+    except StoreError:
+        if remote_received:
+            raise PairingError("manifest_remote_may_have_succeeded") from None
+        raise

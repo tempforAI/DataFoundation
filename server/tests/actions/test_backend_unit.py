@@ -22,6 +22,7 @@ from datafoundation.connect.source_slots import SOURCE_SLOTS
 from datafoundation.policy.decision import ColumnRule, PolicyError
 from datafoundation.store import Database, Tx
 from tests.support.env import base_env
+from tests.support.source_epoch import legacy_epoch_rows
 
 TENANT, USER, ACTION, SOURCE, DATASET = (UUID(int=i) for i in range(1, 6))
 NATIVE = {
@@ -42,6 +43,7 @@ SCHEMA = {
 
 class Memory:
     def __init__(self) -> None:
+        self.epoch_rows = legacy_epoch_rows(SETTINGS.master_key)
         self.target: dict[str, Any] = {"kind": "http", "write_endpoint": "send"}
         self.source = {
             "id": SOURCE,
@@ -103,6 +105,8 @@ class Memory:
         raise AssertionError(sql)
 
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+        if "FROM df.key_epoch_state" in sql:
+            return self.epoch_rows
         if "tenant_egress_rules" in sql:
             return [{"kind": "allow", "host": "fixture.test", "cidr": None}]
         if "source_object_columns" in sql:
@@ -148,10 +152,10 @@ def setup(monkeypatch: pytest.MonkeyPatch) -> tuple[ProductionBackend, Memory]:
             raise PolicyError("fixture")
         return tx.snapshot
 
-    async def slots(*args: Any) -> dict[str, Secret]:
+    async def slots(*args: Any, **kwargs: Any) -> dict[str, Secret]:
         return {"token": Secret("fixture")}
 
-    async def password(*args: Any) -> Secret:
+    async def password(*args: Any, **kwargs: Any) -> Secret:
         return Secret("fixture")
 
     monkeypatch.setattr(module, "load_snapshot_tx", load)

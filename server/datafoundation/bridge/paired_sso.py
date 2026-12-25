@@ -73,7 +73,14 @@ async def load_paired_sso(
                 lookup.check,
                 repo.claim_replay,
                 is_current,
-                ActionCallbacks(Actions(db, settings.master_key, ProductionBackend(db, settings))),
+                ActionCallbacks(
+                    Actions(
+                        db,
+                        settings.master_key,
+                        ProductionBackend(db, settings),
+                        previous=settings.master_key_previous,
+                    )
+                ),
             ),
             lookup,
             auth,

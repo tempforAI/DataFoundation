@@ -26,6 +26,7 @@ from datafoundation.config import Secret, Settings
 from datafoundation.store import Database, Tx
 
 from . import postgres_tls
+from .credentials import CredentialEpoch, read_credential_epoch
 from .egress import EgressPolicy, PinnedTarget, Rule, canonical, pin_target, policy_from_settings
 from .native_identity import (
     DB_IDENTITY_SQL,
@@ -98,6 +99,7 @@ class _Binding:
     timeout: int
     columns: tuple[BindColumn, ...]
     rule_expiry: datetime | None
+    credential_epoch: CredentialEpoch | None = None
 
 
 @dataclass(frozen=True)
@@ -308,11 +310,25 @@ async def binding_tx(
     )
     expiry = min((r["expires_at"] for r in rules if r["expires_at"] is not None), default=None)
     now = await tx.fetchval("SELECT clock_timestamp()")
+    epoch = await read_credential_epoch(tx, settings.master_key, settings.master_key_previous)
     password = (
-        await load_password(tx, tenant, source, row["credential_version"], settings.master_key)
+        await load_password(
+            tx,
+            tenant,
+            source,
+            row["credential_version"],
+            settings.master_key,
+            previous=settings.master_key_previous,
+        )
         if credential
         else None
     )
+    if (
+        credential
+        and await read_credential_epoch(tx, settings.master_key, settings.master_key_previous)
+        != epoch
+    ):
+        raise AttachUnavailable()
     return (
         _Binding(
             tenant,
@@ -333,6 +349,7 @@ async def binding_tx(
             row["query_timeout_seconds"],
             tuple(columns),
             expiry,
+            epoch,
         ),
         password,
         now,
@@ -488,6 +505,11 @@ async def prepare_postgres(
         ):
             raise AttachUnavailable()
         target = await pin_target(binding.policy, binding.config.host, binding.config.port)
+        fresh, fresh_password, _ = await _binding(
+            db, settings, tenant, source, version, dataset, credential=True
+        )
+        if fresh != binding or fresh_password != password:
+            raise AttachUnavailable()
         identity, oid = await _preflight(binding, password, target)
         current, _, now = await _binding(db, settings, tenant, source, version, dataset)
         if current != binding:

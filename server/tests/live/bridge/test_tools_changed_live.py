@@ -18,6 +18,7 @@ from datafoundation.bridge.paths import Endpoint
 from datafoundation.bridge.runtime import BridgeRuntime
 from datafoundation.clock import SYSTEM_CLOCK
 from datafoundation.config import Role, Settings, load_settings
+from datafoundation.startup import check_master_key
 from datafoundation.store import Database
 from datafoundation.tenancy.provision import resume_tenant, suspend_tenant
 from tests.bridge.test_pairing_org import pair_result
@@ -162,6 +163,7 @@ def test_tools_changed_post_commit_real_installation_lifecycle(migrated_db: Meta
         )
         bootstrap = make(settings)
         try:
+            await check_master_key(db, settings)
             assert await pair_once(db, settings, bootstrap)
         finally:
             await bootstrap.aclose()

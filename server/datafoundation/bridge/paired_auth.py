@@ -22,7 +22,8 @@ from datafoundation.bridge.paths import AUTHORIZE_PAGE, Endpoint
 from datafoundation.bridge.tokens import JWKSCache, TokenVerifier, Unauthorized
 from datafoundation.config import Role, Settings
 from datafoundation.store import Database, Row
-from datafoundation.store.sealing import DecryptError, Sealed, platform_aad, unseal
+from datafoundation.store.key_epoch_db import DbKeyring, LegacyKeyring, load_db_keyring
+from datafoundation.store.sealing import DecryptError, MasterKeyMismatch, Sealed, platform_aad
 
 
 class PairedSsoError(Exception):
@@ -50,7 +51,7 @@ def _object(value: Any) -> dict[str, Any]:
     return value
 
 
-def _unseal(settings: Settings, row: Row) -> str:
+def _unseal(ring: DbKeyring, row: Row) -> str:
     data = Sealed(
         int(row["kek_id"]),
         bytes(row["wrapped_dek"]),
@@ -58,21 +59,14 @@ def _unseal(settings: Settings, row: Row) -> str:
         bytes(row["nonce"]),
         bytes(row["ciphertext"]),
     )
-    for key in (settings.master_key, settings.master_key_previous):
-        if key is None:
-            continue
-        try:
-            value = unseal(key, data, platform_aad("zens_client_secret", int(row["version"])))
-        except DecryptError:
-            continue
-        try:
-            secret = value.decode("ascii")
-        except UnicodeError:
-            raise PairedSsoError() from None
-        if not re.fullmatch(r"zcs_[A-Za-z0-9_-]{43}", secret):
-            raise PairedSsoError()
-        return secret
-    raise PairedSsoError()
+    try:
+        value = ring.open(data, platform_aad("zens_client_secret", int(row["version"])))
+        secret = value.decode("ascii")
+    except (DecryptError, MasterKeyMismatch, UnicodeError):
+        raise PairedSsoError() from None
+    if not re.fullmatch(r"zcs_[A-Za-z0-9_-]{43}", secret):
+        raise PairedSsoError()
+    return secret
 
 
 async def load_paired_auth(
@@ -100,6 +94,12 @@ async def load_paired_auth(
             """SELECT version,kek_id,wrapped_dek,dek_nonce,nonce,ciphertext,updated_at
                FROM df.platform_secrets WHERE name='zens_client_secret'"""
         )
+        if key is None:
+            raise PairedSsoError()
+        try:
+            ring = await load_db_keyring(tx, settings.master_key, settings.master_key_previous)
+        except MasterKeyMismatch:
+            raise PairedSsoError() from None
     if key is None:
         raise PairedSsoError()
     try:
@@ -140,7 +140,7 @@ async def load_paired_auth(
         ):
             raise PairedSsoError()
         client_id = str(UUID(str(row["client_id"])))
-        secret = _unseal(settings, key)
+        secret = _unseal(ring, key)
         ca_file = str(settings.zens_ca_file or "")
         tls = ssl.create_default_context(cafile=ca_file or None)
         allow_http = settings.deploy_mode == "single"
@@ -171,7 +171,18 @@ async def load_paired_auth(
                     public,
                     sorted(needed),
                 )
-            return active is True
+                if active is not True:
+                    return False
+                # A cached SSO/SA context on a stale old-key node cannot outlive
+                # the authoritative epoch activation. The payload's business
+                # version/timestamp is unchanged by a legitimate DEK rewrap.
+                try:
+                    current_ring = await load_db_keyring(
+                        tx, settings.master_key, settings.master_key_previous
+                    )
+                except MasterKeyMismatch:
+                    return False
+                return not isinstance(current_ring, LegacyKeyring) or current_ring.canary_verified
 
         async def fresh_keys() -> dict[str, Any]:
             # Worker-owned memory-only cache: no DB transaction spans upstream IO,
