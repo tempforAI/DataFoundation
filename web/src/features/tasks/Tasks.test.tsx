@@ -1,0 +1,17 @@
+import { cleanup,render,screen,fireEvent,waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach,beforeEach,expect,it,vi } from 'vitest';
+import type * as ClientModule from '../../api/client';
+import type { RequestOptions } from '../../api/client';
+import { Tasks } from './Tasks';
+import { safeWorkLink,workQuery } from './workModel';
+import type { Job } from './workModel';
+const fake=vi.hoisted(()=>({request:vi.fn<(method:string,path:string,options?:RequestOptions)=>Promise<unknown>>()}));
+vi.mock('../../api/client',async()=>({...await vi.importActual<typeof ClientModule>('../../api/client'),request:fake.request}));
+vi.mock('../../app/session',()=>({useSession:()=>({me:{timezone:'UTC',features:[],user:{id:'fixture'}}})}));
+const id='00000000-0000-4000-8000-000000000001';
+const job:Job={id,kind:'ai_catalog',kind_label:'智能编目',target:{type:'dataset',id:null},status:'pending',attempts:0,max_attempts:4,run_at:'2026-12-24T00:00:00Z',started_at:null,finished_at:null,progress:null,result:null,last_error:'',requested_by:null,cancelable:true,result_link:null,export_id:null};
+beforeEach(()=>{fake.request.mockReset();vi.stubGlobal('matchMedia',vi.fn(()=>({matches:false,addListener:vi.fn(),removeListener:vi.fn(),addEventListener:vi.fn(),removeEventListener:vi.fn(),dispatchEvent:vi.fn()})));});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+it('only known internal UUID routes and exact mine filter pass',()=>{expect(safeWorkLink(`/app/datasets/${id}`)).toBe(`/datasets/${id}`);expect(safeWorkLink(`/app/tasks?job=${id}`)).toBe(`/tasks?job=${id}`);for(const value of ['https://evil.invalid','//evil.invalid',`/app/datasets/${id}?x=1`,`/app/tasks?job=${id}&redirect=evil`,'/app/unknown'])expect(safeWorkLink(value)).toBeNull();expect(new URLSearchParams(workQuery(true,'running','','','','',2)).get('mine')).toBe('true');expect(()=>workQuery(true,'','','wrong','','',1)).toThrow();});
+it('uses own jobs and only actual cancelable task then reports confirmed cancellation',async()=>{let current=job;fake.request.mockImplementation(async(method,path)=>{if(method==='POST'&&path.endsWith('/cancel')){current={...current,cancelable:false,status:'canceled',last_error:'已取消'};return current;}if(path.startsWith('/jobs?'))return {items:[current],total:1};return current;});render(<MemoryRouter><Tasks/></MemoryRouter>);expect(await screen.findByText('智能编目')).toBeTruthy();expect(fake.request.mock.calls[0]?.[1]).toContain('mine=true');fireEvent.click(screen.getByRole('button',{name:'详情/取消'}));expect(await screen.findByRole('button',{name:'取消任务'})).toBeTruthy();fireEvent.click(screen.getByRole('button',{name:'取消任务'}));expect(fake.request.mock.calls.some(([method])=>method==='POST')).toBe(false);fireEvent.click(await screen.findByRole('button',{name:'确认取消'}));await waitFor(()=>expect(fake.request).toHaveBeenCalledWith('POST',`/jobs/${id}/cancel`));expect(await screen.findAllByText('已取消')).not.toHaveLength(0);});

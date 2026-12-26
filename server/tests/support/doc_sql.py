@@ -24,7 +24,21 @@ BASELINES = (
     "0008_openapi",
     "0009_audit",
 )
-FORWARD_MIGRATIONS = ("0010_jobs_recovery", "0011_audit_anchor_order")
+FORWARD_MIGRATIONS = (
+    "0010_jobs_recovery",
+    "0011_audit_anchor_order",
+    "0012_master_sync_identity",
+    "0013_ai_usage_reservations",
+    "0014_audit_export_kind",
+    "0015_source_object_identity",
+    "0016_agent_result_watermarks",
+    "0017_master_sync_schedule",
+    "0018_key_epoch_fence",
+    "0019_quality_binding",
+    "0020_lake_provision_attempt",
+    "0021_sync_initial_attempt",
+    "0022_initial_publication_receipt",
+)
 _SECTION = re.compile(r"^## [0-9A-Z]+\. (?:\d{4} .*?\(`(\d{4}_[a-z0-9_]+)\.sql`\)|.*)$")
 # §2.2 末的迁移版本表由执行器自己建(05 §1.7 第 1 步),不在基线文件里。
 _RUNNER_OWNED = "CREATE TABLE IF NOT EXISTS df.df_schema_migrations"

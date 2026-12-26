@@ -1,0 +1,2 @@
+#!/bin/sh
+exec python -c 'from datafoundation.entrypoints import worker_main; raise SystemExit(worker_main())' "$@"

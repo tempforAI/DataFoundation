@@ -36,6 +36,18 @@ def _probe_router() -> APIRouter:
     def conflict() -> None:
         raise ApiError("source_name_taken", "名称已存在", {"field": "name"})
 
+    @router.get("/source-busy")
+    def source_busy() -> None:
+        raise ApiError("source_busy")
+
+    @router.get("/engine-busy")
+    def engine_busy() -> None:
+        raise ApiError("engine_busy", headers={"retry-after": "20"})
+
+    @router.get("/rate-limited")
+    def rate_limited() -> None:
+        raise ApiError("too_many_requests", headers={"Retry-After": "15"})
+
     @router.get("/echo-request-id")
     def echo() -> dict[str, str]:
         return {"ok": "1"}
@@ -158,3 +170,14 @@ def test_access_log_records_route_template_not_raw_path(
 def test_api_docs_are_not_served(client: Client) -> None:
     for path in ("/docs", "/redoc", "/openapi.json"):
         assert client.get(path).status_code == 404
+
+
+def test_busy_responses_real_fixed_delay_and_rate_limit_unchanged(client: Client) -> None:
+    for code, path in (
+        ("source_busy", "/probe/source-busy"),
+        ("engine_busy", "/probe/engine-busy"),
+    ):
+        response = client.get(path)
+        assert response.status_code == 429 and response.json()["error"]["code"] == code
+        assert response.headers.get_list("Retry-After") == ["2"]
+    assert client.get("/probe/rate-limited").headers.get_list("Retry-After") == ["15"]

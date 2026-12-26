@@ -289,7 +289,7 @@ run_l2() {
   note L2 "用例范围:$targets"
   deps_up || return
   # shellcheck disable=SC2086 # targets 是以空格分隔的路径列表
-  step L2 "pytest -m live $targets" bash -c \
+  step L2 "pytest -m live $targets" env DF_TEST_DEPS_PROJECT="$DEPS_PROJECT" bash -c \
     'urls="$(bash "$1" env)" || exit; eval "$urls" || exit; shift
      cd server && .venv/bin/pytest -q -p no:cacheprovider -m live "$@"' bash "$DEPS_SCRIPT" $targets
 }

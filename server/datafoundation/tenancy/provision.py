@@ -125,12 +125,19 @@ async def suspend_tenant(
         )
         if before is None:
             raise LookupError("租户不存在")
-        await tx.execute(
-            """UPDATE df.tenants SET status = 'suspended', suspended_reason = $2,
-                                     updated_at = clock_timestamp() WHERE id = $1""",
-            tenant_id,
-            reason,
-        )
+        # A background installation refresh may have read the state before an
+        # operator suspended it. Recheck under this tenant row lock; installation
+        # status cannot replace the explicit operator suspension.
+        effective = "operator" if before["suspended_reason"] == "operator" else reason
+        changed = before["status"] != "suspended" or before["suspended_reason"] != effective
+        if changed:
+            await tx.execute(
+                """UPDATE df.tenants SET status = 'suspended', suspended_reason = $2,
+                          policy_version=policy_version+1,
+                          updated_at = clock_timestamp() WHERE id = $1""",
+                tenant_id,
+                effective,
+            )
         ended = await tx.fetchval(
             """WITH e AS (
                  UPDATE df.web_sessions SET ended_at = $2, end_reason = 'tenant_suspended'
@@ -139,35 +146,82 @@ async def suspend_tenant(
             tenant_id,
             clock.now(),
         )
+        if changed or ended:
+            await record(
+                tx,
+                tenant_id=tenant_id,
+                action="tenant.suspend",
+                actor=actor,
+                target_type="tenant",
+                target_id=str(tenant_id),
+                before=dict(before),
+                after={"status": "suspended", "suspended_reason": effective},
+                detail={"sessions_ended": int(ended)},
+            )
+    return int(ended)
+
+
+async def resume_tenant(
+    db: Database,
+    tenant_id: UUID,
+    *,
+    actor: Actor = SYSTEM,
+    automatic: bool = False,
+    operator_only: bool = False,
+) -> bool:
+    """Reconcile explicit operator and upstream suspensions without stale reads.
+
+    Runtime recovery cannot lift an operator hold. A CLI operator can lift only
+    an operator hold when the recorded paired installation is still fresh and
+    active. Neither path bypasses the ordinary session/organization checks.
+    """
+    if automatic and operator_only:
+        raise ValueError("invalid resume mode")
+    async with db.in_tenant(tenant_id) as tx:
+        if automatic or operator_only:
+            # Serialize with reset_pairing without taking a link row lock before
+            # tenant locks (snapshot publication updates the link afterwards).
+            # A concurrent pairing lifecycle operation is reason to fail closed,
+            # not to wait and accidentally accept an old installation snapshot.
+            pairing_idle = await tx.fetchval(
+                "SELECT pg_try_advisory_xact_lock(df.advisory_key('df_pairing'))"
+            )
+            if (
+                pairing_idle is not True
+                or await tx.fetchval("SELECT state FROM df.zens_link WHERE id=1") != "paired"
+            ):
+                return False
+        before = await tx.fetchrow(
+            "SELECT status,suspended_reason FROM df.tenants WHERE id=$1 FOR UPDATE", tenant_id
+        )
+        if before is None or before["status"] != "suspended":
+            return False
+        if automatic and before["suspended_reason"] == "operator":
+            return False
+        if operator_only and before["suspended_reason"] != "operator":
+            return False
+        if automatic or operator_only:
+            valid = await tx.fetchval(
+                """SELECT status='active' AND synced_at>clock_timestamp()-interval '15 minutes'
+                   FROM df.zens_installations WHERE tenant_id=$1 FOR SHARE""",
+                tenant_id,
+            )
+            if valid is not True:
+                return False
+        await tx.execute(
+            """UPDATE df.tenants SET status = 'active', suspended_reason = '',
+                         policy_version=policy_version+1,updated_at=clock_timestamp()
+                 WHERE id=$1""",
+            tenant_id,
+        )
         await record(
             tx,
             tenant_id=tenant_id,
-            action="tenant.suspend",
+            action="tenant.resume",
             actor=actor,
             target_type="tenant",
             target_id=str(tenant_id),
             before=dict(before),
-            after={"status": "suspended", "suspended_reason": reason},
-            detail={"sessions_ended": int(ended)},
+            after={"status": "active", "suspended_reason": ""},
         )
-    return int(ended)
-
-
-async def resume_tenant(db: Database, tenant_id: UUID, *, actor: Actor = SYSTEM) -> None:
-    async with db.in_tenant(tenant_id) as tx:
-        changed = await tx.fetchval(
-            """UPDATE df.tenants SET status = 'active', suspended_reason = '',
-                                     updated_at = clock_timestamp()
-                WHERE id = $1 AND status = 'suspended' RETURNING true""",
-            tenant_id,
-        )
-        if changed:
-            await record(
-                tx,
-                tenant_id=tenant_id,
-                action="tenant.resume",
-                actor=actor,
-                target_type="tenant",
-                target_id=str(tenant_id),
-                after={"status": "active"},
-            )
+        return True

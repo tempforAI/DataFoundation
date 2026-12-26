@@ -40,7 +40,11 @@ INIT_ENV = "scripts/init-env.sh"
 CONFIG_PY = "server/datafoundation/config.py"
 FORMAL_COMPOSE_GLOB = "deploy/docker-compose*.yml"
 TEST_COMPOSE = "deploy/docker-compose.test-deps.yml"
-SECRET_FILES = ("deploy/docker-compose*.yml", "deploy/.env.example", "deploy/Caddyfile*")
+SECRET_FILES = (
+    "deploy/docker-compose*.yml",
+    "deploy/.env.example",
+    "deploy/Caddyfile*",
+)
 APP_CONTAINERS = {"S", "W", "T"}
 # compose 解析期使用、改名映射、只进其它容器的变量不进应用设置模型;F、I 两类按 §3.5 检查 5 算进去。
 FORBIDDEN_IN_FORMAL = re.compile(r"\b(DF_TEST_[A-Z0-9_]*|JOINT_[A-Z0-9_]*|ZENS_[A-Z0-9_]*)\b")
@@ -48,7 +52,10 @@ SECRET_PATTERNS = (
     ("私钥头", re.compile("-----BEGIN" + r"[A-Z ]*PRIVATE KEY")),
     ("配对码", re.compile(r"\bzp1_[a-z2-7]{32}\b")),
     ("长十六进制串", re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{32,}(?![0-9a-fA-F])")),
-    ("长 Base64 串", re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{32,}={0,2}(?![A-Za-z0-9+/=])")),
+    (
+        "长 Base64 串",
+        re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{32,}={0,2}(?![A-Za-z0-9+/=])"),
+    ),
 )
 # 16:SEP-2.1:指向主程序 compose 服务名 postgres 的连接串。
 MAIN_DB_HOST = re.compile(r"(@|//)postgres(:|/|\s|$)")
@@ -145,7 +152,10 @@ def check_env_example(root: Path, rows: list[Var], problems: list[str], notes: l
         return
     if init_env.exists():
         rendered = subprocess.run(
-            ["bash", str(init_env), "--example"], cwd=root, capture_output=True, check=False
+            ["bash", str(init_env), "--example"],
+            cwd=root,
+            capture_output=True,
+            check=False,
         )
         if rendered.returncode != 0 or rendered.stdout != example.read_bytes():
             problems.append(f"检查 2 {ENV_EXAMPLE} 与 init-env.sh --example 输出不一致")
@@ -225,12 +235,126 @@ def check_compose(root: Path, problems: list[str], notes: list[str]) -> None:
         rel = path.relative_to(root).as_posix()
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             for match in FORBIDDEN_IN_FORMAL.finditer(line):
-                problems.append(
-                    f"D6 {rel}:{number} 正式编排出现 {match.group(1)}(16 §5.4 D6、SEP-3.8)"
-                )
-    problems.append(
-        "检查 4、6、7 尚未实现,但正式编排已存在:P1-19 须在本脚本补齐按组合渲染的核对(14 §3.5)"
+                problems.append(f"D6 {rel}:{number} 正式编排出现 {match.group(1)}")
+    # Stop at real static rendering failure rather than accepting a hand-expanded YAML.
+    from check_deploy_separation import UsageError, placeholder_env, render
+
+    docs = sorted(root.glob(DOC_GLOB))
+    if len(docs) != 1 or not (root / ENV_EXAMPLE).exists():
+        problems.append("检查 4 缺少环境变量总表或示例")
+        return
+    rows, _ = parse_table(docs[0])
+    roles = {
+        "df-init": None,
+        "df-server": "S",
+        "df-worker": "W",
+        "df-tools": "T",
+        "df-postgres": "P",
+        "df-caddy": "K",
+        "df-relay": "R",
+    }
+    env = placeholder_env(root / ENV_EXAMPLE)
+    env.update(
+        COMPOSE_PROFILES="pg,worker,tools",
+        DF_DB_URL="",
+        DF_DB_ADMIN_URL="",
+        DF_LOG_SYSLOG_ADDRESS="tcp+tls://logs.invalid:6514",
+        DF_TRUST_PROXY="false",
     )
+    base = ["deploy/docker-compose.yml"]
+    combos = [(base, env)]
+    for suffix in ("https", "datadisk", "logship"):
+        overlay = f"deploy/docker-compose.{suffix}.yml"
+        if (root / overlay).exists():
+            combos.append((base + [overlay], env))
+    # Phase four overlay is not a deliverable before its commands exist.
+    relay_overlay = "deploy/docker-compose.tier3.yml"
+    if (root / relay_overlay).exists():
+        combos.append((base + [relay_overlay], env | {"DF_TIER": "3"}))
+    combos.extend(
+        [
+            (
+                base,
+                env
+                | {
+                    "COMPOSE_PROFILES": "worker",
+                    "DF_DB_URL": "postgresql://df_app:placeholder@df-db.invalid:5432/df",
+                    "DF_DB_ADMIN_URL": "postgresql://df_owner:placeholder@df-db.invalid:5432/df",
+                },
+            ),
+            (
+                base,
+                env
+                | {
+                    "COMPOSE_PROFILES": "pg",
+                    "DF_TIER": "1",
+                    "DF_JOBS_EMBEDDED": "true",
+                },
+            ),
+        ]
+    )
+    for files, values in combos:
+        try:
+            cfg = render(root, files, values)
+        except (UsageError, ValueError):
+            problems.append("检查 4 真 Compose 渲染失败:" + " + ".join(files))
+            continue
+        services = cfg.get("services", {})
+        if not isinstance(services, dict) or "df-server" not in services:
+            problems.append("检查 4 缺少正式服务")
+            continue
+        for service, spec in services.items():
+            if service not in roles or not isinstance(spec, dict):
+                problems.append(f"检查 4 未登记服务:{service}")
+                continue
+            role = roles[service]
+            present = set((spec.get("environment") or {}).keys())
+            allowed = {
+                v.name for v in rows if role and role in v.containers and "I" not in v.containers
+            }
+            if service == "df-postgres":
+                allowed |= {"POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"}
+            if relay_overlay not in files:
+                allowed -= {
+                    "DF_RELAY_PUBLIC_URL",
+                    "DF_RELAY_INTERNAL_KEY",
+                    "DF_RELAY_DIAL_ADDR",
+                }
+            for name in sorted(present - allowed):
+                problems.append(f"检查 4 {service} 多出环境变量:{name}")
+            for name in sorted(allowed - present):
+                problems.append(f"检查 4 {service} 缺少环境变量:{name}")
+            mounts = {m.get("target"): m for m in spec.get("volumes", []) if isinstance(m, dict)}
+            if service in {"df-server", "df-tools", "df-worker"}:
+                for target in ("/data/lake", "/data/files"):
+                    mount = mounts.get(target)
+                    if mount is None or bool(mount.get("read_only", False)) != (
+                        service != "df-worker"
+                    ):
+                        problems.append(f"检查 6 {service} 挂载权限不合规:{target}")
+            if ("/data/tmp/worker" in mounts) != (service == "df-worker"):
+                problems.append(f"检查 6 {service} tmp/worker 挂载不合规")
+            if service == "df-postgres" and spec.get("ports"):
+                problems.append("检查 6 df-postgres 不得发布端口")
+            if not spec.get("mem_limit") or not spec.get("cpus"):
+                problems.append(f"检查 6 {service} 缺资源上限")
+            if service == "df-server" and any(f.endswith(".https.yml") for f in files):
+                if (
+                    spec.get("ports")
+                    or str((spec.get("environment") or {}).get("DF_TRUST_PROXY")).lower() != "true"
+                ):
+                    problems.append("检查 7 HTTPS 覆盖不合规")
+            if service == "df-server" and not any(f.endswith(".https.yml") for f in files):
+                if str((spec.get("environment") or {}).get("DF_TRUST_PROXY")).lower() == "true":
+                    problems.append("检查 7 基础组合不应写死信任代理")
+            if service in {"df-server", "df-worker", "df-tools"} and any(
+                f.endswith(".logship.yml") for f in files
+            ):
+                logging = spec.get("logging") or {}
+                address = str((logging.get("options") or {}).get("syslog-address", ""))
+                if logging.get("driver") != "syslog" or not address.startswith("tcp+tls://"):
+                    problems.append(f"检查 7 {service} 日志 TLS 配置不合规")
+    notes.append(f"检查 4、6、7:真 Compose config 渲染 {len(combos)} 个组合（非容器运行）")
 
 
 def check_secrets(root: Path, problems: list[str]) -> int:
@@ -332,7 +456,10 @@ def self_test() -> int:
         "变量名不合规判失败": (lambda r: _sample(r, bad_name=True), 1),
         "设置模型与总表一致通过": (with_config(""), 0),
         "设置模型多出变量判失败": (with_config("    extra_knob: int\n"), 1),
-        ".env.example 出现 DF_TEST_* 判失败": (with_file(ENV_EXAMPLE, "DF_TEST_X=1\n"), 1),
+        ".env.example 出现 DF_TEST_* 判失败": (
+            with_file(ENV_EXAMPLE, "DF_TEST_X=1\n"),
+            1,
+        ),
         ".env.example 指向主程序库判失败(SEP-2.1)": (
             with_file(ENV_EXAMPLE, "DF_DB_URL=postgresql://u@postgres:5432/zens\n"),
             1,
@@ -341,7 +468,10 @@ def self_test() -> int:
             with_file("deploy/docker-compose.yml", "x: ${ZENS_URL}\n"),
             1,
         ),
-        "部署文件疑似密钥判失败": (with_file("deploy/docker-compose.test-deps.yml", key_line), 1),
+        "部署文件疑似密钥判失败": (
+            with_file("deploy/docker-compose.test-deps.yml", key_line),
+            1,
+        ),
     }
     failed = [name for name, (build, expected) in cases.items() if run_case(build) != expected]
     if failed:

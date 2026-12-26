@@ -24,6 +24,12 @@ dependencies = [
   "pymysql>=1.2,<1.3",
   "pymssql>=2.4,<2.5",
   "httpx>=0.29,<0.30",
+  # 06 §§5–6: bounded multipart parsing, CSV encoding detection, hardened XML.
+  "python-multipart==0.0.37",
+  "charset-normalizer==3.5.3",
+  "defusedxml==0.7.1",
+  # 10 §4.1: bounded safe OpenAPI/Swagger YAML loader.
+  "PyYAML==6.0.3",
   # 信封加密(15 §4.3:HKDF-SHA256 + AES-256-GCM;Apache-2.0 / BSD-3-Clause,不自己写加密原语);P1-03 引入
   "cryptography>=46,<47",
   # cron 表达式(08 §8.1 指定 croniter,MIT);P1-05 引入
@@ -36,6 +42,7 @@ dependencies = [
 # 14-01:一个镜像三个入口;df-admin 归 P1-19。
 df-server = "datafoundation.entrypoints:server_main"
 df-worker = "datafoundation.entrypoints:worker_main"
+df-admin = "datafoundation.admin:admin_main"
 
 [project.optional-dependencies]
 # 开发与测试专用,不进产品镜像(18 K-10 推荐口径:单列登记,不按产品组件判定)。

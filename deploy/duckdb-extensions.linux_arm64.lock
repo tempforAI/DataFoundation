@@ -1,0 +1,11 @@
+# DuckDB ABI v2.0.1; platform linux_arm64; official core distribution, uncompressed binary SHA-256.
+# Version is embedded extension_version commit (not DuckDB ABI). Canonical filename stem.
+# ducklake-format: 1.1
+# mysql_scanner upstream MIT code includes statically linked LGPL-2.1 MariaDB Connector/C.
+# DEVELOPMENT ONLY until licensing decision; full transitive SBOM/approval still required.
+# Source: https://github.com/duckdb/duckdb-mysql
+ducklake 08089b16dc 7aeafc8d5c556c76a12e024ccad629d76cf6083c82cdf2a0e40d39d18bf7689c MIT
+excel 81bb84b115 a956dcc756ded59ff7a2b43e05aa639b5fccc35a53331e6b9f5fe21de56c4153 MIT
+httpfs f71cfdb4bf d8bb1c0ecb28ca10c6be7d293f1518875bd1f0054beda8b5ffdde3b4436cbac3 MIT
+mysql_scanner e04d8eef94 bf230e75f7ecc21c54ef47fc82cf1942a7894bc14e8c4b7bd27e0be2c7a01c2a MIT+LGPL-2.1
+postgres_scanner 8b9d0bbe8d 2c2ec26769359cb279cb2a7032d7a03ae70043d7f36f06d1523615ac0b464477 MIT

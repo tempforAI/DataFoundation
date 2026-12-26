@@ -20,7 +20,23 @@ from typing import Any
 from fastapi import APIRouter, FastAPI
 from fastapi.openapi.utils import get_openapi
 
-from datafoundation.api import me
+from datafoundation.actions import routes as actions_routes
+from datafoundation.ai import catalog_routes, connect_routes
+from datafoundation.ai import settings_routes as ai_settings_routes
+from datafoundation.api import audit_routes, me, queries, settings_routes, work_routes
+from datafoundation.connect import catalog_routes as catalog_pages
+from datafoundation.connect import (
+    discovery_routes,
+    source_object_routes,
+    source_routes,
+    source_sample_routes,
+)
+from datafoundation.connect.files import routes as file_routes
+from datafoundation.connect.http import dataset_routes
+from datafoundation.connect.master_sync.routes import create_master_router
+from datafoundation.gateway.exports import routes as export_routes
+from datafoundation.pipeline import lineage_routes
+from datafoundation.policy import routes as policy_routes
 
 API_PREFIX = "/api/v1"
 TITLE = "DataFoundation 页面接口"
@@ -28,7 +44,28 @@ SCHEMA_VERSION = "0.1.0"
 
 # 页面接口路由清单:P1-03 起各模块在这里登记自己的 `/api/v1` 路由器。
 # 导出与应用装配都只认这一份清单,避免「服务上有、类型里没有」。
-PAGE_ROUTERS: tuple[APIRouter, ...] = (me.router,)
+PAGE_ROUTERS: tuple[APIRouter, ...] = (
+    me.router,
+    policy_routes.router,
+    file_routes.router,
+    queries.router,
+    actions_routes.router,
+    dataset_routes.router,
+    export_routes.router,
+    source_routes.router,
+    discovery_routes.router,
+    source_object_routes.router,
+    source_sample_routes.router,
+    connect_routes.router,
+    catalog_routes.router,
+    catalog_pages.router,
+    lineage_routes.router,
+    audit_routes.router,
+    work_routes.router,
+    settings_routes.router,
+    ai_settings_routes.router,
+    create_master_router(),
+)
 
 
 def build_app(routers: Sequence[APIRouter] = PAGE_ROUTERS) -> FastAPI:

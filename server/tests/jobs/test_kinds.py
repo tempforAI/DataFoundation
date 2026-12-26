@@ -12,6 +12,8 @@ from datafoundation.jobs.kinds import ALL_KINDS, EMBEDDED_KINDS, embedded_may_cl
 REPO = Path(__file__).resolve().parents[3]
 DOC08 = REPO / "docs" / "08-存储计算与建模.md"
 BASELINE = REPO / "server" / "migrations" / "0001_tenancy.sql"
+AUDIT = REPO / "server" / "migrations" / "0014_audit_export_kind.sql"
+LATEST = REPO / "server" / "migrations" / "0017_master_sync_schedule.sql"
 
 # 08 §2.7 认领一行里三种维护任务写的是中文名,不是种类名。
 MAINTENANCE_NAMES = {"审计锚定": "audit_anchor", "审计每日校验": "audit_verify"}
@@ -49,9 +51,26 @@ def test_embedded_kinds_match_08_section_2_7_row() -> None:
 def test_all_kinds_match_the_baseline_check_constraint() -> None:
     sql = BASELINE.read_text(encoding="utf-8")
     block = sql.split("CONSTRAINT df_jobs_kind_check CHECK (kind IN (")[1].split("))")[0]
-    assert tuple(re.findall(r"'([a-z_]+)'", block)) == ALL_KINDS
+    assert tuple(re.findall(r"'([a-z_]+)'", block)) == tuple(
+        k for k in ALL_KINDS if k not in {"audit_export_run", "master_sync_schedule"}
+    )
+    historic = (
+        AUDIT.read_text(encoding="utf-8")
+        .split("CONSTRAINT df_jobs_kind_check CHECK (kind IN (")[1]
+        .split("))")[0]
+    )
+    assert tuple(re.findall(r"'([a-z_]+)'", historic)) == tuple(
+        k for k in ALL_KINDS if k != "master_sync_schedule"
+    )
+    updated = (
+        LATEST.read_text(encoding="utf-8")
+        .split("CONSTRAINT df_jobs_kind_check CHECK (kind IN (")[1]
+        .split("))")[0]
+    )
+    assert tuple(re.findall(r"'([a-z_]+)'", updated)) == ALL_KINDS
 
 
 def test_embedded_kinds_are_known_except_the_phase_four_kind() -> None:
     # zens_event_apply 期四才进表约束(05 §10A);其余都必须是现有种类。
     assert set(EMBEDDED_KINDS) - set(ALL_KINDS) == {"zens_event_apply"}
+    assert not embedded_may_claim("master_sync_schedule")

@@ -293,7 +293,12 @@ def extension_components(lock_path: Path) -> list[Component]:
             raise SystemExit(f"check_licenses: {lock_path.name} 行格式不对:{line!r}")
         components.append(
             Component(
-                "duckdb-extension", parts[0], parts[1], parts[3], "product", hashes=[parts[2]]
+                "duckdb-extension",
+                parts[0],
+                parts[1],
+                ("MIT AND LGPL-2.1" if parts[3] == "MIT+LGPL-2.1" else parts[3]),
+                "product",
+                hashes=[parts[2]],
             )
         )
     return components
@@ -408,7 +413,19 @@ def run(
         problems.append("缺 web/package-lock.json:前端依赖无法扫描")
     ext_lock = root / "deploy" / "duckdb-extensions.lock"
     if ext_lock.exists():
-        components += extension_components(ext_lock)
+        extensions = extension_components(ext_lock)
+        arm_lock = root / "deploy" / "duckdb-extensions.linux_arm64.lock"
+        if arm_lock.exists():
+            arm = {(c.name, c.version, c.license): c for c in extension_components(arm_lock)}
+            for item in extensions:
+                other = arm.pop((item.name, item.version, item.license), None)
+                if other is None:
+                    problems.append("arm64 扩展锁与 amd64 名称/版本/许可证不一致:" + item.name)
+                else:
+                    item.hashes.extend(other.hashes)
+            if arm:
+                problems.append("arm64 扩展锁有多余组件")
+        components += extensions
     else:
         print("== DuckDB 预装扩展:deploy/duckdb-extensions.lock 尚未建立(P1-19 落地),本次不含扩展")
     failures = apply_rules(components, exceptions, release) + problems

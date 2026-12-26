@@ -81,6 +81,37 @@ def unseal(master_key: Secret, sealed: Sealed, aad: bytes) -> bytes:
         raise DecryptError("解密失败") from exc
 
 
+def rewrap_dek(
+    old_master: Secret, new_master: Secret, sealed: Sealed, aad: bytes, new_kek_id: int
+) -> Sealed:
+    """Prepare one new authenticated DEK wrapping without touching the payload.
+
+    This primitive performs no database write or key selection. A rotation
+    coordinator must prove the current epoch and stored row/AAD, handle mixed
+    generations safely and commit with CAS. Do not derive a new epoch from an
+    arbitrary caller input or treat this primitive as the rotation lifecycle.
+    """
+    if (
+        type(new_kek_id) is not int
+        or not 1 <= sealed.kek_id < new_kek_id < 2**31
+        or new_kek_id != sealed.kek_id + 1
+        or old_master == new_master
+    ):
+        raise ValueError("invalid rewrap transition")
+    try:
+        dek = AESGCM(derive_kek(old_master, sealed.kek_id)).decrypt(
+            sealed.dek_nonce, sealed.wrapped_dek, aad
+        )
+        if len(dek) != 32:
+            raise ValueError
+        dek_nonce = os.urandom(12)
+        wrapped = AESGCM(derive_kek(new_master, new_kek_id)).encrypt(dek_nonce, dek, aad)
+    except (InvalidTag, ValueError) as exc:
+        raise DecryptError("解密失败") from exc
+    # Preserve the original payload ciphertext, payload nonce and AAD exactly.
+    return Sealed(new_kek_id, wrapped, dek_nonce, sealed.nonce, sealed.ciphertext)
+
+
 def platform_aad(name: str, version: int) -> bytes:
     return f"platform|{name}|{version}".encode()
 
@@ -97,46 +128,50 @@ async def ensure_master_key_canary(
     并发启动的多个实例:`ON CONFLICT DO NOTHING` 保证只有一份;没写进去的实例接着读出来核对。
     核对失败只抛异常,不改库(14-12)。
     """
-    row = await tx.fetchrow(
-        "SELECT version, kek_id, wrapped_dek, dek_nonce, nonce, ciphertext"
-        " FROM df.platform_secrets WHERE name = $1",
-        CANARY_NAME,
-    )
-    if row is None and not create_missing:
-        # 运行期(/readyz)只核对:金丝雀被删不能悄悄换成当前密钥重写,否则换错密钥也能「通过」。
+    # Local import avoids a sealing <-> epoch resolver module cycle.
+    from datafoundation.store.key_epoch_db import LegacyKeyring, load_db_keyring
+
+    ring = await load_db_keyring(tx, master_key, previous)
+    if not isinstance(ring, LegacyKeyring):
+        # The active registry canary is authoritative after verified adoption.
+        # A prepared future node may read with its previous key, but all
+        # business writers separately enforce ring.writable.
+        return False
+    if ring.canary_verified:
+        return False
+    if not create_missing:
         raise MasterKeyMismatch("master_key_mismatch")
-    if row is None:
-        sealed = seal(master_key, CANARY_PLAINTEXT, platform_aad(CANARY_NAME, 1))
-        inserted = await tx.fetchval(
-            """INSERT INTO df.platform_secrets
-                 (name, version, kek_id, wrapped_dek, dek_nonce, nonce, ciphertext)
-               VALUES ($1, 1, $2, $3, $4, $5, $6)
-               ON CONFLICT (name) DO NOTHING RETURNING true""",
-            CANARY_NAME,
-            sealed.kek_id,
-            sealed.wrapped_dek,
-            sealed.dek_nonce,
-            sealed.nonce,
-            sealed.ciphertext,
+    # Missing only: a bad/tampered existing canary must never be replaced.
+    # This is the original explicit first-start bootstrap allowance, not an
+    # envelope-writer fallback after activation.
+    if (
+        await tx.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM df.platform_secrets WHERE name=$1)", CANARY_NAME
         )
-        if inserted:
-            return True
-        return await ensure_master_key_canary(tx, master_key, previous, create_missing=False)
-    stored = Sealed(
-        int(row["kek_id"]),
-        bytes(row["wrapped_dek"]),
-        bytes(row["dek_nonce"]),
-        bytes(row["nonce"]),
-        bytes(row["ciphertext"]),
+        is not False
+    ):
+        raise MasterKeyMismatch("master_key_mismatch")
+    sealed = seal(master_key, CANARY_PLAINTEXT, platform_aad(CANARY_NAME, 1), 1)
+    inserted = await tx.fetchval(
+        """INSERT INTO df.platform_secrets
+             (name, version, kek_id, wrapped_dek, dek_nonce, nonce, ciphertext)
+           SELECT $1,1,$2,$3,$4,$5,$6
+           WHERE EXISTS(SELECT 1 FROM df.key_epoch_state
+                        WHERE singleton=true AND phase='legacy_unverified')
+           ON CONFLICT(name) DO NOTHING RETURNING true""",
+        CANARY_NAME,
+        sealed.kek_id,
+        sealed.wrapped_dek,
+        sealed.dek_nonce,
+        sealed.nonce,
+        sealed.ciphertext,
     )
-    aad = platform_aad(CANARY_NAME, int(row["version"]))
-    # 轮换期间(15 §4.5 第 2 步)金丝雀可能仍由旧主密钥包裹,直到 credential_rewrap 重新包裹。
-    for key in (master_key, previous):
-        if key is None:
-            continue
-        try:
-            if unseal(key, stored, aad) == CANARY_PLAINTEXT:
-                return False
-        except DecryptError:
-            continue
-    raise MasterKeyMismatch("master_key_mismatch")
+    # Existing 0018 trigger holds its state lock through this transaction.
+    # Even an active=1 adoption racing a bootstrap cannot commit a new
+    # legacy canary: re-read the actual state after any attempted insert.
+    latest = await load_db_keyring(tx, master_key, previous)
+    if not isinstance(latest, LegacyKeyring) or not latest.canary_verified:
+        raise MasterKeyMismatch("master_key_mismatch")
+    if inserted and not latest.writable:
+        raise MasterKeyMismatch("master_key_mismatch")
+    return inserted is True

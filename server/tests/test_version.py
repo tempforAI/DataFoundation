@@ -15,4 +15,5 @@ def test_package_version_matches_pyproject() -> None:
     assert project["scripts"] == {
         "df-server": "datafoundation.entrypoints:server_main",
         "df-worker": "datafoundation.entrypoints:worker_main",
+        "df-admin": "datafoundation.admin:admin_main",
     }

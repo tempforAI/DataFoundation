@@ -25,5 +25,7 @@ dist/
 .coverage.*
 deploy/.test-deps.env
 deploy/.test-deps.urls
+deploy/.test-deps-tls/
+deploy/.test-deps-tls.*/
 web/test-results/
 web/playwright-report/

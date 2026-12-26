@@ -30,6 +30,18 @@
       "approver": "",
       "date": "",
       "ref": "02 §9;P1-02 进度日志"
+    },
+    {
+      "ecosystem": "duckdb-extension",
+      "name": "mysql_scanner",
+      "version": "e04d8eef94",
+      "license": "MIT AND LGPL-2.1",
+      "kind": "not_in_allowlist",
+      "note": "官方 mysql_scanner 静态捆绑 LGPL-2.1 MariaDB Connector/C；不符合当前动态链接口径。仅开发合成测试，发版前法务裁决或替换；不得视为批准。",
+      "status": "待批",
+      "approver": "",
+      "date": "",
+      "ref": "P1-07/P1-19;02 §9;17 §9"
     }
   ],
   "dev_only_policy": {
@@ -37,10 +49,30 @@
     "ref": "18 K-10 推荐口径【假设】;17 §9 B5"
   },
   "test_images": [
-    {"image": "pgvector/pgvector:pg16", "license": "PostgreSQL", "use": "元数据库测试容器(17 §2.3)"},
-    {"image": "postgres:16-alpine", "license": "PostgreSQL", "use": "源库 PostgreSQL 16 测试容器"},
-    {"image": "postgres:12-alpine", "license": "PostgreSQL", "use": "源库 PostgreSQL 12 测试容器(06 §2.4 最低版本)"},
-    {"image": "mysql:8.4", "license": "GPL-2.0-only WITH Universal-FOSS-exception-1.0", "use": "源库 MySQL 8.4 测试容器;只在测试中运行,不随产品分发"},
-    {"image": "mcr.microsoft.com/mssql/server:2022-latest", "license": "Microsoft SQL Server Developer Edition EULA", "use": "源库 SQL Server 2022 开发者版测试容器(17 §9 B7);只在测试中运行,不随产品分发"}
+    {
+      "image": "pgvector/pgvector:pg16",
+      "license": "PostgreSQL",
+      "use": "元数据库测试容器(17 §2.3)"
+    },
+    {
+      "image": "postgres:16-alpine",
+      "license": "PostgreSQL",
+      "use": "源库 PostgreSQL 16 测试容器"
+    },
+    {
+      "image": "postgres:12-alpine",
+      "license": "PostgreSQL",
+      "use": "源库 PostgreSQL 12 测试容器(06 §2.4 最低版本)"
+    },
+    {
+      "image": "mysql:8.4",
+      "license": "GPL-2.0-only WITH Universal-FOSS-exception-1.0",
+      "use": "源库 MySQL 8.4 测试容器;只在测试中运行,不随产品分发"
+    },
+    {
+      "image": "mcr.microsoft.com/mssql/server:2022-latest",
+      "license": "Microsoft SQL Server Developer Edition EULA",
+      "use": "源库 SQL Server 2022 开发者版测试容器(17 §9 B7);只在测试中运行,不随产品分发"
+    }
   ]
 }

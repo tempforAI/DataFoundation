@@ -47,17 +47,22 @@ export class ApiError extends Error {
 
 type UnauthorizedHandler = (error: ApiError) => void;
 let onUnauthorized: UnauthorizedHandler | null = null;
+let onActivity: (() => void) | null = null;
 
 /** 401 交给会话模块统一走重新登录(13 §3.4),各页面不自己处理。 */
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   onUnauthorized = handler;
 }
 
+export function setActivityHandler(handler: (() => void) | null): void {
+  onActivity = handler;
+}
+
 export function readCsrfToken(cookie: string = document.cookie): string | null {
   for (const part of cookie.split(';')) {
     const [rawName, ...rest] = part.trim().split('=');
     if (rawName && (CSRF_COOKIES as readonly string[]).includes(rawName) && rest.length > 0) {
-      return decodeURIComponent(rest.join('='));
+      try { return decodeURIComponent(rest.join('=')); } catch { return null; }
     }
   }
   return null;
@@ -132,6 +137,38 @@ export async function request<T>(method: Method, path: string, options: RequestO
     if (response.status === 401 && onUnauthorized) onUnauthorized(error);
     throw error;
   }
+  onActivity?.();
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
+}
+
+/** The only non-/api/v1 mutation: revoke the current browser session. */
+export async function signOut(): Promise<void> {
+  const csrf = await csrfFor('POST');
+  if (!csrf) throw new ApiError({ status: 0, code: 'csrf_missing', message: '缺少请求验证信息' });
+  const response = await fetch('/sso/logout', {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'X-CSRF-Token': csrf },
+    signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+  });
+  if (!response.ok) throw await parseError(response);
+}
+
+/** Multipart writes use the same CSRF and error handling, with no automatic retry. */
+export async function uploadForm<T>(path: string, body: FormData, signal?: AbortSignal): Promise<T> {
+  const csrf = await csrfFor('POST');
+  if (!csrf) throw new ApiError({ status: 0, code: 'csrf_missing', message: '缺少请求验证信息' });
+  const timeout = AbortSignal.timeout(120_000);
+  const response = await fetch(API_BASE + path, {
+    method: 'POST', credentials: 'same-origin', body,
+    headers: { Accept: 'application/json', 'X-CSRF-Token': csrf },
+    signal: signal ? AbortSignal.any([signal,timeout]) : timeout,
+  });
+  if (!response.ok) {
+    const error = await parseError(response);
+    if (response.status === 401) onUnauthorized?.(error);
+    throw error;
+  }
+  onActivity?.();
+  return await response.json() as T;
 }

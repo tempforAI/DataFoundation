@@ -231,7 +231,7 @@ _SPECS: tuple[_Spec, ...] = (
     _spec("DF_DEPLOY_MODE", SWT, _choice("single", "saas"), required=True),
     _spec("DF_TIER", SWT, _choice("1", "2", "3"), required=True),
     _spec("DF_PUBLIC_URL", SW, _pattern(_URL_ORIGIN), required=True),
-    _spec("DF_CALLBACK_URL", S, _pattern(_URL_ORIGIN)),
+    _spec("DF_CALLBACK_URL", SW, _pattern(_URL_ORIGIN)),
     _spec("DF_JOBS_EMBEDDED", S, _bool, False),
     _spec("DF_DATA_DIR", SWT, _data_dir, DATA_DIR),
     _spec("DF_TRUST_PROXY", S, _bool, False),
@@ -263,7 +263,7 @@ _SPECS: tuple[_Spec, ...] = (
     _spec("DF_WORKER_THREADS", W, _int(1, 16), 2),
     _spec("DF_WORKER_TASK_MEMORY", W, _memory_mib(256, 8192), 512),
     _spec("DF_TENANT_MAX_RUNNING_JOBS", SW, _int(1, 16), 2),
-    _spec("DF_SCHEDULE_MIN_INTERVAL_SECONDS", S, _int(60, 86400)),
+    _spec("DF_SCHEDULE_MIN_INTERVAL_SECONDS", SW, _int(60, 86400)),
     _spec("DF_ORG_POLL_SECONDS", S, _int(10, 300), 30),
     _spec("DF_ORG_MAX_STALE_SECONDS", S, _int(60, 3600), 600),
     _spec("DF_INHERIT_TTL_SECONDS", S, _int(10, 600), 60),
@@ -357,6 +357,25 @@ class Settings:
     @property
     def zens_url(self) -> str:  # 只给 bridge 用(架构守卫 zens-client)
         return str(self.values["DF_ZENS_URL"])
+
+    def service_egress_denials(self) -> tuple[tuple[str, int], ...]:
+        """Own service host/port deny entries for unrelated outbound providers.
+
+        Interpret protected addresses only here. Callers get defensive deny
+        entries, never main-program client configuration or credentials.
+        """
+        endpoints: list[tuple[str, int]] = []
+        for name in ("DF_ZENS_URL", "DF_ZENS_WEB_URL", "DF_PUBLIC_URL", "DF_CALLBACK_URL"):
+            value = self.values.get(name)
+            if value is None:
+                continue
+            parts = urlsplit(str(value))
+            if not parts.hostname or parts.scheme not in ("http", "https"):
+                raise ValueError("invalid protected service")
+            endpoints.append(
+                (parts.hostname, parts.port or (443 if parts.scheme == "https" else 80))
+            )
+        return tuple(dict.fromkeys(endpoints))
 
 
 def _required_secret(values: Mapping[str, Any], name: str) -> Secret:

@@ -196,11 +196,16 @@ async def verify_tenant(
     since = clock.now() - timedelta(days=retention_days)
     async with db.in_tenant(tenant_id) as tx:
         await tx.execute("SET LOCAL timezone = 'UTC'")
+        # PostgreSQL SQL errors abort the current transaction. Isolate the
+        # verification reads so the error receipt can still be committed.
+        await tx.execute("SAVEPOINT audit_verify")
         try:
             checked, bad, status, latest = await _verify_chain(tx, tenant_id, log_kind, since)
         except Exception:
             log.exception("audit.integrity.error", extra={"tenant_id": str(tenant_id)})
+            await tx.execute("ROLLBACK TO SAVEPOINT audit_verify")
             checked, bad, status, latest = 0, None, "error", None
+        await tx.execute("RELEASE SAVEPOINT audit_verify")
         await tx.execute(
             """INSERT INTO df.audit_integrity_checks
                  (tenant_id, status, anchors_checked, first_bad_anchor_id, detail)

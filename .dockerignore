@@ -1,0 +1,12 @@
+.git
+**/__pycache__
+**/.venv
+**/node_modules
+**/.pytest_cache
+deploy/.env
+deploy/.test-deps.env
+deploy/certs/*
+backups/
+exports/
+.gate-out/
+research/

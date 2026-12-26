@@ -137,3 +137,34 @@ def test_selfcheck_4_zens_url_equals_db_address() -> None:
     )
     assert not zens_url_is_db(base_env())
     assert not zens_url_is_db(base_env(DF_ZENS_URL="https://db.invalid"))  # 443 ≠ 5432
+
+
+def test_worker_callback_url_uses_same_explicit_pairing_origin() -> None:
+    env = base_env(DF_CALLBACK_URL="http://10.0.0.8:8700")
+    assert load_settings(env, Role.SERVER).callback_url == "http://10.0.0.8:8700"
+    assert load_settings(env, Role.WORKER).callback_url == "http://10.0.0.8:8700"
+    assert load_settings(base_env(), Role.WORKER).callback_url == "https://df.example.test"
+    assert Problem("DF_CALLBACK_URL", "invalid") in problems(
+        base_env(DF_CALLBACK_URL="http://example.test/path"), Role.WORKER
+    )
+
+
+@pytest.mark.parametrize("role", [Role.SERVER, Role.WORKER])
+def test_schedule_interval_is_same_validated_config_for_server_and_worker(role: Role) -> None:
+    assert load_settings(base_env(), role).values["DF_SCHEDULE_MIN_INTERVAL_SECONDS"] == 60
+    assert (
+        load_settings(base_env(DF_DEPLOY_MODE="saas"), role).values[
+            "DF_SCHEDULE_MIN_INTERVAL_SECONDS"
+        ]
+        == 300
+    )
+    assert (
+        load_settings(base_env(DF_SCHEDULE_MIN_INTERVAL_SECONDS="120"), role).values[
+            "DF_SCHEDULE_MIN_INTERVAL_SECONDS"
+        ]
+        == 120
+    )
+    for value in ("59", "86401", "bad"):
+        assert Problem("DF_SCHEDULE_MIN_INTERVAL_SECONDS", "invalid") in problems(
+            base_env(DF_SCHEDULE_MIN_INTERVAL_SECONDS=value), role
+        )

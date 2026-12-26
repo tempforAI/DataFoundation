@@ -1,0 +1,11 @@
+{$DF_DOMAIN} {
+	request_body {
+		max_size 110MB
+	}
+	reverse_proxy df-server:8700 {
+		transport http {
+			read_timeout 360s
+		}
+	}
+	header Strict-Transport-Security "max-age=31536000"
+}

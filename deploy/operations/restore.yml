@@ -1,0 +1,7 @@
+# Only scripts/restore.sh activates this after explicit confirmation and stopping services.
+# Whole dedicated data volume is RW for staged file replacement; backup is RO.
+services:
+  df-tools:
+    volumes: !override
+      - df-data:/data
+      - ../backups:/backups:ro

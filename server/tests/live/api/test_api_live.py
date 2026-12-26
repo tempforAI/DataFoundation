@@ -28,7 +28,7 @@ from tests.support.apptest import Client
 from tests.support.env import base_env
 from tests.support.metadb import MetaCluster, MetaDb
 from tests.support.metadb_fixtures import APP_VERSION
-from tests.support.tenants import Member, new_member, new_tenant
+from tests.support.tenants import Member, ensure_test_pair, new_member, new_tenant
 
 pytestmark = pytest.mark.live
 SESSION = "df_session"  # DF_PUBLIC_URL 为 http 时的 Cookie 名(14 §5.4)
@@ -207,6 +207,27 @@ def test_readyz_against_real_database(live: Live) -> None:
     assert body["paired"] is False
     assert live.meta.name not in response.text  # 不出现库名、地址、路径(15 T-10)
     assert "127.0.0.1" not in response.text and "/data" not in response.text
+    ext_health = live.client.get("/zens/v1/health")
+    assert ext_health.status_code == 200
+    assert ext_health.json()["status"] == "degraded"
+    assert ext_health.json()["message"] == "master_key_mismatch"
+    assert ext_health.headers["X-Request-ID"]
+    assert live.meta.name not in ext_health.text and "127.0.0.1" not in ext_health.text
+
+
+def test_readyz_pairing_is_local_state_not_tenant_count(live: Live) -> None:
+    # Valid local paired platform state before a tenant has installed.
+    live.client.run(ensure_test_pair(live.db))
+    assert live.client.get("/readyz").json()["paired"] is True
+    live.tenant()
+
+    async def disable() -> None:
+        async with live.db.platform() as tx:
+            assert await tx.fetchval("SELECT count(*) FROM df.list_tenants()") == 1
+            await tx.execute("UPDATE df.zens_link SET state='disabled' WHERE id=1")
+
+    live.client.run(disable())
+    assert live.client.get("/readyz").json()["paired"] is False
 
 
 def test_readyz_reports_pending_migrations(
@@ -222,3 +243,6 @@ def test_readyz_reports_pending_migrations(
         )
     )
     assert live.client.get("/readyz").json()["checks"]["migrations"] == "pending"
+    ext_health = live.client.get("/zens/v1/health")
+    assert ext_health.status_code == 200
+    assert ext_health.json()["status"] == "degraded" and ext_health.json()["message"] == "pending"

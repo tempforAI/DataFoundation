@@ -1,0 +1,8 @@
+# 把 df-data 卷绑定到数据盘上的宿主目录;目录须事先建好(空目录),首次 up 时由 df-init 建子目录。
+volumes:
+  df-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${DF_DATA_HOST_DIR:?使用数据盘时必填,须为已存在的绝对路径}

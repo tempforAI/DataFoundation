@@ -15,7 +15,22 @@ from datafoundation.tenancy.provision import Installation, provision_tenant
 BUILTIN_ROLES = ("owner", "admin", "member")
 
 
+async def ensure_test_pair(db: Database) -> None:
+    """Seed a synthetic paired state for direct principal/session fixtures."""
+    async with db.platform() as tx:
+        await tx.execute(
+            """INSERT INTO df.zens_link
+               (state,zens_url,client_id,issuer,protocol_version,endpoints,timezone,
+                manifest,base_url,web_origin,scopes_allowed,paired_at)
+               VALUES('paired','https://zens.test',$1,'zens','1.0','{}','UTC','{}',
+                      'https://df.test','https://df.test',ARRAY['openid'],clock_timestamp())
+               ON CONFLICT(id) DO NOTHING""",
+            uuid.uuid4(),
+        )
+
+
 async def new_tenant(db: Database, name: str = "测试机构") -> UUID:
+    await ensure_test_pair(db)
     tenant_id = uuid.uuid4()
     await provision_tenant(
         db, tenant_id, Installation(uuid.uuid4(), uuid.uuid4(), tenant_name=name)
@@ -25,6 +40,9 @@ async def new_tenant(db: Database, name: str = "测试机构") -> UUID:
             """INSERT INTO df.org_snapshots (tenant_id, authz_version, timezone, generated_at)
                VALUES ($1, 1, 'Asia/Shanghai', clock_timestamp())""",
             tenant_id,
+        )
+        await tx.execute(
+            "UPDATE df.tenants SET org_synced_at=clock_timestamp() WHERE id=$1", tenant_id
         )
         for key in BUILTIN_ROLES:
             await tx.execute(
