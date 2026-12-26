@@ -202,11 +202,48 @@ WHERE ($1::uuid IS NULL OR d.id=$1)
 """
 
 
+def _metadata_only(ds: DatasetSpec) -> bool:
+    # Current execution policy requires an actual native mapping for active
+    # system columns. The catalog may display independently authorized
+    # business metadata without claiming that the full shape is executable.
+    return any(c.is_system and not c.removed for c in ds.columns)
+
+
 def _decisions(snapshot: Snapshot, ds: DatasetSpec, now: datetime) -> dict[str, Decision]:
-    return {
-        action: decide(snapshot.principal, ds, action, snapshot.grants, now)
-        for action in ("discover", "query", "export", "write", "manage")
-    }
+    actions = ("discover", "query", "export", "write", "manage")
+    if not _metadata_only(ds):
+        return {
+            action: decide(snapshot.principal, ds, action, snapshot.grants, now)
+            for action in actions
+        }
+    if len({c.id for c in ds.columns}) != len(ds.columns):
+        raise PolicyError("duplicate column id")
+    system_ids = {str(c.id) for c in ds.columns if c.is_system and not c.removed}
+    # Private metadata-only clone. Retain hidden business columns and every
+    # removed tombstone so current grants/row predicates keep their semantics.
+    # Never return this clone or its decisions as query/retirement evidence.
+    projected = replace(
+        ds,
+        columns=tuple(c for c in ds.columns if c.removed or not c.is_system),
+        native_system_identity=None,
+    )
+    decisions = {}
+    for action in actions:
+        try:
+            decision = decide(snapshot.principal, projected, action, snapshot.grants, now)
+            # Exact currently selected grants, not blanket suppression of
+            # unrelated subjects, expired grants or other actions.
+            if any(
+                g.id in decision.grants and system_ids.intersection(g.column_rules)
+                for g in snapshot.grants
+            ):
+                raise PolicyError("metadata system reference unavailable")
+        except PolicyError:
+            # An active system reference in a row predicate is now absent.
+            # Do not omit the predicate or use its grant to widen metadata.
+            decision = Decision(False, False, exp.false(), {}, reason="metadata_policy_unavailable")
+        decisions[action] = decision
+    return decisions
 
 
 def _visible_names(ds: DatasetSpec, decision: Decision) -> set[str]:
@@ -214,6 +251,7 @@ def _visible_names(ds: DatasetSpec, decision: Decision) -> set[str]:
         c.name
         for c in ds.columns
         if not c.removed
+        and not c.is_system
         and not c.name.startswith("_df_")
         and decision.cols.get(c.id, ColumnRule.HIDDEN) != ColumnRule.HIDDEN
     }
@@ -249,6 +287,7 @@ def safe_drift(
         str(c.id): c.name
         for c in ds.columns
         if not c.removed
+        and not c.is_system
         and not c.name.startswith("_df_")
         and (active_names is None or c.name in active_names)
         and discover.cols.get(c.id, ColumnRule.HIDDEN) != ColumnRule.HIDDEN
@@ -305,6 +344,12 @@ def _read(
         if query.allowed and isinstance(query.rows, exp.Boolean) and query.rows.this is True
         else None
     )
+    # The file-snapshot UI uses a non-null row estimate as one admission
+    # hint. This optional statistic cannot establish an executable file
+    # shape when metadata is projected. Preserve grant labels and real
+    # freshness/source state; ordinary federated statistics are unchanged.
+    if _metadata_only(ds) and row["kind"] == "lake" and row["storage"] == "file_snapshot":
+        estimate = None
     drift = safe_drift(
         row["schema_drift"], ds, discover, decisions["manage"], active_names=active_names
     )
@@ -417,7 +462,7 @@ class CatalogRead:
                         my_rule="visible" if rule == ColumnRule.VISIBLE else "mask",
                     )
                 )
-            retire = await can_retire(
+            retire = not _metadata_only(ds) and await can_retire(
                 tx,
                 snapshot,
                 row,
@@ -500,7 +545,7 @@ class CatalogRead:
                     # Never turn a budget/catalog failure into a true capability.
                     pass
             spaces: dict[str, SpaceNode] = {}
-            for row, _ds, decisions, item in sorted(rows, key=lambda pair: pair[3].full_name):
+            for row, ds, decisions, item in sorted(rows, key=lambda pair: pair[3].full_name):
                 node = spaces.setdefault(
                     item.space,
                     SpaceNode(
@@ -512,17 +557,21 @@ class CatalogRead:
                 )
                 # Present actual currently supported SQL surface, not merely a
                 # policy grant to an unimplemented attach/pull path.
-                queryable = decisions["query"].allowed and (
-                    (
-                        row["kind"] == "lake"
-                        and row["storage"] == "file_snapshot"
-                        and row["file_status"] == "ready"
-                        and bool(json.loads(row["physical"]).get("path"))
-                    )
-                    or (
-                        row["kind"] == "federated"
-                        and not item.freshness.stale
-                        and item.full_name in mounted_postgres
+                queryable = (
+                    not _metadata_only(ds)
+                    and decisions["query"].allowed
+                    and (
+                        (
+                            row["kind"] == "lake"
+                            and row["storage"] == "file_snapshot"
+                            and row["file_status"] == "ready"
+                            and bool(json.loads(row["physical"]).get("path"))
+                        )
+                        or (
+                            row["kind"] == "federated"
+                            and not item.freshness.stale
+                            and item.full_name in mounted_postgres
+                        )
                     )
                 )
                 node.datasets.append(

@@ -37,6 +37,7 @@ FORWARD_MIGRATIONS = (
     "0019_quality_binding",
     "0020_lake_provision_attempt",
     "0021_sync_initial_attempt",
+    "0022_initial_publication_receipt",
 )
 _SECTION = re.compile(r"^## [0-9A-Z]+\. (?:\d{4} .*?\(`(\d{4}_[a-z0-9_]+)\.sql`\)|.*)$")
 # §2.2 末的迁移版本表由执行器自己建(05 §1.7 第 1 步),不在基线文件里。

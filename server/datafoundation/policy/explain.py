@@ -98,7 +98,7 @@ def visible_columns(ds: DatasetSpec, decision: Decision) -> list[dict[str, objec
     return [
         {"name": c.name, "rule": decision.cols[c.id].name.lower()}
         for c in ds.columns
-        if decision.cols.get(c.id, ColumnRule.HIDDEN) != ColumnRule.HIDDEN
+        if not c.is_system and decision.cols.get(c.id, ColumnRule.HIDDEN) != ColumnRule.HIDDEN
     ]
 
 
@@ -150,7 +150,7 @@ def explain_result(
                         "rule": decision.cols.get(c.id, ColumnRule.HIDDEN).name.lower(),
                     }
                     for c in ds.columns
-                    if not c.removed
+                    if not c.removed and not c.is_system
                 ],
             },
         ],

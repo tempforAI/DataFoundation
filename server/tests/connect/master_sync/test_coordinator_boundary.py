@@ -124,7 +124,17 @@ class Meta(RecordedMeta):
         if "FROM df.user_attributes" in sql or "FROM df.grants" in sql:
             return []
         if "FROM df.datasets" in sql:
-            return [dict(id=D, space="raw", name="assets", kind="lake", origin="upload")]
+            return [
+                dict(
+                    id=D,
+                    space="raw",
+                    name="assets",
+                    kind="lake",
+                    origin="upload",
+                    native_physical=None,
+                    last_snapshot_id=None,
+                )
+            ]
         if "FROM df.dataset_columns" in sql:
             return [
                 dict(
@@ -136,6 +146,7 @@ class Meta(RecordedMeta):
                     sensitivity="public",
                     mask_fn=None,
                     semantic_type=None,
+                    is_system=False,
                     removed_at=None,
                 )
                 for k in ("code", "name")
@@ -249,6 +260,7 @@ class FixedMeta(Meta):
                 sensitivity="public",
                 mask_fn=None,
                 semantic_type=None,
+                is_system=False,
                 removed_at=None,
             )
             for k in ("code", "name")

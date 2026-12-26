@@ -18,6 +18,7 @@ from datafoundation.policy.decision import (
     PolicyError,
     PolicyPrincipal,
 )
+from datafoundation.policy.native_system import parse_persisted_native
 from datafoundation.store import Database
 from datafoundation.store.db import Row, Tx
 
@@ -324,10 +325,15 @@ async def _catalog_snapshot(
         raise PolicyError("too many grants")
     grants = tuple(_grant(r, tenant_id) for r in grant_rows)
     if dataset_ids is None:
-        datasets = await tx.fetch("SELECT id,space,name,kind,origin FROM df.datasets ORDER BY id")
+        datasets = await tx.fetch(
+            """SELECT id,space,name,kind,origin,last_snapshot_id,
+                      CASE WHEN kind='lake' AND storage='ducklake' AND origin='sync' AND space='raw'
+                           THEN physical::text END AS native_physical
+               FROM df.datasets ORDER BY id"""
+        )
         column_rows = await tx.fetch(
             """SELECT id,dataset_id,name,source_column,engine_type,sensitivity,
-                      mask_fn,semantic_type,
+                      mask_fn,semantic_type,is_system,
                       removed_at FROM df.dataset_columns ORDER BY ordinal,id"""
         )
     elif not dataset_ids:
@@ -336,13 +342,15 @@ async def _catalog_snapshot(
     else:
         ids = sorted(dataset_ids)
         datasets = await tx.fetch(
-            """SELECT id,space,name,kind,origin FROM df.datasets
+            """SELECT id,space,name,kind,origin,last_snapshot_id,
+                      CASE WHEN kind='lake' AND storage='ducklake' AND origin='sync' AND space='raw'
+                           THEN physical::text END AS native_physical FROM df.datasets
                WHERE id=ANY($1::uuid[]) ORDER BY id""",
             ids,
         )
         column_rows = await tx.fetch(
             """SELECT id,dataset_id,name,source_column,engine_type,sensitivity,
-                      mask_fn,semantic_type,
+                      mask_fn,semantic_type,is_system,
                       removed_at FROM df.dataset_columns WHERE dataset_id=ANY($1::uuid[])
                       ORDER BY dataset_id,ordinal,id LIMIT 20001""",
             ids,
@@ -367,6 +375,7 @@ async def _catalog_snapshot(
                 c["mask_fn"],
                 c["removed_at"] is not None,
                 semantic_type=c.get("semantic_type"),
+                is_system=c["is_system"],
             )
         )
     # Mirror attribute mapping requires the mirror registration contract (P4).
@@ -379,6 +388,13 @@ async def _catalog_snapshot(
             r["name"],
             r["kind"],
             tuple(grouped.get(r["id"], [])),
+            native_system_identity=parse_persisted_native(
+                tenant_id,
+                r["id"],
+                r["name"],
+                r["native_physical"],
+                r["last_snapshot_id"],
+            ),
         )
         for r in datasets
         if r["origin"] != "mirror"

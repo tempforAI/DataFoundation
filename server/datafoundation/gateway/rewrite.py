@@ -33,6 +33,7 @@ from datafoundation.policy.decision import (
     decide,
 )
 from datafoundation.policy.masking import mask_expression
+from datafoundation.policy.native_system import SYSTEM_TYPES, NativeSystemMountWitness
 
 from .lineage import describe_lineage
 from .syntax import (
@@ -58,6 +59,9 @@ class CatalogEntry:
     required_filters: tuple[str, ...] = ()
     api_requires_parameters: bool = False
     row_estimate: int | None = None
+    # Future trusted native mounted catalog observation only. Existing
+    # production _current_catalog does not propagate or synthesize it.
+    native_system_mount: NativeSystemMountWitness | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -146,8 +150,17 @@ def rewrite(
             sql, result_ctes=frozenset(f"__df_result_{code}" for code in trusted_result_refs)
         )
         _check_allowed(root)
+        refs = _resolve_tables(root)
+        explicit_system = _explicit_system_columns(root, refs, principal, purpose)
         datasets = _authorize(
-            _resolve_tables(root), catalog, principal, grants, now, purpose, visible_sets
+            refs,
+            catalog,
+            principal,
+            grants,
+            now,
+            purpose,
+            visible_sets,
+            explicit_system=explicit_system,
         )
         sources = {ds.entry.physical[0].lower() for ds in datasets.values()}
         if len(sources) > 4:
@@ -254,6 +267,60 @@ def referenced_datasets(
 _LOGICAL = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 
 
+def _explicit_system_columns(
+    root: exp.Expression,
+    refs: list[tuple[exp.Table, exp.CTE | None]],
+    principal: PolicyPrincipal,
+    purpose: str,
+) -> frozenset[str]:
+    wanted = frozenset(
+        c.name.lower() for c in root.find_all(exp.Column) if c.name.lower() in SYSTEM_TYPES
+    )
+    if not wanted:
+        return wanted
+    # First atom only one direct base scope. Never allow one explicit field
+    # to widen an unrelated star, CTE, join or subquery. COUNT(*) is a row
+    # aggregate; ordinary projection-star semantics remain unchanged.
+    if (
+        principal.kind != "member"
+        or principal.account_role != "owner"
+        or principal.channel not in {"sql", "web"}
+        or purpose != "query"
+        or not isinstance(root, exp.Select)
+        or len(refs) != 1
+        or refs[0][1] is not None
+        or root.args.get("with_") is not None
+        or root.args.get("joins")
+        or sum(1 for _ in root.find_all(exp.Select)) != 1
+        or any(not isinstance(star.parent, exp.Count) for star in root.find_all(exp.Star))
+    ):
+        raise GatewayError("column_not_found", "列不存在")
+    return wanted
+
+
+def _registered_column(entry: CatalogEntry, col: ColumnSpec) -> bool:
+    if col.removed and col.is_system and col.name == f"_df_retired_{col.id.hex}":
+        # The retained identifier still participates in stale grant checks,
+        # but never enters projection or physical column mapping.
+        return True
+    if col.is_system and not col.removed:
+        return (
+            col.name in SYSTEM_TYPES
+            and col.physical == col.name
+            and col.engine_type == SYSTEM_TYPES[col.name]
+            and col.sensitivity == "secret"
+            and col.mask_fn is None
+            and col.semantic_type is None
+            and col.object_property is None
+            and entry.dataset.native_system_identity is not None
+        )
+    return (
+        _LOGICAL.fullmatch(col.name) is not None
+        and bool(col.physical)
+        and not any(ord(x) < 32 for x in col.physical)
+    )
+
+
 def _authorize(
     refs: list[tuple[exp.Table, exp.CTE | None]],
     catalog: Mapping[str, CatalogEntry],
@@ -262,6 +329,8 @@ def _authorize(
     now: datetime,
     purpose: str,
     visible_sets: Mapping[tuple[str, str], VisibleSet] | None,
+    *,
+    explicit_system: frozenset[str] = frozenset(),
 ) -> dict[str, _Dataset]:
     datasets: dict[str, _Dataset] = {}
     ordered = sorted(refs, key=lambda item: item[0].this.meta.get("start", MAX_SQL_CHARS))
@@ -305,11 +374,29 @@ def _authorize(
         if any(x.lower().startswith(("__", "pg_catalog", "information_schema")) for x in physical):
             raise GatewayError("policy_error", "catalog mapping invalid")
         if len({c.name.lower() for c in ds.columns}) != len(ds.columns) or any(
-            not _LOGICAL.fullmatch(c.name) or not c.physical or any(ord(x) < 32 for x in c.physical)
-            for c in ds.columns
+            not _registered_column(entry, c) for c in ds.columns
         ):
             raise GatewayError("policy_error", "invalid registered columns")
-        d = decide(principal, ds, purpose, grants, now, visible_sets=visible_sets)
+        active_system = any(c.is_system and not c.removed for c in ds.columns)
+        if ds.native_system_identity is not None and physical[0] == "lake" and not active_system:
+            raise GatewayError("policy_error", "native system shape unavailable")
+        if active_system:
+            witness = entry.native_system_mount
+            if (
+                type(witness) is not NativeSystemMountWitness
+                or witness.observed != ds.native_system_identity
+                or physical != ("lake", "raw", ds.name)
+            ):
+                raise GatewayError("policy_error", "native catalog unavailable")
+        d = decide(
+            principal,
+            ds,
+            purpose,
+            grants,
+            now,
+            visible_sets=visible_sets,
+            explicit_system=explicit_system,
+        )
         if not d.allowed:
             if not d.discoverable or d.reason == "all_columns_hidden":
                 raise GatewayError("dataset_not_found", "数据集不存在")
@@ -329,7 +416,9 @@ def _authorize(
         exposed = tuple(
             c
             for c in ds.columns
-            if d.cols.get(c.id, ColumnRule.HIDDEN) != ColumnRule.HIDDEN and not c.removed
+            if d.cols.get(c.id, ColumnRule.HIDDEN) != ColumnRule.HIDDEN
+            and not c.removed
+            and (not c.is_system or c.name in explicit_system)
         )
         if not exposed:
             raise GatewayError("dataset_not_found", "数据集不存在")

@@ -76,6 +76,18 @@ BEGIN
      has_table_privilege('df_app','df.sync_initial_attempts','UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')) THEN
     RAISE EXCEPTION '检查 c:同步首次运行开始日记必须只增';
   END IF;
+  IF to_regclass('df.sync_initial_publication_receipts') IS NOT NULL AND (
+     NOT has_table_privilege('df_app','df.sync_initial_publication_receipts','SELECT') OR
+     NOT has_table_privilege('df_app','df.sync_initial_publication_receipts','INSERT') OR
+     has_table_privilege('df_app','df.sync_initial_publication_receipts','UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR
+     NOT EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
+                  WHERE t.tgrelid=to_regclass('df.sync_initial_publication_receipts')
+                    AND t.tgname='initial_publication_receipt_check' AND NOT t.tgisinternal
+                    AND t.tgenabled='O' AND t.tgtype=7
+                    AND p.oid=to_regprocedure('df.check_initial_publication_receipt()')
+                    AND NOT p.prosecdef AND p.prorettype='pg_catalog.trigger'::regtype)) THEN
+    RAISE EXCEPTION '检查 c:首次同步元数据发布回执必须只增且保留事务内检查';
+  END IF;
   -- 精确列出允许的新 SECURITY DEFINER: 原应用跨租户 API 与仅触发器权限不可混用。
   FOR r IN SELECT p.proname, p.proconfig, pg_get_userbyid(p.proowner) AS owner_role,
                   p.prorettype='pg_catalog.trigger'::regtype AS is_trigger,

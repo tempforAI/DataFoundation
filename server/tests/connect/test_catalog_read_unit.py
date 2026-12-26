@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
@@ -21,6 +22,7 @@ from datafoundation.policy.decision import (
     Grant,
     PolicyError,
     PolicyPrincipal,
+    decide,
 )
 from datafoundation.policy.repository import Snapshot
 from datafoundation.store import Database
@@ -274,3 +276,49 @@ async def test_catalog_services_and_routes(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(read, "load_snapshot_tx", denied)
     with pytest.raises(ApiError):
         await routes.catalog_tree(request)
+
+
+@pytest.mark.asyncio
+async def test_legacy_active_system_metadata_is_not_query_or_retire_capability(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    legacy = replace(D, columns=(*D.columns[:-1], replace(D.columns[-1], is_system=True)))
+    current_owner = replace(OWNER, datasets=(legacy,))
+    with pytest.raises(PolicyError, match="native system shape unavailable"):
+        decide(current_owner.principal, legacy, "query", (), NOW)
+
+    async def snapshot(*args: Any, **kwargs: Any) -> Snapshot:
+        return current_owner
+
+    async def unexpected_retire(*args: Any, **kwargs: Any) -> bool:
+        pytest.fail("metadata-only decisions must not become retire authority")
+
+    monkeypatch.setattr(read, "load_snapshot_tx", snapshot)
+    monkeypatch.setattr(read, "can_retire", unexpected_retire)
+    tx = Tx()
+    # A real file-ready metadata shape would otherwise satisfy a UI admission
+    # hint with the current owner's unrestricted query grant.
+    tx.data = [row(row_estimate=2, required_filters=[], schema_drift=None)]
+    svc = read.CatalogRead(cast(Database, DB(tx)))
+    detail = await svc.detail(P, DS)
+    assert {c.name for c in detail.columns} == {"amount", "hidden"}
+    assert detail.row_estimate is None and not detail.large_table
+    assert not detail.freshness.stale and "query" in detail.my_actions
+    assert "retire" not in detail.my_actions
+    assert not (await svc.tree(P)).spaces[0].datasets[0].queryable
+    assert (await svc.list(P)).total == 1
+    assert (await svc.search(P, "inventory", ("dataset",))).total == 1
+
+    current_member = replace(SNAP, datasets=(legacy,))
+    decisions = read._decisions(current_member, legacy, NOW)
+    assert decisions["query"].allowed and SYSTEM not in decisions["query"].cols
+    assert decisions["query"].rows.sql(dialect="duckdb") != "TRUE"
+    for malformed in (
+        replace(G, row_filter={"col": str(SYSTEM), "op": "eq", "value": "synthetic"}),
+        replace(G, column_rules={str(SYSTEM): "visible"}),
+    ):
+        denied = read._decisions(replace(current_member, grants=(malformed,)), legacy, NOW)
+        assert not denied["query"].allowed and not denied["discover"].discoverable
+    removed = replace(G, row_filter={"col": str(REMOVED), "op": "eq", "value": "synthetic"})
+    denied_rows = read._decisions(replace(current_member, grants=(removed,)), legacy, NOW)
+    assert denied_rows["query"].rows.sql(dialect="duckdb") == "FALSE"

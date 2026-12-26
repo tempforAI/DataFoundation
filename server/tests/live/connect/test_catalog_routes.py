@@ -12,6 +12,8 @@ from datafoundation.api.app import create_app
 from datafoundation.config import Role, load_settings
 from datafoundation.connect.catalog_routes import router
 from datafoundation.connect.http.dataset_routes import router as details
+from datafoundation.policy.decision import PolicyError, decide
+from datafoundation.policy.repository import load_snapshot_tx
 from datafoundation.store import Database
 from tests.support.apptest import StaticReadiness
 from tests.support.env import base_env
@@ -194,6 +196,23 @@ def test_catalog_acl_and_drift_projection(migrated_db: MetaDb) -> None:
             assert own.json()["source"]["id"] == str(sid)
             assert own.json()["row_estimate"] == 10000000 and own.json()["large_table"]
             assert "removed_pin" not in own.text and "_df_internal" not in own.text
+            assert "retire" not in own.json()["my_actions"]
+            owner_tree = await api.get("/api/v1/catalog/tree", headers=headers(owner.token))
+            assert owner_tree.status_code == 200, owner_tree.text
+            assert not next(
+                d["queryable"]
+                for space in owner_tree.json()["spaces"]
+                for d in space["datasets"]
+                if d["id"] == str(ds)
+            )
+            # Metadata visibility is not a new execution policy.
+            async with db.in_tenant(tenant) as tx:
+                snap = await load_snapshot_tx(tx, tenant, owner.user_id, "web")
+                original = next(d for d in snap.datasets if d.id == ds)
+                assert any(c.is_system and c.name == "_df_internal" for c in original.columns)
+                when = await tx.fetchval("SELECT clock_timestamp()")
+                with pytest.raises(PolicyError, match="native system shape unavailable"):
+                    decide(snap.principal, original, "query", snap.grants, when)
             items = await api.get("/api/v1/datasets?limit=1", headers=headers(member.token))
             assert items.status_code == 200, items.text
             assert items.json()["total"] == 1 and items.json()["items"][0]["id"] == str(ds)

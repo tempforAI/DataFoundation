@@ -11,8 +11,10 @@ import asyncio
 import ipaddress
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import replace
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
@@ -37,17 +39,25 @@ from datafoundation.engine.lake_mount import (
 from datafoundation.engine.lake_sync_initial_verify import verify_initial_snapshot
 from datafoundation.engine.runtime import WorkerSnapshotSettings
 from datafoundation.jobs import queue
+from datafoundation.jobs.errors import LeaseLost
 from datafoundation.jobs.queue import Job, claim, enqueue
 from datafoundation.jobs.registry import JobContext, Registry
-from datafoundation.pipeline.sync_admission import prepare_initial_sync_read
+from datafoundation.pipeline import sync_existing_full_admission
+from datafoundation.pipeline.sync_admission import SyncAdmissionInvalid, prepare_initial_sync_read
+from datafoundation.pipeline.sync_definition import SyncDefinition
+from datafoundation.pipeline.sync_existing_full_admission import (
+    prepare_existing_full_admission,
+    verify_existing_full_admission,
+)
 from datafoundation.pipeline.sync_initial_owned import run_reserved_owned_initial_full
 from datafoundation.pipeline.sync_initial_publish import (
     InitialPublicationUnconfirmed,
     publish_reserved_owned_initial,
 )
 from datafoundation.pipeline.sync_reader import read_initial_sync_source
-from datafoundation.policy.service import delete_grant
-from datafoundation.store import Database, Tx
+from datafoundation.policy.service import _bump, delete_grant
+from datafoundation.store import Database, Row, Tx
+from datafoundation.store.errors import CheckViolation, InsufficientPrivilege
 from datafoundation.store.key_epoch import canary_name
 from datafoundation.store.lake_catalog import LakeCatalogIdentity
 from datafoundation.store.lake_prepare import prepare_local_lake
@@ -67,7 +77,16 @@ pytestmark = [pytest.mark.live, pytest.mark.security]
 
 @pytest.mark.parametrize(
     "publish_case",
-    ["success", "terminal_lease_expired", "finite_quota", "directory_nonunique", "broad_grant"],
+    [
+        "success",
+        "existing_full_admission",
+        "terminal_lease_expired",
+        "finite_quota",
+        "directory_nonunique",
+        "broad_grant",
+        "receipt_rejected",
+        "commit_response_lost",
+    ],
 )
 def test_actual_reserved_initial_publication(
     request: pytest.FixtureRequest,
@@ -368,10 +387,61 @@ def test_actual_reserved_initial_publication(
             assert actual is False
             return actual
 
+        corrupt_calls = 0
+        lost_commits = 0
+        original_tenant = ctx.tenant
+
+        async def corrupt_terminal_summary(
+            tx: Tx,
+            job: Job,
+            status: str,
+            *,
+            result: Mapping[str, Any] | None = None,
+            error: str = "",
+        ) -> bool:
+            nonlocal corrupt_calls
+            written = await original_finish(tx, job, status, result=result, error=error)
+            assert written is True and job.id == job_id and status == "done"
+            # Real terminal update succeeded in this transaction. Deliberately
+            # make its result disagree with the actual audit and receipt.
+            assert (
+                await tx.execute(
+                    """UPDATE df.df_jobs SET result=jsonb_set(result,'{rows}','999'::jsonb)
+                       WHERE id=$1 AND status='done'""",
+                    job_id,
+                )
+                == "UPDATE 1"
+            )
+            corrupt_calls += 1
+            return written
+
+        @asynccontextmanager
+        async def lose_metadata_response() -> AsyncIterator[Tx]:
+            nonlocal lost_commits
+            inserted = False
+            async with original_tenant() as tx:
+                yield tx
+                inserted = bool(
+                    await tx.fetchval(
+                        """SELECT EXISTS(SELECT 1 FROM df.sync_initial_publication_receipts
+                                         WHERE attempt_id=$1)""",
+                        started.id,
+                    )
+                )
+            # The actual original transaction has returned from COMMIT. Only
+            # inject response loss here, never replace or mock its DB commit.
+            if inserted and lost_commits == 0:
+                lost_commits += 1
+                raise ConnectionError("synthetic response loss after confirmed DB commit")
+
         if publish_case == "terminal_lease_expired":
             monkeypatch.setattr(queue, "finish", expire_actual_lease)
+        elif publish_case == "receipt_rejected":
+            monkeypatch.setattr(queue, "finish", corrupt_terminal_summary)
+        elif publish_case == "commit_response_lost":
+            monkeypatch.setattr(ctx, "tenant", lose_metadata_response)
         result = None
-        if publish_case == "success":
+        if publish_case in {"success", "existing_full_admission"}:
             result = await publish_reserved_owned_initial(ctx, settings, carrier)
             assert result.target_id == started.target_dataset_id
             assert result.snapshot_id == witness.snapshot_id and result.rows == 2
@@ -380,6 +450,12 @@ def test_actual_reserved_initial_publication(
             with pytest.raises(InitialPublicationUnconfirmed):
                 await publish_reserved_owned_initial(ctx, settings, carrier)
         assert actual_terminal_calls == (1 if publish_case == "terminal_lease_expired" else 0)
+        assert corrupt_calls == (1 if publish_case == "receipt_rejected" else 0)
+        assert lost_commits == (1 if publish_case == "commit_response_lost" else 0)
+        # Read back later via the real DB API, never through the synthetic
+        # caller response wrapper. No receipt observer may initiate a write.
+        if publish_case == "commit_response_lost":
+            monkeypatch.setattr(ctx, "tenant", original_tenant)
         # The actual one-use permission cannot be used twice, even after a
         # verified metadata rollback or an unavailable directory.
         with pytest.raises(InitialPublicationUnconfirmed):
@@ -463,6 +539,53 @@ def test_actual_reserved_initial_publication(
                 )
             else:
                 assert await tx.fetchval("SELECT count(*) FROM df.grants") == 0
+            receipt = await tx.fetchrow(
+                """SELECT attempt_id,version,audit_id,native_schema_id,native_table_id,
+                          native_table_uuid,snapshot_id,snapshot_time,row_count,file_count,
+                          file_bytes,publication_digest,column_shape::text,policy_version,
+                          org_authz_version,lake_table_count,lake_bytes_used,published_at,result::text
+                   FROM df.sync_initial_publication_receipts WHERE attempt_id=$1""",
+                started.id,
+            )
+            if result is not None or publish_case == "commit_response_lost":
+                assert receipt is not None and stored is not None
+                assert receipt["attempt_id"] == started.id and receipt["version"] == 1
+                assert receipt["native_schema_id"] == witness.target.schema_id
+                assert receipt["native_table_id"] == witness.target.table_id
+                assert receipt["native_table_uuid"] == witness.target.table_uuid
+                assert receipt["snapshot_id"] == witness.snapshot_id
+                assert receipt["snapshot_time"] == stored["last_loaded_at"]
+                assert receipt["row_count"] == started.input_rows == 2
+                assert receipt["file_count"] >= 0 and receipt["file_bytes"] == rrow["bytes_written"]
+                assert (
+                    receipt["publication_digest"]
+                    == json.loads(jrow["result"])["publication_digest"]
+                )
+                assert json.loads(receipt["result"]) == json.loads(jrow["result"])
+                assert receipt["policy_version"] == usage["policy_version"]
+                assert receipt["org_authz_version"] == read.admission.owner.authz_version
+                assert receipt["lake_table_count"] == usage["lake_table_count"] == 1
+                assert (
+                    receipt["lake_bytes_used"] == usage["lake_bytes_used"] == receipt["file_bytes"]
+                )
+                assert receipt["published_at"] == rrow["finished_at"] == usage["usage_updated_at"]
+                assert (
+                    await tx.fetchval(
+                        "SELECT count(*) FROM df.audit_log WHERE id=$1 AND detail=$2::jsonb",
+                        receipt["audit_id"],
+                        receipt["result"],
+                    )
+                    == 1
+                )
+                ordered = json.loads(receipt["column_shape"])
+                assert len(ordered) == 4
+                assert [c[0] for c in ordered] == ["id", "amount", "_df_loaded_at", "_df_run_id"]
+                assert [c[6] for c in ordered[:2]] == [
+                    str(col.source_id) for col in read.admission.definition.columns
+                ]
+                assert all(c[5] is True and c[6:] == [None, None] for c in ordered[-2:])
+            else:
+                assert receipt is None
             if result is not None:
                 assert stored is not None
                 assert tuple(stored.values())[:6] == (
@@ -541,6 +664,30 @@ def test_actual_reserved_initial_publication(
                 )
                 assert usage["policy_version"] == read.admission.owner.policy_version + 1
                 assert await tx.fetchval("SELECT count(*) FROM df.grants") == 0
+            elif publish_case == "commit_response_lost":
+                # Historical observed commit, NOT a returned publication result
+                # or current production native read authorization.
+                assert result is None and receipt is not None and stored is not None
+                assert stored["row_estimate"] == 2 and stored["quality_status"] == "unknown"
+                assert len(columns) == 4 and len(edge) == 1 and len(lines) == 2
+                assert len(audit) == 1 and json.loads(audit[0]["detail"]) == json.loads(
+                    jrow["result"]
+                )
+                assert srow["target_dataset_id"] == started.target_dataset_id
+                assert srow["last_run_id"] == run_id
+                assert tuple(rrow.values())[:9] == (
+                    "succeeded",
+                    2,
+                    2,
+                    0,
+                    0,
+                    0,
+                    [witness.snapshot_id],
+                    receipt["file_bytes"],
+                    1,
+                )
+                assert jrow["status"] == "done" and jrow["locked_until"] is None
+                assert usage["policy_version"] == read.admission.owner.policy_version + 1
             else:
                 assert stored is None and not columns and not edge and not lines and not audit
                 assert tuple(srow.values()) == (None, None, None)
@@ -555,7 +702,60 @@ def test_actual_reserved_initial_publication(
                 )
                 assert usage["lake_bytes_used"] == usage["lake_table_count"] == 0
                 assert usage["policy_version"] == read.admission.owner.policy_version
+        if result is not None or publish_case == "commit_response_lost":
+            # Exact old digest/IDs are not sufficient to insert a new receipt
+            # after the original transaction. Even the same tenant cannot
+            # synthesize another terminal receipt from historical metadata.
+            with pytest.raises(CheckViolation):
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        """INSERT INTO df.sync_initial_publication_receipts(
+                             tenant_id,attempt_id,audit_id,native_schema_id,native_table_id,
+                             native_table_uuid,snapshot_id,snapshot_time,row_count,file_count,
+                             file_bytes,publication_digest)
+                           SELECT tenant_id,attempt_id,audit_id,native_schema_id,native_table_id,
+                                  native_table_uuid,snapshot_id,snapshot_time,row_count,file_count,
+                                  file_bytes,publication_digest
+                           FROM df.sync_initial_publication_receipts WHERE attempt_id=$1""",
+                        started.id,
+                    )
+            with pytest.raises(InsufficientPrivilege):
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        "UPDATE df.sync_initial_publication_receipts SET version=1 "
+                        "WHERE attempt_id=$1",
+                        started.id,
+                    )
+            with pytest.raises(InsufficientPrivilege):
+                async with db.in_tenant(tenant) as tx:
+                    await tx.execute(
+                        "DELETE FROM df.sync_initial_publication_receipts WHERE attempt_id=$1",
+                        started.id,
+                    )
+        with pytest.raises((CheckViolation, InsufficientPrivilege)):
+            async with db.in_tenant(other) as tx:
+                await tx.execute(
+                    """INSERT INTO df.sync_initial_publication_receipts(
+                          tenant_id,attempt_id,audit_id,native_schema_id,native_table_id,
+                          native_table_uuid,snapshot_id,snapshot_time,row_count,file_count,
+                          file_bytes,publication_digest)
+                       VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp(),2,0,0,repeat('d',64))""",
+                    tenant,
+                    started.id,
+                    uuid4(),
+                    witness.target.schema_id,
+                    witness.target.table_id,
+                    witness.target.table_uuid,
+                    witness.snapshot_id,
+                )
         async with db.in_tenant(other) as tx:
+            assert (
+                await tx.fetchval(
+                    "SELECT count(*) FROM df.sync_initial_publication_receipts WHERE attempt_id=$1",
+                    started.id,
+                )
+                == 0
+            )
             assert (
                 await tx.fetchval(
                     "SELECT count(*) FROM df.datasets WHERE id=$1", started.target_dataset_id
@@ -585,6 +785,212 @@ def test_actual_reserved_initial_publication(
             ).fetchall() == list(expected)
             if result is not None:
                 assert observed.file_bytes == result.bytes_written
+            if receipt is not None:
+                assert observed.file_count == receipt["file_count"]
+                assert observed.file_bytes == receipt["file_bytes"]
+                assert observed.snapshot_time == receipt["snapshot_time"]
+
+        if publish_case == "existing_full_admission":
+            # This is an actual distinct subsequent manual queue attempt after
+            # an actual first metadata COMMIT and actual immutable receipt.
+            # No source I/O, native writer, new journal or publication occurs.
+            assert result is not None and receipt is not None
+            next_run = uuid4()
+            async with db.in_tenant(tenant) as tx:
+                next_job = await enqueue(
+                    tx,
+                    tenant_id=tenant,
+                    kind="sync_run",
+                    target_id=sync_id,
+                    payload={"run_id": str(next_run)},
+                    idempotency_key=f"synthetic-sync:{next_run}",
+                )
+                assert next_job is not None and next_job != job_id
+                await tx.execute(
+                    """INSERT INTO df.sync_runs(id,tenant_id,sync_id,trigger,status,
+                                                mode,job_id,started_at)
+                       VALUES($1,$2,$3,'manual','running','full',$4,clock_timestamp())""",
+                    next_run,
+                    tenant,
+                    sync_id,
+                    next_job,
+                )
+            claimed_next = await claim(db, ("sync_run",), 2, "synthetic-sync-existing")
+            assert claimed_next is not None and claimed_next.id == next_job
+            next_ctx = JobContext(db, claimed_next, SYSTEM_CLOCK)
+            with pytest.raises(SyncAdmissionInvalid):
+                # An existing target cannot use the initial-only entry.
+                await prepare_initial_sync_read(next_ctx, settings)
+            current = await prepare_existing_full_admission(next_ctx, settings)
+            assert current.run_id == next_run and current.job_id == next_job
+            assert current.history.attempt_id == started.id
+            assert current.history.run_id == run_id and current.history.job_id == job_id
+            assert current.history.target_id == started.target_dataset_id
+            assert current.history.native_table_uuid == witness.target.table_uuid
+            assert current.history.native_table_id == witness.target.table_id
+            assert current.history.snapshot_id == observed.witness.snapshot_id
+            assert current.history.row_count == observed.rows == 2
+            assert current.history.file_count == observed.file_count
+            assert current.history.file_bytes == observed.file_bytes
+            assert current.definition.digest() == read.admission.definition.digest()
+            assert current.owner.policy_version == receipt["policy_version"]
+            assert current.history.historical_policy_version == receipt["policy_version"]
+            assert current.owner.policy_version != read.admission.owner.policy_version
+            await verify_existing_full_admission(next_ctx, settings, current)
+            # Real current policy revision is separate from the immutable
+            # historical receipt. Re-verification rejects the stale admission.
+            async with db.in_tenant(tenant) as tx:
+                revised = await _bump(tx, tenant)
+            with pytest.raises(SyncAdmissionInvalid, match="sync_source_changed"):
+                await verify_existing_full_admission(next_ctx, settings, current)
+            fresh = await prepare_existing_full_admission(next_ctx, settings)
+            assert fresh.owner.policy_version == revised and fresh.history == current.history
+
+            # Actual stale metadata pin cannot be treated as a native witness.
+            # This is a throwaway synthetic row, restored before testing owner
+            # and lease independently. No native data is modified.
+            async with db.in_tenant(tenant) as tx:
+                await tx.execute(
+                    "UPDATE df.datasets SET last_snapshot_id=$2 WHERE id=$1",
+                    started.target_dataset_id,
+                    current.history.snapshot_id + 1,
+                )
+            with pytest.raises(SyncAdmissionInvalid):
+                await prepare_existing_full_admission(next_ctx, settings)
+            async with db.in_tenant(tenant) as tx:
+                await tx.execute(
+                    "UPDATE df.datasets SET last_snapshot_id=$2 WHERE id=$1",
+                    started.target_dataset_id,
+                    current.history.snapshot_id,
+                )
+            await prepare_existing_full_admission(next_ctx, settings)
+            async with db.in_tenant(tenant) as tx:
+                await tx.execute(
+                    "UPDATE df.datasets SET upstream_deleted=true WHERE id=$1", dataset
+                )
+            with pytest.raises(SyncAdmissionInvalid):
+                await prepare_existing_full_admission(next_ctx, settings)
+            async with db.in_tenant(tenant) as tx:
+                await tx.execute(
+                    "UPDATE df.datasets SET upstream_deleted=false WHERE id=$1", dataset
+                )
+            await prepare_existing_full_admission(next_ctx, settings)
+            async with db.in_tenant(tenant) as tx:
+                await tx.execute(
+                    "UPDATE df.org_members SET status='disabled' WHERE id=$1",
+                    owner.user_id,
+                )
+            with pytest.raises(SyncAdmissionInvalid):
+                await prepare_existing_full_admission(next_ctx, settings)
+            async with db.in_tenant(tenant) as tx:
+                # Only the isolated fixture restores its own synthetic owner.
+                await tx.execute(
+                    "UPDATE df.org_members SET status='active' WHERE id=$1",
+                    owner.user_id,
+                )
+                await _bump(tx, tenant)
+            await prepare_existing_full_admission(next_ctx, settings)
+            # Deliberately observe real DB clock expiry *after* genuine
+            # entry lease check and target metadata validation. The held SHARE
+            # row lock does not freeze the database clock; local event remains
+            # unset. The real final DB lease observation must reject.
+            actual_target_shape = sync_existing_full_admission._target_shape
+            late_checks = 0
+
+            async def wait_for_actual_expiry(
+                tx: Tx, own_tenant: UUID, own_sync: UUID, row: Row, definition: SyncDefinition
+            ) -> tuple[tuple[UUID, datetime], ...]:
+                nonlocal late_checks
+                stamps = await actual_target_shape(tx, own_tenant, own_sync, row, definition)
+                assert not next_ctx.lease_lost.is_set()
+                assert (
+                    await tx.fetchval(
+                        "SELECT locked_until>=clock_timestamp() FROM df.df_jobs WHERE id=$1",
+                        next_job,
+                    )
+                    is True
+                )
+                late_checks += 1
+                async with asyncio.timeout(7):
+                    while (
+                        await tx.fetchval(
+                            "SELECT locked_until>=clock_timestamp() FROM df.df_jobs WHERE id=$1",
+                            next_job,
+                        )
+                        is True
+                    ):
+                        await asyncio.sleep(0.025)
+                assert not next_ctx.lease_lost.is_set()
+                return stamps
+
+            async with db.in_tenant(tenant) as tx:
+                await tx.execute(
+                    """UPDATE df.df_jobs SET locked_until=clock_timestamp()+interval '5 seconds'
+                       WHERE id=$1 AND status='running'""",
+                    next_job,
+                )
+            with monkeypatch.context() as local_patch:
+                local_patch.setattr(
+                    sync_existing_full_admission, "_target_shape", wait_for_actual_expiry
+                )
+                with pytest.raises(LeaseLost):
+                    await prepare_existing_full_admission(next_ctx, settings)
+            assert late_checks == 1
+            # A separate freshly observed invocation also refuses the now
+            # actually expired job at entry, no second metadata or native work.
+            with pytest.raises(LeaseLost):
+                await prepare_existing_full_admission(next_ctx, settings)
+            async with db.in_tenant(tenant) as tx:
+                assert (
+                    await tx.fetchval(
+                        "SELECT count(*) FROM df.sync_initial_attempts WHERE sync_id=$1", sync_id
+                    )
+                    == 1
+                )
+                assert (
+                    await tx.fetchval(
+                        "SELECT count(*) FROM df.sync_initial_publication_receipts "
+                        "WHERE attempt_id=$1",
+                        started.id,
+                    )
+                    == 1
+                )
+                assert (
+                    await tx.fetchval(
+                        """SELECT status='running' AND rows_read=0 AND rows_inserted=0
+                              AND cardinality(snapshot_ids)=0 AND chunks_done=0
+                       FROM df.sync_runs WHERE id=$1""",
+                        next_run,
+                    )
+                    is True
+                )
+                assert (
+                    await tx.fetchval(
+                        "SELECT status='running' AND result IS NULL FROM df.df_jobs WHERE id=$1",
+                        next_job,
+                    )
+                    is True
+                )
+                assert (
+                    await tx.fetchval("SELECT last_run_id FROM df.syncs WHERE id=$1", sync_id)
+                    == run_id
+                )
+            check2 = await prepare_local_lake(
+                db, settings, tenant, intent="open", reserved_native_test=True
+            )
+            async with open_reserved_readonly_worker_lake(
+                _spec(tmp_path, worker.extension_dir, tenant), check2
+            ) as con2:
+                actual_last = verify_initial_snapshot(
+                    con2,
+                    witness,
+                    read.admission.definition,
+                    sync_id=UUID(str(sync_id)),
+                )
+                assert actual_last == observed
+                assert con2.execute(
+                    "SELECT id,amount FROM lake.raw.raw_orders ORDER BY id"
+                ).fetchall() == list(expected)
 
     async def bounded_fixture() -> None:
         db = await Database.open(migrated_db.app_secret, max_size=2, application_name="df-test")

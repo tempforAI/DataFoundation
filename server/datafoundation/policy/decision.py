@@ -11,6 +11,8 @@ from uuid import UUID
 
 from sqlglot import exp
 
+from datafoundation.policy.native_system import SYSTEM_TYPES, NativeSystemIdentity
+
 
 class PolicyError(ValueError):
     """Invalid or unavailable policy; callers must not execute."""
@@ -51,6 +53,7 @@ class ColumnSpec:
     removed: bool = False
     object_property: str | None = None
     semantic_type: str | None = None
+    is_system: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,7 @@ class DatasetSpec:
     kind: str
     columns: tuple[ColumnSpec, ...]
     object_key: str | None = None
+    native_system_identity: NativeSystemIdentity | None = None
 
 
 @dataclass(frozen=True)
@@ -191,6 +195,7 @@ def decide(
     now: datetime,
     *,
     visible_sets: Mapping[tuple[str, str], VisibleSet] | None = None,
+    explicit_system: frozenset[str] = frozenset(),
 ) -> Decision:
     from datafoundation.policy.filters import FilterCompiler
 
@@ -207,6 +212,28 @@ def decide(
         return denied
     if len({c.id for c in ds.columns}) != len(ds.columns):
         raise PolicyError("duplicate column id")
+    systems = [c for c in ds.columns if c.is_system and not c.removed]
+    if systems:
+        identity = ds.native_system_identity
+        if (
+            type(identity) is not NativeSystemIdentity
+            or (identity.tenant, identity.dataset, identity.name) != (ds.tenant_id, ds.id, ds.name)
+            or ds.kind != "lake"
+            or ds.space != "raw"
+            or {c.name for c in systems} != set(SYSTEM_TYPES)
+            or len(systems) != len(SYSTEM_TYPES)
+            or any(
+                c.physical != c.name
+                or c.engine_type != SYSTEM_TYPES.get(c.name)
+                or c.sensitivity != "secret"
+                or c.mask_fn is not None
+                or c.semantic_type is not None
+                or c.object_property is not None
+                for c in systems
+            )
+        ):
+            # Soft-delete and any unproved system shape remain unavailable.
+            raise PolicyError("native system shape unavailable")
     owner = p.kind == "member" and p.account_role == "owner"
     if owner:
         cols = {c.id: ColumnRule.HIDDEN if c.removed else ColumnRule.VISIBLE for c in ds.columns}
@@ -257,7 +284,16 @@ def decide(
             raise PolicyError("unknown sensitivity")
         if p.channel == "agent":
             cols[c.id] = min(cols[c.id], _SENSITIVITY[c.sensitivity])
-    if all(rule == ColumnRule.HIDDEN for rule in cols.values()):
+        if c.is_system and not (
+            not c.removed
+            and owner
+            and action == "query"
+            and p.channel in {"sql", "web"}
+            and c.name in explicit_system
+        ):
+            cols[c.id] = ColumnRule.HIDDEN
+    # A system-only field must not create discover/query eligibility.
+    if all(cols[c.id] == ColumnRule.HIDDEN for c in ds.columns if not c.is_system):
         return Decision(False, True, exp.false(), {}, reason="all_columns_hidden")
     return Decision(True, True, rows, cols, tuple(g.id for g in selected), tuple(relations))
 

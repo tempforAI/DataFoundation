@@ -136,7 +136,7 @@ def _input_grant(body: GrantInput, snap: Snapshot, grant_id: UUID) -> Grant:
     if body.resource.type == "dataset":
         ds = dataset_for(snap, resource_ref or "")
         resource_ref = str(ds.id)
-        names = {c.name: str(c.id) for c in ds.columns if not c.removed}
+        names = {c.name: str(c.id) for c in ds.columns if not c.removed and not c.is_system}
         rules = {names.get(k, k): v for k, v in rules.items()}
         row_filter = _filter_columns(row_filter, names)
     return Grant(
@@ -159,7 +159,7 @@ def _input_grant(body: GrantInput, snap: Snapshot, grant_id: UUID) -> Grant:
 async def _grant_view(tx: Tx, row: Row, snap: Snapshot, now: datetime) -> dict[str, object]:
     g = _grant(row, snap.principal.tenant_id)
     ds = next((x for x in snap.datasets if str(x.id) == g.resource_ref), None)
-    names = {str(c.id): c.name for c in ds.columns} if ds else {}
+    names = {str(c.id): c.name for c in ds.columns if not c.is_system or c.removed} if ds else {}
     dangling = not await _subject_exists(tx, g) or not await _resource_exists(tx, g, snap)
     status = (
         "dangling"

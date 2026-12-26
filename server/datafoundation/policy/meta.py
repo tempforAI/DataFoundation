@@ -91,7 +91,7 @@ def validate_shape(g: Grant, ds: DatasetSpec | None) -> Grant:
             raise PolicyError("unknown_resource")
         if "write" in actions and ds.kind != "lake":
             raise PolicyError("action_not_applicable")
-        active = {str(c.id) for c in ds.columns if not c.removed}
+        active = {str(c.id) for c in ds.columns if not c.removed and not c.is_system}
         if not set(g.column_rules) <= active:
             raise PolicyError("unknown_column")
         if not set(g.column_rules.values()) <= {"visible", "mask", "hidden"}:

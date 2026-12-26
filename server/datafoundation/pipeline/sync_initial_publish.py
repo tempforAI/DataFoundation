@@ -511,7 +511,7 @@ async def _publish_tx(
         "bytes_written": shape.actual_file_bytes,
         "publication_digest": digest,
     }
-    await record(
+    audit_id = await record(
         tx,
         tenant_id=shape.tenant_id,
         actor=SYSTEM,
@@ -527,6 +527,30 @@ async def _publish_tx(
     await lock._assert_reserved_publication_held(tx)
     ctx.ensure_lease()
     if not await queue.finish(tx, ctx.job, "done", result=result):
+        raise InitialPublicationUnconfirmed()
+    # The receipt trigger validates actual same-transaction metadata/job/audit
+    # row versions and derives bounded terminal metadata. It is not a native
+    # or current-read authorization. A failed INSERT rolls back every row.
+    receipt = await tx.fetchval(
+        """INSERT INTO df.sync_initial_publication_receipts(
+                  tenant_id,attempt_id,audit_id,native_schema_id,native_table_id,
+                  native_table_uuid,snapshot_id,snapshot_time,row_count,file_count,
+                  file_bytes,publication_digest)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING attempt_id""",
+        shape.tenant_id,
+        started.id,
+        audit_id,
+        shape.native_schema_id,
+        shape.native_table_id,
+        shape.native_table_uuid,
+        shape.snapshot_id,
+        shape.loaded_at,
+        shape.row_count,
+        whole.snapshot.file_count,
+        shape.actual_file_bytes,
+        digest,
+    )
+    if receipt != started.id:
         raise InitialPublicationUnconfirmed()
     return ReservedInitialPublication(
         started.id,

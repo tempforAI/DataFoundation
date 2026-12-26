@@ -79,7 +79,7 @@ def validate_filter_schema(
         return
     visible: dict[tuple[str, str], VisibleSet] = {}
     attrs: dict[str, object] = {}
-    active = {str(c.id) for c in ds.columns if not c.removed}
+    active = {str(c.id) for c in ds.columns if not c.removed and not c.is_system}
     count = 0
 
     def visit(node: object, depth: int) -> None:

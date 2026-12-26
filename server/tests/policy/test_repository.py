@@ -1,9 +1,11 @@
+import json
+from datetime import UTC, datetime
 from typing import cast
 from uuid import uuid4
 
 import pytest
 
-from datafoundation.policy.decision import PolicyError
+from datafoundation.policy.decision import ColumnRule, PolicyError, decide
 from datafoundation.policy.repository import _ancestors, _attribute, _rules, load_snapshot_tx
 from datafoundation.store.db import Row, Tx
 
@@ -85,7 +87,17 @@ class FakeTx:
                 )
             ]
         if "df.datasets" in sql:
-            return [dict(id=DS, space="raw", name="items", kind="lake", origin="upload")]
+            return [
+                dict(
+                    id=DS,
+                    space="raw",
+                    name="items",
+                    kind="lake",
+                    origin="upload",
+                    native_physical=None,
+                    last_snapshot_id=None,
+                )
+            ]
         if "df.dataset_columns" in sql:
             return [
                 dict(
@@ -96,6 +108,7 @@ class FakeTx:
                     engine_type="VARCHAR",
                     sensitivity="public",
                     mask_fn=None,
+                    is_system=False,
                     removed_at=None,
                 )
             ]
@@ -142,3 +155,87 @@ def test_stored_inputs() -> None:
         _ancestors(DEP, {DEP: {"parent_id": DEP}})
     with pytest.raises(PolicyError):
         _ancestors(DEP, {})
+
+
+@pytest.mark.asyncio
+async def test_fixed_native_system_metadata_snapshot_both_scopes() -> None:
+    table_uuid = uuid4()
+    loaded, run = uuid4(), uuid4()
+
+    class NativeFakeTx(FakeTx):
+        async def fetch(self, sql: str, *args: object) -> list[Row]:
+            if "df.datasets" in sql:
+                assert "native_physical" in sql and "last_snapshot_id" in sql
+                return [
+                    dict(
+                        id=DS,
+                        space="raw",
+                        name="items",
+                        kind="lake",
+                        origin="sync",
+                        native_physical=json.dumps(
+                            {
+                                "native_identity": {
+                                    "schema_id": 2,
+                                    "table_id": 3,
+                                    "table_uuid": str(table_uuid),
+                                },
+                            }
+                        ),
+                        last_snapshot_id=9,
+                    )
+                ]
+            if "df.dataset_columns" in sql:
+                assert "is_system" in sql
+                rows = await super().fetch(sql, *args)
+                for id_, name, engine in (
+                    (loaded, "_df_loaded_at", "TIMESTAMPTZ"),
+                    (run, "_df_run_id", "UUID"),
+                ):
+                    rows.append(
+                        dict(
+                            id=id_,
+                            dataset_id=DS,
+                            name=name,
+                            source_column="",
+                            engine_type=engine,
+                            sensitivity="secret",
+                            mask_fn=None,
+                            semantic_type=None,
+                            removed_at=None,
+                            is_system=True,
+                        )
+                    )
+                return rows
+            return await super().fetch(sql, *args)
+
+    fake = NativeFakeTx()
+    fake.member = dict(identity="owner", status="active", department_id=DEP)
+    for scope in (None, frozenset({DS})):
+        snap = await load_snapshot_tx(cast(Tx, fake), T, U, "web", dataset_ids=scope)
+        ds = snap.datasets[0]
+        identity = ds.native_system_identity
+        assert identity is not None
+        assert (identity.tenant, identity.dataset, identity.name) == (T, DS, "items")
+        assert (
+            identity.schema_id,
+            identity.table_id,
+            identity.table_uuid,
+            identity.snapshot_id,
+        ) == (
+            2,
+            3,
+            table_uuid,
+            9,
+        )
+        assert {c.name: c.is_system for c in ds.columns} == {
+            "region": False,
+            "_df_loaded_at": True,
+            "_df_run_id": True,
+        }
+        decision = decide(
+            snap.principal, ds, "query", snap.grants, datetime(2026, 12, 25, tzinfo=UTC)
+        )
+        assert decision.allowed
+        assert decision.cols[COL] == ColumnRule.VISIBLE
+        assert decision.cols[loaded] == decision.cols[run] == ColumnRule.HIDDEN

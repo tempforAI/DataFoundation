@@ -161,7 +161,7 @@ class FilterCompiler:
         if not isinstance(key, str):
             raise PolicyError("invalid column reference")
         found = [c for c in self.ds.columns if key == str(c.id)]
-        if len(found) != 1:
+        if len(found) != 1 or (found[0].is_system and not found[0].removed):
             raise PolicyError("invalid stored column reference")
         return found[0]
 

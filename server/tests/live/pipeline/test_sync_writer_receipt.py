@@ -22,14 +22,19 @@ from datafoundation.config import Role, Secret, Settings, load_settings
 from datafoundation.connect import postgres, postgres_attach, postgres_guard, service
 from datafoundation.connect.discovery import register_discovery
 from datafoundation.connect.egress import EgressPolicy, PinnedTarget
+from datafoundation.connect.postgres_attach import PreparedPostgres
 from datafoundation.connect.source import DatabaseSource, PostgresConfig
-from datafoundation.engine import lake_mount, lake_sync_initial, worker_postgres
+from datafoundation.engine import factory, lake_mount, lake_sync_initial, worker_postgres
+from datafoundation.engine.factory import EngineUnavailable, SnapshotSpec
 from datafoundation.engine.lake_mount import (
+    _NativeLake,
+    _open_reserved_initial_publication_reader,
     _open_reserved_initial_writer_lake,
     initialize_reserved_local_lake,
     open_reserved_local_lake,
     open_reserved_readonly_worker_lake,
 )
+from datafoundation.engine.lake_path import LakePathWitness
 from datafoundation.engine.lake_sync_append import LakeTarget, capture_unique_raw_target
 from datafoundation.engine.lake_sync_initial import InitialFullWitness, create_initial_full
 from datafoundation.engine.lake_sync_initial_verify import verify_initial_snapshot
@@ -69,11 +74,17 @@ from datafoundation.pipeline.sync_reader import read_initial_sync_source
 from datafoundation.store import Database
 from datafoundation.store.key_epoch import canary_name
 from datafoundation.store.lake_catalog import LakeCatalogIdentity
-from datafoundation.store.lake_prepare import Intent, PreparedLakeCatalog, prepare_local_lake
+from datafoundation.store.lake_prepare import (
+    Intent,
+    LakeMountMaterial,
+    PreparedLakeCatalog,
+    prepare_local_lake,
+)
 from datafoundation.store.lake_provision import provision_local_catalog
 from datafoundation.store.lake_write_lock import LakeWriteLockUnavailable
 from datafoundation.store.lake_write_session import (
     DedicatedRawWriterLock,
+    LakeWriteLockBusy,
     acquire_reserved_raw_sync_lock,
 )
 from datafoundation.store.sealing import CANARY_PLAINTEXT, platform_aad, seal
@@ -108,6 +119,12 @@ def test_actual_reserved_initial_writer_c_close_receipt(
     owned_case: str,
 ) -> None:
     owned_writer = owned_case != "receipt"
+    # Not in the normal parametrization. This deliberately quarantines real
+    # process-local charges and must ONLY be called from the explicit isolated
+    # one-test probe. Never run it in the ordinary zero-skip live gate.
+    isolated_post_take = owned_case == "owned_post_take_unknown"
+    if isolated_post_take and os.environ.get("DF_TEST_POST_TAKE_ISOLATED") != "1":
+        pytest.fail("post-take proof requires its own test process and disposable PostgreSQL")
     original, password, policy, _, _ = target
     ca_path = os.environ.get("DF_TEST_TLS_CA")
     if not ca_path:
@@ -378,6 +395,236 @@ def test_actual_reserved_initial_writer_c_close_receipt(
                     sync_initial_owned, "bind_reserved_raw_writer_control", observe_binding
                 )
                 monkeypatch.setattr(lake_mount._PrivateCA, "create", observe_writer_ca)
+                if isolated_post_take:
+                    # Actual prepared.take succeeds on synthetic TLS. Disable
+                    # login on ONLY this fixture's tenant lake role afterwards;
+                    # the original C preflight must really fail authentication.
+                    # Never replace a failure with a stub success/close receipt.
+                    real_take = PreparedLakeCatalog.take
+                    real_attest = lake_mount._attest
+                    real_factory = factory.open_locked_snapshot
+                    taken: list[PreparedLakeCatalog] = []
+                    actual_preflight_failed: list[bool] = []
+                    factory_attempts: list[bool] = []
+                    assert (
+                        await owned_monitor.fetchval(
+                            "SELECT rolcanlogin FROM pg_roles WHERE rolname=$1", identity.db_role
+                        )
+                        is True
+                    )
+
+                    async def take_then_disable(actual: PreparedLakeCatalog) -> LakeMountMaterial:
+                        material = await real_take(actual)
+                        assert actual._taken and not actual._closed
+                        assert material.identity == identity and material.sslmode == "verify-full"
+                        taken.append(actual)
+                        # The only role is the canonical per-test UUID one.
+                        await owned_monitor.execute(
+                            f'ALTER ROLE "{identity.db_role}" NOLOGIN'  # noqa: S608
+                        )
+                        assert (
+                            await owned_monitor.fetchval(
+                                "SELECT rolcanlogin FROM pg_roles WHERE rolname=$1",
+                                identity.db_role,
+                            )
+                            is False
+                        )
+                        return material
+
+                    async def observe_real_attest(
+                        material: LakeMountMaterial,
+                        application: str | None,
+                        witness: LakePathWitness,
+                        *,
+                        closed: bool = False,
+                    ) -> None:
+                        assert application is None and not closed
+                        try:
+                            # Actual unchanged store peer/TLS preflight.
+                            await real_attest(material, application, witness, closed=closed)
+                        except EngineUnavailable:
+                            actual_preflight_failed.append(True)
+                            raise
+
+                    def observe_real_factory(
+                        native_spec: SnapshotSpec,
+                        *,
+                        postgres_mount: PreparedPostgres | None = None,
+                        lake_mount: _NativeLake | None = None,
+                    ) -> duckdb.DuckDBPyConnection:
+                        factory_attempts.append(True)
+                        return real_factory(
+                            native_spec, postgres_mount=postgres_mount, lake_mount=lake_mount
+                        )
+
+                    try:
+                        with monkeypatch.context() as loss_patch:
+                            loss_patch.setattr(PreparedLakeCatalog, "take", take_then_disable)
+                            loss_patch.setattr(lake_mount, "_attest", observe_real_attest)
+                            loss_patch.setattr(
+                                factory, "open_locked_snapshot", observe_real_factory
+                            )
+                            with pytest.raises(InitialWriterUnconfirmed):
+                                await sync_initial_owned.run_reserved_owned_initial_full(
+                                    ctx, settings, spec, read
+                                )
+                        assert len(taken) == len(bindings) == 1
+                        assert actual_preflight_failed == [True] and not factory_attempts
+                    finally:
+                        # Test-owned role only. Restore login for the separate
+                        # actual second-reservation refusal, not to retry writer.
+                        await owned_monitor.execute(
+                            f'ALTER ROLE "{identity.db_role}" LOGIN'  # noqa: S608
+                        )
+                    held_bound = bindings[0]
+                    held_owner, held_lock = held_bound.owner, held_bound.lock
+                    actual_prepared = taken[0]
+                    held_start = held_owner._started.started
+                    assert actual_prepared._taken
+                    assert held_owner._native_application is None
+                    assert not held_owner._invoked and held_owner._interrupted
+                    assert held_owner._mount_never_opened is None
+                    assert held_owner._mount_close is None and held_owner._control_close is None
+                    assert held_owner._witness is None and held_owner not in _ISSUED
+                    assert held_owner.disposition is Disposition.KEEP_CHARGED_CLOSE_UNCONFIRMED
+                    assert len(sync_initial_owned._QUARANTINED_OWNERS) == 1
+                    retained = sync_initial_owned._QUARANTINED_OWNERS[0]
+                    assert (
+                        retained[0] is held_lock
+                        and retained[1] is actual_prepared
+                        and retained[2] is held_owner
+                        and retained[3] is held_bound
+                    )
+                    assert any(
+                        saved is actual_prepared and conn is None
+                        for saved, conn, _ in lake_mount._QUARANTINE
+                    )
+                    assert any(
+                        saved_owner is held_owner
+                        for saved_owner, _ in lake_mount._WRITER_QUARANTINE
+                    )
+                    assert held_lock._session is not None and held_lock._tag is not None
+                    assert not held_lock._closed
+                    assert (
+                        await owned_peer.fetchval(
+                            "SELECT pg_try_advisory_lock($1::bigint)", held_lock._tag.key
+                        )
+                        is False
+                    )
+                    assert (
+                        await owned_monitor.fetchval(
+                            "SELECT count(*) FROM pg_catalog.pg_stat_activity "
+                            "WHERE pid=$1 AND backend_start=$2",
+                            held_lock._session.pid,
+                            held_lock._session.backend_started_at,
+                        )
+                        == 1
+                    )
+                    assert (
+                        await owned_monitor.fetchval(
+                            "SELECT count(*) FROM pg_catalog.pg_stat_activity "
+                            "WHERE usename=$1 AND application_name LIKE 'df-lake-c-%'",
+                            identity.db_role,
+                        )
+                        == 0
+                    )
+                    # Nominal C cleanup removed its owned spill/CA; no
+                    # verified preflight closure exists, so charge stays.
+                    assert actual_prepared._closed and actual_prepared._guard is None
+                    assert not spill.exists()
+                    assert owned_ca_paths and all(not path.exists() for path in owned_ca_paths)
+                    with pytest.raises(LakeWriteLockUnavailable):
+                        await close_bound_raw_writer_control(held_bound)
+                    with pytest.raises(LakeWriteLockUnavailable):
+                        await held_lock.close_unused()
+                    with pytest.raises(LakeWriteLockBusy):
+                        await acquire_reserved_raw_sync_lock(
+                            db,
+                            settings,
+                            held_owner._started.plan.key,
+                            held_owner._started.plan.lease,
+                            timeout_s=0.5,
+                        )
+                    # A real fresh managed-reader attempt, not just inspecting
+                    # a process semaphore boolean, must refuse the C slot.
+                    fresh = await prepare_local_lake(
+                        db, settings, tenant, intent="open", reserved_native_test=True
+                    )
+                    with pytest.raises(EngineUnavailable, match="reservation unavailable"):
+                        async with _open_reserved_initial_publication_reader(spec, fresh):
+                            pytest.fail("quarantined native reservation was replaced")
+                    assert fresh._closed and not fresh._taken
+                    # Durable duplicate independent of the occupied raw slot.
+                    with pytest.raises(SyncAdmissionInvalid, match="sync_initial_started"):
+                        await record_initial_full_start(ctx, settings, read)
+                    async with db.in_tenant(tenant) as tx:
+                        assert (
+                            await tx.fetchval(
+                                "SELECT count(*) FROM df.sync_initial_attempts WHERE id=$1",
+                                held_start.id,
+                            )
+                            == 1
+                        )
+                        assert (
+                            await tx.fetchval(
+                                "SELECT count(*) FROM df.datasets WHERE id=$1",
+                                held_start.target_dataset_id,
+                            )
+                            == 0
+                        )
+                        assert (
+                            await tx.fetchval("SELECT status FROM df.sync_runs WHERE id=$1", run_id)
+                            == "running"
+                        )
+                        assert (
+                            await tx.fetchval("SELECT status FROM df.df_jobs WHERE id=$1", job_id)
+                            == "running"
+                        )
+                    async with db.in_tenant(other) as tx:
+                        assert (
+                            await tx.fetchval("SELECT count(*) FROM df.sync_initial_attempts") == 0
+                        )
+                    # Independent same-PG observation of actual native
+                    # target absence. This is test-superuser-only read of
+                    # the fixture's catalog, not a product writer/query path.
+                    assert (
+                        await owned_monitor.fetchval(
+                            "SELECT count(*) FROM "  # noqa: S608
+                            f'"{identity.metadata_schema}".ducklake_table'
+                            " WHERE table_name='raw_orders'"
+                        )
+                        == 0
+                    )
+
+                    # This explicit isolated probe ends the test-owned pool,
+                    # NOT a product release, receipt or native recovery.
+                    # The local C/raw charges stay quarantined until process
+                    # exit; do not call close_unused, reset or release slots.
+                    db.terminate()
+                    async with asyncio.timeout(4):
+                        while await owned_monitor.fetchval(
+                            "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity "
+                            "WHERE pid=$1 AND backend_start=$2)",
+                            held_lock._session.pid,
+                            held_lock._session.backend_started_at,
+                        ):
+                            await asyncio.sleep(0.05)
+                    assert (
+                        await owned_peer.fetchval(
+                            "SELECT pg_try_advisory_lock($1::bigint)", held_lock._tag.key
+                        )
+                        is True
+                    )
+                    assert (
+                        await owned_peer.fetchval(
+                            "SELECT pg_advisory_unlock($1::bigint)", held_lock._tag.key
+                        )
+                        is True
+                    )
+                    assert held_owner._control_close is None and not held_lock._closed
+                    assert held_owner.disposition is Disposition.KEEP_CHARGED_CLOSE_UNCONFIRMED
+                    print("post_take_unknown_actual_quarantine; test_owned_backend_gone")
+                    return
                 if owned_case in ("owned_busy_never_opened", "owned_spill_never_opened"):
                     observed_prepared: list[PreparedLakeCatalog] = []
 
@@ -1141,14 +1388,19 @@ def test_actual_reserved_initial_writer_c_close_receipt(
         try:
             await body(db)
         finally:
-            try:
-                async with asyncio.timeout(4):
-                    await db.close()
-            except TimeoutError:
+            if isolated_post_take:
+                # The sole isolated test deliberately holds the product
+                # slot. End only the test-owned pool; no product close fact.
                 db.terminate()
-                pytest.fail(
-                    "synthetic receipt fixture pool teardown timed out; cleanup unconfirmed"
-                )
+            else:
+                try:
+                    async with asyncio.timeout(4):
+                        await db.close()
+                except TimeoutError:
+                    db.terminate()
+                    pytest.fail(
+                        "synthetic receipt fixture pool teardown timed out; cleanup unconfirmed"
+                    )
 
     try:
         run(bounded_fixture())
