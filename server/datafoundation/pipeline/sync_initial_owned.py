@@ -40,7 +40,10 @@ from datafoundation.pipeline.sync_initial_attempt import (
     StartedInitialSync,
     record_initial_full_start,
 )
-from datafoundation.pipeline.sync_initial_run import ReservedInitialNativeResult
+from datafoundation.pipeline.sync_owned_continuation import (
+    _issue_owned_continuation,
+    _OwnedInitialContinuation,
+)
 from datafoundation.pipeline.sync_owned_guard import ReservedWriterAuthority
 from datafoundation.pipeline.sync_reader import CompleteSyncInput
 from datafoundation.pipeline.sync_writer_epoch import verify_reserved_initial_writer_epoch
@@ -97,7 +100,7 @@ async def _close_never_bound(
 
 async def run_reserved_owned_initial_full(
     ctx: JobContext, settings: Settings, spec: SnapshotSpec, source: CompleteSyncInput
-) -> ReservedInitialNativeResult:
+) -> _OwnedInitialContinuation:
     """Trusted bounded first native run; returns internal witness only."""
     plan = build_raw_initial_writer_plan(ctx, settings, spec, source)
     original = source.admission
@@ -162,7 +165,11 @@ async def run_reserved_owned_initial_full(
     # genuine receipt permits a real bound raw close; an exception or a
     # missing nonce is not closure evidence, even when no native was opened.
     try:
-        if bound is not None and owner is not None and owner._mount_close is not None:
+        if (
+            bound is not None
+            and owner is not None
+            and (owner._mount_close is not None or owner._mount_never_opened is not None)
+        ):
             await close_bound_raw_writer_control(bound)
         elif bound is None and lock._owner_binding is None:
             await _close_never_bound(lock, prepared)
@@ -206,4 +213,4 @@ async def run_reserved_owned_initial_full(
         owner._observe_interrupt_or_failure()
         raise InitialWriterUnconfirmed() from None
     # No dataset/ACL/job/queue write and no new capability is authorized here.
-    return ReservedInitialNativeResult(started, witness)
+    return _issue_owned_continuation(owner, witness)

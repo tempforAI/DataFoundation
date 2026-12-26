@@ -27,6 +27,7 @@ from uuid import uuid4
 
 import duckdb
 
+from datafoundation.config import Role
 from datafoundation.store.lake_catalog import LakeCatalogIdentity
 from datafoundation.store.lake_journal_evidence import CommittedNativeStart, JournalPhysical
 from datafoundation.store.lake_native_peer import (
@@ -52,6 +53,7 @@ _QUARANTINE: list[
     tuple[PreparedLakeCatalog, duckdb.DuckDBPyConnection | None, _PrivateCA | None]
 ] = []
 _WRITER_QUARANTINE: list[tuple[object, object | None]] = []
+_READONLY_SPILL_QUARANTINE: list[object] = []
 _APP_NAME = re.compile(r"df-lake-c-[0-9a-f]{32}")
 _POOL_LIMIT = 2
 
@@ -393,6 +395,26 @@ async def _async_call[T](call: Coroutine[Any, Any, T]) -> tuple[T, bool]:
     return task.result(), cancelled
 
 
+def _observe_writer_never_opened(
+    owner: ReservedInitialWriterLifecycle, prepared: PreparedLakeCatalog, entry: object
+) -> None:
+    # Called exclusively by actual C pre-take cleanup. A consumed flag
+    # alone cannot prove close of a taken handle or native attempt.
+    if (
+        prepared._taken
+        or not prepared._closed
+        or prepared._guard is not None
+        or owner._c_entry is not entry
+        or owner._native_application is not None
+    ):
+        raise EngineCleanupFailed("writer pre-open close unconfirmed")
+    from .lake_writer_lifecycle import _MountNeverOpenedObservation
+
+    owner._observe_mount_never_opened(
+        _MountNeverOpenedObservation(owner._owner_token, owner._started.started.id, entry)
+    )
+
+
 @asynccontextmanager
 async def _mount(
     spec: SnapshotSpec,
@@ -400,6 +422,7 @@ async def _mount(
     *,
     intent: str,
     readonly_worker: bool = False,
+    owned_readonly_spill: bool = False,
     writer_owner: ReservedInitialWriterLifecycle | None = None,
 ) -> AsyncIterator[duckdb.DuckDBPyConnection]:
     from .factory import open_locked_snapshot
@@ -426,24 +449,70 @@ async def _mount(
         # component path with its independent random nonce.
         or prepared._journal_claim is not None
         or type(readonly_worker) is not bool
+        or type(owned_readonly_spill) is not bool
         or (readonly_worker and (spec.role != "worker" or intent != "open"))
+        or (owned_readonly_spill and (not readonly_worker or writer_owner is not None))
     ):
         raise _unavailable()
-    if os.getpid() != _PID or not _RESERVATION.acquire(blocking=False):
+    writer_entry: object | None = None
+    if writer_owner is not None:
+        # Only this actual private C entry owns the never-opened observation.
+        # Do not accept a reused, already-taken, forged or cross-tenant handle.
+        if (
+            os.getpid() != _PID
+            or writer_owner._bound_db is None
+            or prepared._db is not writer_owner._bound_db
+            or prepared._settings.role is not Role.WORKER
+            or prepared._snapshot.intent != "open"
+            or prepared._snapshot.identity != LakeCatalogIdentity(spec.tenant_id)
+            or prepared._taken
+            or prepared._closed
+            or prepared._invalid
+            or prepared._guard is not None
+        ):
+            raise _unavailable()
+        writer_entry = writer_owner._claim_c_entry()
+    if owned_readonly_spill and (
+        prepared._settings.role is not Role.WORKER
+        or prepared._snapshot.intent != "open"
+        or prepared._snapshot.identity != LakeCatalogIdentity(spec.tenant_id)
+        or prepared._taken
+        or prepared._closed
+        or prepared._invalid
+        or prepared._guard is not None
+    ):
+        raise _unavailable()
+    if os.getpid() != _PID:
+        raise EngineUnavailable("lake native reservation unavailable")
+    if not _RESERVATION.acquire(blocking=False):
+        if writer_owner is not None and writer_entry is not None:
+            # We never obtained this reservation: close only our fresh
+            # metadata handle, and never release the other owner's slot.
+            _, cancelled_before_entry = await _async_call(prepared.aclose(native_closed=True))
+            _observe_writer_never_opened(writer_owner, prepared, writer_entry)
+            if cancelled_before_entry:
+                raise asyncio.CancelledError()
+        elif owned_readonly_spill:
+            _, cancelled_before_entry = await _async_call(prepared.aclose(native_closed=True))
+            if cancelled_before_entry:
+                raise asyncio.CancelledError()
         raise EngineUnavailable("lake native reservation unavailable")
     native_closed = True
     safe_to_release = True
     conn: duckdb.DuckDBPyConnection | None = None
     ca: _PrivateCA | None = None
     cancelled = False
-    writer_spill: _OwnedWriterSpill | None = None
+    owned_spill: _OwnedWriterSpill | None = None
     writer_application: str | None = None
     writer_peer_closed = False
+    writer_take_started = False
+    readonly_take_started = False
+    readonly_peer_closed = False
     try:
-        if writer_owner is not None:
+        if writer_owner is not None or owned_readonly_spill:
             from .lake_writer_close import _OwnedWriterSpill
 
-            writer_spill = _OwnedWriterSpill.create(spec)
+            owned_spill = _OwnedWriterSpill.create(spec)
         identity = LakeCatalogIdentity(spec.tenant_id)
         # Reject writable OS server volume before even taking/unsealing material.
         with open_verified_lake_paths(spec.data_dir, identity, spec.role) as witness:
@@ -451,10 +520,17 @@ async def _mount(
             material: LakeMountMaterial | None = None
             attempted_native = False
             try:
+                # Once take is attempted, the current preparation transport
+                # lacks a separate physical preflight-close receipt. A no-
+                # nonce failure after this point cannot become never-opened.
+                writer_take_started = writer_owner is not None
+                readonly_take_started = owned_readonly_spill
                 material = await prepared.take()
                 if material.intent != intent:
                     raise _unavailable()
-                if writer_owner is not None and material.sslmode != "verify-full":
+                if (
+                    writer_owner is not None or owned_readonly_spill
+                ) and material.sslmode != "verify-full":
                     raise _unavailable()
                 if material.sslmode == "verify-full":
                     if material.ca_pem is None:
@@ -543,6 +619,8 @@ async def _mount(
                     cancelled = cancelled or close_cancel
                     if writer_owner is not None:
                         writer_peer_closed = True
+                    if owned_readonly_spill:
+                        readonly_peer_closed = True
                 # Actual directory descriptors remain held until native close.
     except EngineCleanupFailed:
         safe_to_release = False
@@ -551,18 +629,23 @@ async def _mount(
         try:
             if native_closed and safe_to_release:
                 try:
+                    # A consumed readonly preparation without an actual
+                    # closed native peer cannot give its owned spill/C slot
+                    # back. Pre-take can clean its own known resources.
+                    if readonly_take_started and not readonly_peer_closed:
+                        raise EngineCleanupFailed("readonly preflight close unconfirmed")
                     _, during_guard = await _async_call(prepared.aclose(native_closed=True))
                     cancelled = cancelled or during_guard
                     if ca is not None:
                         ca.close()
-                    if writer_spill is not None:
+                    if owned_spill is not None:
                         # C has closed native, verified nonce zero when
                         # attempted, exited directory witnesses and closed
                         # actual prepared guard and CA. Only now delete the
                         # exact owned spill. Legacy default is unaffected.
-                        writer_spill._remove_after_mount_cleanup()
+                        owned_spill._remove_after_mount_cleanup()
                     if writer_owner is not None and writer_application is not None:
-                        if not writer_peer_closed or writer_spill is None:
+                        if not writer_peer_closed or owned_spill is None:
                             raise EngineCleanupFailed("writer mount close unconfirmed")
                         from .lake_writer_lifecycle import _MountCloseObservation
 
@@ -573,6 +656,15 @@ async def _mount(
                                 writer_application,
                             )
                         )
+                    elif writer_owner is not None and writer_entry is not None:
+                        if writer_take_started:
+                            # The preflight producer has not issued a proven
+                            # physical close observation. Keep the C charge
+                            # even if its current nominal cleanup returned.
+                            raise EngineCleanupFailed("writer preflight close unconfirmed")
+                        # No prepared.take, native factory or nonce; all owned
+                        # path/CA/spill/handle cleanup has actually returned.
+                        _observe_writer_never_opened(writer_owner, prepared, writer_entry)
                 except BaseException:
                     safe_to_release = False
                     raise EngineCleanupFailed("lake guard close unconfirmed") from None
@@ -584,7 +676,9 @@ async def _mount(
                 # replacement or silently release its initialization lock.
                 _QUARANTINE.append((prepared, conn, ca))
                 if writer_owner is not None:
-                    _WRITER_QUARANTINE.append((writer_owner, writer_spill))
+                    _WRITER_QUARANTINE.append((writer_owner, owned_spill))
+                if owned_readonly_spill and owned_spill is not None:
+                    _READONLY_SPILL_QUARANTINE.append(owned_spill)
         if cancelled:
             raise asyncio.CancelledError()
 
@@ -634,4 +728,21 @@ async def open_reserved_readonly_worker_lake(
     trusted fixed read plans may use it. No production registry yet.
     """
     async with _mount(spec, prepared, intent="open", readonly_worker=True) as conn:
+        yield conn
+
+
+@asynccontextmanager
+async def _open_reserved_initial_publication_reader(
+    spec: SnapshotSpec,
+    prepared: PreparedLakeCatalog,
+) -> AsyncIterator[duckdb.DuckDBPyConnection]:
+    """Private fixed-read path with actual C-owned spill; no production entry.
+
+    Normal return proves native/peer/guard/CA/path and owned spill cleanup
+    while the actual C reservation is still held. No closure receipt is
+    minted for an abnormal path; the caller remains conservative.
+    """
+    async with _mount(
+        spec, prepared, intent="open", readonly_worker=True, owned_readonly_spill=True
+    ) as conn:
         yield conn

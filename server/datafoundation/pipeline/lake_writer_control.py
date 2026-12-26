@@ -15,6 +15,7 @@ from datafoundation.engine.lake_writer_lifecycle import (
     ReservedInitialWriterLifecycle,
     _ControlCloseObservation,
     _MountCloseObservation,
+    _MountNeverOpenedObservation,
 )
 from datafoundation.jobs.registry import JobContext
 from datafoundation.pipeline.sync_admission import verify_initial_sync_read
@@ -52,6 +53,9 @@ async def bind_reserved_raw_writer_control(
         or owner._invoked
         or owner._interrupted
         or owner._mount_close is not None
+        or owner._mount_never_opened is not None
+        or owner._bound_db is not None
+        or owner._c_entry is not None
         or owner._control_close is not None
     ):
         raise LakeWriteLockUnavailable()
@@ -74,6 +78,7 @@ async def bind_reserved_raw_writer_control(
         owner._owner_token, lock._guard_token, started.id, plan.key, plan.lease
     )
     await lock._bind_owner(binding)
+    owner._bound_db = ctx.db
     return BoundRawWriterControl(owner, lock, binding)
 
 
@@ -96,20 +101,42 @@ async def close_bound_raw_writer_control(bound: BoundRawWriterControl) -> None:
     if type(bound) is not BoundRawWriterControl:
         raise LakeWriteLockUnavailable()
     owner, lock, binding = bound.owner, bound.lock, bound._binding
-    receipt = owner._mount_close
     if (
         type(owner) is not ReservedInitialWriterLifecycle
         or type(lock) is not DedicatedRawWriterLock
-        or type(receipt) is not _MountCloseObservation
-        or receipt.owner_token is not owner._owner_token
-        or receipt.attempt_id != owner._started.started.id
-        or receipt.native_application != owner._native_application
+    ):
+        raise LakeWriteLockUnavailable()
+    receipt = owner._mount_close
+    unopened = owner._mount_never_opened
+    actual_closed = (
+        type(receipt) is _MountCloseObservation
+        and unopened is None
+        and receipt.owner_token is owner._owner_token
+        and receipt.attempt_id == owner._started.started.id
+        and receipt.native_application == owner._native_application
+        and owner._native_application is not None
+    )
+    actual_unopened = (
+        type(unopened) is _MountNeverOpenedObservation
+        and receipt is None
+        and unopened.owner_token is owner._owner_token
+        and unopened.attempt_id == owner._started.started.id
+        and owner._c_entry is not None
+        and unopened.entry_token is owner._c_entry
+        and owner._native_application is None
+        and not owner._invoked
+        and owner._witness is None
+        and owner._interrupted
+    )
+    if (
+        not (actual_closed or actual_unopened)
         or owner._control_close is not None
         or binding.owner_token is not owner._owner_token
         or binding.attempt_id != owner._started.started.id
         or binding.guard_token is not lock._guard_token
         or binding.lease is not owner._started.plan.lease
         or lock._owner_binding is not binding
+        or owner._bound_db is not lock._db
     ):
         raise LakeWriteLockUnavailable()
     cancelled = False

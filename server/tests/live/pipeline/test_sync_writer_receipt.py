@@ -60,11 +60,16 @@ from datafoundation.pipeline.sync_admission import (
 from datafoundation.pipeline.sync_definition import SyncDefinition
 from datafoundation.pipeline.sync_initial_attempt import record_initial_full_start
 from datafoundation.pipeline.sync_initial_run import _check_started
+from datafoundation.pipeline.sync_owned_continuation import (
+    _ISSUED,
+    _claim_owned_continuation,
+    _issue_owned_continuation,
+)
 from datafoundation.pipeline.sync_reader import read_initial_sync_source
 from datafoundation.store import Database
 from datafoundation.store.key_epoch import canary_name
 from datafoundation.store.lake_catalog import LakeCatalogIdentity
-from datafoundation.store.lake_prepare import prepare_local_lake
+from datafoundation.store.lake_prepare import Intent, PreparedLakeCatalog, prepare_local_lake
 from datafoundation.store.lake_provision import provision_local_catalog
 from datafoundation.store.lake_write_lock import LakeWriteLockUnavailable
 from datafoundation.store.lake_write_session import (
@@ -85,7 +90,15 @@ pytestmark = [pytest.mark.live, pytest.mark.security]
 
 
 @pytest.mark.parametrize(
-    "owned_case", ["receipt", "owned_success", "owned_lease_loss", "owned_late_commit"]
+    "owned_case",
+    [
+        "receipt",
+        "owned_success",
+        "owned_lease_loss",
+        "owned_late_commit",
+        "owned_busy_never_opened",
+        "owned_spill_never_opened",
+    ],
 )
 def test_actual_reserved_initial_writer_c_close_receipt(
     target: tuple[PostgresConfig, Secret, EgressPolicy, str, str],  # noqa: F811
@@ -365,6 +378,161 @@ def test_actual_reserved_initial_writer_c_close_receipt(
                     sync_initial_owned, "bind_reserved_raw_writer_control", observe_binding
                 )
                 monkeypatch.setattr(lake_mount._PrivateCA, "create", observe_writer_ca)
+                if owned_case in ("owned_busy_never_opened", "owned_spill_never_opened"):
+                    observed_prepared: list[PreparedLakeCatalog] = []
+
+                    async def observe_prepared(
+                        runtime: Database,
+                        current_settings: Settings,
+                        tenant_id: UUID,
+                        *,
+                        intent: Intent,
+                        reserved_native_test: bool = False,
+                    ) -> PreparedLakeCatalog:
+                        actual = await prepare_local_lake(
+                            runtime,
+                            current_settings,
+                            tenant_id,
+                            intent=intent,
+                            reserved_native_test=reserved_native_test,
+                        )
+                        observed_prepared.append(actual)
+                        return actual
+
+                    monkeypatch.setattr(sync_initial_owned, "prepare_local_lake", observe_prepared)
+                    if owned_case == "owned_busy_never_opened":
+                        # A real independent native readonly mount owns C's slot.
+                        busy = await prepare_local_lake(
+                            db, settings, tenant, intent="open", reserved_native_test=True
+                        )
+                        async with open_reserved_readonly_worker_lake(
+                            _spec(tmp_path, worker.extension_dir, tenant), busy
+                        ) as peer_native:
+                            assert owned_ca_paths and all(p.exists() for p in owned_ca_paths)
+                            assert peer_native.execute(
+                                "SELECT count(*) FROM duckdb_databases() "
+                                "WHERE database_name='lake' AND readonly"
+                            ).fetchone() == (1,)
+                            with pytest.raises(InitialWriterUnconfirmed):
+                                await sync_initial_owned.run_reserved_owned_initial_full(
+                                    ctx, settings, spec, read
+                                )
+                            assert not spill.exists()
+                            assert all(p.exists() for p in owned_ca_paths)
+                            assert peer_native.execute(
+                                "SELECT count(*) FROM duckdb_databases() "
+                                "WHERE database_name='lake' AND readonly"
+                            ).fetchone() == (1,)
+                        assert all(not p.exists() for p in owned_ca_paths)
+                    else:
+                        # The actual pre-existing directory is not C's to remove.
+                        spill.mkdir(mode=0o700)
+                        marker = spill / "synthetic-existing"
+                        marker.write_text("keep")
+                        inode = spill.stat().st_ino
+                        with pytest.raises(InitialWriterUnconfirmed):
+                            await sync_initial_owned.run_reserved_owned_initial_full(
+                                ctx, settings, spec, read
+                            )
+                        assert spill.stat().st_ino == inode and marker.read_text() == "keep"
+                        assert not owned_ca_paths
+                        marker.unlink()
+                        spill.rmdir()
+                    assert len(bindings) == len(observed_prepared) == 1
+                    unopened_bound = bindings[0]
+                    unopened_owner = unopened_bound.owner
+                    unopened_lock = unopened_bound.lock
+                    actual_prepared = observed_prepared[0]
+                    assert not actual_prepared._taken and actual_prepared._closed
+                    assert actual_prepared._guard is None
+                    assert unopened_owner._native_application is None
+                    assert not unopened_owner._invoked and unopened_owner._interrupted
+                    assert unopened_owner._witness is None and unopened_owner._mount_close is None
+                    observation = unopened_owner._mount_never_opened
+                    assert observation is not None and unopened_owner._control_close is not None
+                    assert observation.owner_token is unopened_owner._owner_token
+                    assert observation.entry_token is unopened_owner._c_entry
+                    unopened_start = unopened_owner._started.started
+                    assert observation.attempt_id == unopened_owner._control_close.attempt_id
+                    assert observation.attempt_id == unopened_start.id
+                    assert unopened_owner.disposition is Disposition.RECONCILE_STARTED
+                    assert unopened_owner not in _ISSUED
+                    assert unopened_lock._session is not None and unopened_lock._tag is not None
+                    assert (
+                        await owned_peer.fetchval(
+                            "SELECT count(*) FROM pg_catalog.pg_stat_activity "
+                            "WHERE pid=$1 AND backend_start=$2",
+                            unopened_lock._session.pid,
+                            unopened_lock._session.backend_started_at,
+                        )
+                        == 0
+                    )
+                    assert (
+                        await owned_peer.fetchval(
+                            "SELECT pg_try_advisory_lock($1::bigint)", unopened_lock._tag.key
+                        )
+                        is True
+                    )
+                    assert (
+                        await owned_peer.fetchval(
+                            "SELECT pg_advisory_unlock($1::bigint)", unopened_lock._tag.key
+                        )
+                        is True
+                    )
+                    assert unopened_lock._cleanup_facts is None
+                    with pytest.raises(LakeWriteLockUnavailable):
+                        await close_bound_raw_writer_control(unopened_bound)
+                    with pytest.raises(LakeWriteLockUnavailable):
+                        await unopened_lock.close_unused()
+                    with pytest.raises(InitialWriterUnconfirmed):
+                        await sync_initial_owned.run_reserved_owned_initial_full(
+                            ctx, settings, spec, read
+                        )
+                    assert len(bindings) == len(observed_prepared) == 1
+                    # A new actual reservation and readonly witness must work.
+                    check = await prepare_local_lake(
+                        db, settings, tenant, intent="open", reserved_native_test=True
+                    )
+                    async with open_reserved_readonly_worker_lake(
+                        _spec(tmp_path, worker.extension_dir, tenant), check
+                    ) as verify_con:
+                        assert verify_con.execute(
+                            "SELECT count(*) FROM duckdb_tables() WHERE database_name='lake' "
+                            "AND table_name='raw_orders'"
+                        ).fetchone() == (0,)
+                        assert verify_con.execute(
+                            "SELECT count(*) FROM ducklake_snapshots('lake') "
+                            "WHERE commit_message=?",
+                            [f"sync-init:{sync_id}"],
+                        ).fetchone() == (0,)
+                    async with db.in_tenant(tenant) as tx:
+                        assert (
+                            await tx.fetchval(
+                                "SELECT count(*) FROM df.sync_initial_attempts WHERE id=$1",
+                                unopened_start.id,
+                            )
+                            == 1
+                        )
+                        assert (
+                            await tx.fetchval(
+                                "SELECT count(*) FROM df.datasets WHERE id=$1",
+                                unopened_start.target_dataset_id,
+                            )
+                            == 0
+                        )
+                        assert (
+                            await tx.fetchval("SELECT status FROM df.sync_runs WHERE id=$1", run_id)
+                            == "running"
+                        )
+                        assert (
+                            await tx.fetchval("SELECT status FROM df.df_jobs WHERE id=$1", job_id)
+                            == "running"
+                        )
+                    async with db.in_tenant(other) as tx:
+                        assert (
+                            await tx.fetchval("SELECT count(*) FROM df.sync_initial_attempts") == 0
+                        )
+                    return
                 if owned_case in ("owned_lease_loss", "owned_late_commit"):
                     late_commit = owned_case == "owned_late_commit"
                     # Separate controlled barriers: before cooperative COMMIT
@@ -539,6 +707,10 @@ def test_actual_reserved_initial_writer_c_close_receipt(
                         assert late_witness.target == post_targets[0]
                         assert late_witness.commit.current_rows == 2
                     assert lost_owner.disposition is Disposition.RECONCILE_STARTED
+                    assert lost_owner not in _ISSUED
+                    if late_witness is not None:
+                        with pytest.raises(InitialWriterUnconfirmed):
+                            _issue_owned_continuation(lost_owner, late_witness)
                     assert (
                         lost_owner._mount_close is not None
                         and lost_owner._control_close is not None
@@ -703,14 +875,24 @@ def test_actual_reserved_initial_writer_c_close_receipt(
                 assert len(bindings) == 1
                 actual = bindings[0]
                 owned_lifecycle, owned_lock = actual.owner, actual.lock
-                assert owned_lifecycle._invoked and owned_lifecycle._witness is owned_result.witness
+                assert owned_result._owner is owned_lifecycle
+                with pytest.raises(InitialWriterUnconfirmed):
+                    _claim_owned_continuation(replace(owned_result))
+                claimed_start, claimed_witness = _claim_owned_continuation(owned_result)
+                assert claimed_start is owned_lifecycle._started
+                owned_start = claimed_start.started
+                assert owned_lifecycle._invoked and owned_lifecycle._witness is claimed_witness
+                with pytest.raises(InitialWriterUnconfirmed):
+                    _claim_owned_continuation(owned_result)
+                with pytest.raises(InitialWriterUnconfirmed):
+                    _issue_owned_continuation(owned_lifecycle, claimed_witness)
                 assert owned_lifecycle.disposition is Disposition.INTERNAL_WITNESS_RECHECK_REQUIRED
                 assert (
                     owned_lifecycle._mount_close is not None
                     and owned_lifecycle._control_close is not None
                 )
-                assert owned_lifecycle._mount_close.attempt_id == owned_result.started.id
-                assert owned_lifecycle._control_close.attempt_id == owned_result.started.id
+                assert owned_lifecycle._mount_close.attempt_id == owned_start.id
+                assert owned_lifecycle._control_close.attempt_id == owned_start.id
                 assert owned_lifecycle._native_application is not None
                 assert owned_lock._session is not None and owned_lock._tag is not None
                 assert (
@@ -744,19 +926,19 @@ def test_actual_reserved_initial_writer_c_close_receipt(
                     )
                     is True
                 )
-                assert owned_result.witness.commit.current_rows == 2
+                assert claimed_witness.commit.current_rows == 2
                 async with db.in_tenant(tenant) as tx:
                     assert (
                         await tx.fetchval(
                             "SELECT count(*) FROM df.sync_initial_attempts WHERE id=$1",
-                            owned_result.started.id,
+                            owned_start.id,
                         )
                         == 1
                     )
                     assert (
                         await tx.fetchval(
                             "SELECT count(*) FROM df.datasets WHERE id=$1",
-                            owned_result.started.target_dataset_id,
+                            owned_start.target_dataset_id,
                         )
                         == 0
                     )
@@ -783,7 +965,7 @@ def test_actual_reserved_initial_writer_c_close_receipt(
                 ) as con:
                     observed = verify_initial_snapshot(
                         con,
-                        owned_result.witness,
+                        claimed_witness,
                         read.admission.definition,
                         sync_id=UUID(str(sync_id)),
                     )

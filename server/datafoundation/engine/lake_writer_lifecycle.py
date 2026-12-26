@@ -47,6 +47,15 @@ class _MountCloseObservation:
 
 
 @dataclass(frozen=True, repr=False)
+class _MountNeverOpenedObservation:
+    """Actual C entry closed before taking prepared material or invoking factory."""
+
+    owner_token: object = field(repr=False)
+    attempt_id: UUID
+    entry_token: object = field(repr=False)
+
+
+@dataclass(frozen=True, repr=False)
 class _ControlCloseObservation:
     """Future actual raw guard unlock/backend-close observation for same owner."""
 
@@ -67,12 +76,51 @@ class ReservedInitialWriterLifecycle:
             raise InitialWriterUnconfirmed()
         self._started = started
         self._owner_token = object()
+        self._bound_db: object | None = None
+        self._c_entry: object | None = None
         self._native_application: str | None = None
         self._invoked = False
         self._interrupted = False
         self._mount_close: _MountCloseObservation | None = None
+        self._mount_never_opened: _MountNeverOpenedObservation | None = None
         self._control_close: _ControlCloseObservation | None = None
         self._witness: InitialFullWitness | None = None
+
+    def _claim_c_entry(self) -> object:
+        """Consume the actual bound owner's private C entry once."""
+        if (
+            self._bound_db is None
+            or self._c_entry is not None
+            or self._native_application is not None
+            or self._invoked
+            or self._interrupted
+            or self._witness is not None
+            or self._mount_close is not None
+            or self._mount_never_opened is not None
+            or self._control_close is not None
+        ):
+            raise InitialWriterUnconfirmed()
+        self._c_entry = object()
+        return self._c_entry
+
+    def _observe_mount_never_opened(self, receipt: _MountNeverOpenedObservation) -> None:
+        """Only actual C pre-take cleanup can issue this distinct observation."""
+        if (
+            type(receipt) is not _MountNeverOpenedObservation
+            or receipt.owner_token is not self._owner_token
+            or receipt.attempt_id != self._started.started.id
+            or self._c_entry is None
+            or receipt.entry_token is not self._c_entry
+            or self._native_application is not None
+            or self._invoked
+            or self._witness is not None
+            or self._mount_close is not None
+            or self._mount_never_opened is not None
+            or self._control_close is not None
+        ):
+            raise InitialWriterUnconfirmed()
+        self._interrupted = True
+        self._mount_never_opened = receipt
 
     def _observe_mount_application(self, application: str) -> None:
         # Future actual C owner supplies the nonce it used on native ATTACH,
@@ -81,6 +129,7 @@ class ReservedInitialWriterLifecycle:
             self._native_application is not None
             or type(application) is not str
             or not _NONCE.fullmatch(application)
+            or self._mount_never_opened is not None
             or self._control_close is not None
         ):
             raise InitialWriterUnconfirmed()
@@ -92,6 +141,7 @@ class ReservedInitialWriterLifecycle:
             or self._invoked
             or self._interrupted
             or self._mount_close is not None
+            or self._mount_never_opened is not None
             or self._control_close is not None
         ):
             raise InitialWriterUnconfirmed()
@@ -133,6 +183,7 @@ class ReservedInitialWriterLifecycle:
             or receipt.native_application != self._native_application
             or self._native_application is None
             or self._mount_close is not None
+            or self._mount_never_opened is not None
             or self._control_close is not None
         ):
             raise InitialWriterUnconfirmed()
@@ -145,7 +196,7 @@ class ReservedInitialWriterLifecycle:
             type(receipt) is not _ControlCloseObservation
             or receipt.owner_token is not self._owner_token
             or receipt.attempt_id != self._started.started.id
-            or self._mount_close is None
+            or (self._mount_close is None and self._mount_never_opened is None)
             or self._control_close is not None
         ):
             raise InitialWriterUnconfirmed()
@@ -153,9 +204,11 @@ class ReservedInitialWriterLifecycle:
 
     @property
     def disposition(self) -> Disposition:
-        if self._mount_close is None or self._control_close is None:
+        if (
+            self._mount_close is None and self._mount_never_opened is None
+        ) or self._control_close is None:
             return Disposition.KEEP_CHARGED_CLOSE_UNCONFIRMED
-        if self._interrupted or self._witness is None:
+        if self._mount_never_opened is not None or self._interrupted or self._witness is None:
             return Disposition.RECONCILE_STARTED
         # Even a matching native witness with two actual close observations
         # is still merely internal evidence. Recheck real durable journal,

@@ -381,6 +381,76 @@ class DedicatedRawWriterLock:
                 self.lost.set()
                 raise LakeWriteLockLost() from None
 
+    async def _assert_reserved_publication_held(self, tx: Tx) -> None:
+        """Read-only same metadata transaction observation of our raw guard.
+
+        No second business transaction, new lock or widened authority. This
+        cannot fence a physical connection loss between observation and COMMIT.
+        Only an unbound reserved reader/publication guard may use this path.
+        The caller already holds the actual tenant/job locks in its transaction.
+        """
+        try:
+            self._check_connection()
+            if (
+                type(tx) is not Tx
+                or self._operation.locked()
+                or self._invalid
+                or self._quarantined
+                or not self._held
+                or self._try_unknown
+                or self.lost.is_set()
+                or self._owner_binding is not None
+                or self._session is None
+                or self._peer is None
+                or self._tag is None
+            ):
+                raise LakeWriteLockLost()
+            # Only pg_catalog identity and the exact real old backend's
+            # advisory rows, from the already-open metadata transaction.
+            # Do not lock, ping a replacement, or take tenant context again.
+            rows = await tx.fetch(
+                """SELECT d.oid::bigint AS database_oid,d.datname AS database_name,
+                   pg_catalog.pg_postmaster_start_time() AS server_started,
+                   pg_catalog.host(pg_catalog.inet_server_addr()) AS server_address,
+                   pg_catalog.inet_server_port() AS server_port,
+                   l.pid,a.backend_start,l.classid::bigint AS class_id,
+                   l.objid::bigint AS object_id,l.objsubid AS object_sub_id,
+                   l.locktype AS lock_type,l.mode,l.granted
+                   FROM pg_catalog.pg_database d JOIN pg_catalog.pg_stat_activity a ON a.datid=d.oid
+                   JOIN pg_catalog.pg_locks l ON l.pid=a.pid AND l.database=d.oid
+                   WHERE d.datname=current_database() AND a.pid=$1 AND a.backend_start=$2
+                     AND a.backend_type='client backend' AND a.usename='df_app'
+                     AND current_user='df_app' AND session_user='df_app'
+                     AND l.locktype='advisory'""",
+                self._session.pid,
+                self._session.backend_started_at,
+            )
+            if len(rows) != 1 or _peer(rows[0]) != self._peer:
+                raise LakeWriteLockLost()
+            row = rows[0]
+            observation = ExclusiveLockObservation(
+                PhysicalLockSession(row["database_oid"], row["pid"], row["backend_start"]),
+                row["class_id"],
+                row["object_id"],
+                row["object_sub_id"],
+                row["lock_type"],
+                row["mode"],
+                row["granted"],
+            )
+            self._check_connection()
+            if self._operation.locked() or not confirmed_exclusive(
+                self._session, self._tag, (observation,)
+            ):
+                raise LakeWriteLockLost()
+        except asyncio.CancelledError:
+            self._invalid = True
+            self.lost.set()
+            raise
+        except Exception:
+            self._invalid = True
+            self.lost.set()
+            raise LakeWriteLockLost() from None
+
     async def _bind_owner(self, binding: _BoundControlIdentity) -> None:
         """One-use binding before C native ownership, after actual journal lock."""
         async with self._operation:
