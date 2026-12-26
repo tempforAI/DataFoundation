@@ -9,29 +9,45 @@ import os
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
+from threading import Event
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
 import asyncpg
+import duckdb
 import pytest
 
 from datafoundation.clock import SYSTEM_CLOCK
-from datafoundation.config import Role, Secret, load_settings
+from datafoundation.config import Role, Secret, Settings, load_settings
 from datafoundation.connect import postgres, postgres_attach, postgres_guard, service
 from datafoundation.connect.discovery import register_discovery
 from datafoundation.connect.egress import EgressPolicy, PinnedTarget
 from datafoundation.connect.source import DatabaseSource, PostgresConfig
-from datafoundation.engine import lake_mount, worker_postgres
+from datafoundation.engine import lake_mount, lake_sync_initial, worker_postgres
 from datafoundation.engine.lake_mount import (
     _open_reserved_initial_writer_lake,
     initialize_reserved_local_lake,
     open_reserved_local_lake,
+    open_reserved_readonly_worker_lake,
 )
-from datafoundation.engine.lake_writer_lifecycle import Disposition, ReservedInitialWriterLifecycle
+from datafoundation.engine.lake_sync_append import LakeTarget, capture_unique_raw_target
+from datafoundation.engine.lake_sync_initial import InitialFullWitness, create_initial_full
+from datafoundation.engine.lake_sync_initial_verify import verify_initial_snapshot
+from datafoundation.engine.lake_writer_lifecycle import (
+    Disposition,
+    InitialWriterUnconfirmed,
+    ReservedInitialWriterLifecycle,
+)
 from datafoundation.engine.runtime import WorkerSnapshotSettings
 from datafoundation.engine.worker import await_owned_thread
 from datafoundation.jobs.queue import claim, enqueue
 from datafoundation.jobs.registry import JobContext, Registry
+from datafoundation.pipeline import sync_initial_owned
+from datafoundation.pipeline.lake_writer_control import (
+    BoundRawWriterControl,
+    bind_reserved_raw_writer_control,
+    close_bound_raw_writer_control,
+)
 from datafoundation.pipeline.raw_initial_writer_plan import (
     bind_committed_initial_start,
     build_raw_initial_writer_plan,
@@ -41,14 +57,21 @@ from datafoundation.pipeline.sync_admission import (
     prepare_initial_sync_read,
     verify_initial_sync_read,
 )
+from datafoundation.pipeline.sync_definition import SyncDefinition
 from datafoundation.pipeline.sync_initial_attempt import record_initial_full_start
 from datafoundation.pipeline.sync_initial_run import _check_started
 from datafoundation.pipeline.sync_reader import read_initial_sync_source
 from datafoundation.store import Database
+from datafoundation.store.key_epoch import canary_name
 from datafoundation.store.lake_catalog import LakeCatalogIdentity
 from datafoundation.store.lake_prepare import prepare_local_lake
 from datafoundation.store.lake_provision import provision_local_catalog
-from datafoundation.store.lake_write_session import acquire_reserved_raw_sync_lock
+from datafoundation.store.lake_write_lock import LakeWriteLockUnavailable
+from datafoundation.store.lake_write_session import (
+    DedicatedRawWriterLock,
+    acquire_reserved_raw_sync_lock,
+)
+from datafoundation.store.sealing import CANARY_PLAINTEXT, platform_aad, seal
 from datafoundation.tenancy.principal import resolve_session
 from tests.live.connect.test_postgres_probe import target  # noqa: F401
 from tests.live.engine.test_lake_native_mount import _spec
@@ -61,12 +84,17 @@ from tests.support.tenants import new_member, new_tenant
 pytestmark = [pytest.mark.live, pytest.mark.security]
 
 
+@pytest.mark.parametrize(
+    "owned_case", ["receipt", "owned_success", "owned_lease_loss", "owned_late_commit"]
+)
 def test_actual_reserved_initial_writer_c_close_receipt(
     target: tuple[PostgresConfig, Secret, EgressPolicy, str, str],  # noqa: F811
     migrated_db: MetaDb,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    owned_case: str,
 ) -> None:
+    owned_writer = owned_case != "receipt"
     original, password, policy, _, _ = target
     ca_path = os.environ.get("DF_TEST_TLS_CA")
     if not ca_path:
@@ -156,6 +184,26 @@ def test_actual_reserved_initial_writer_c_close_receipt(
             _spec(tmp_path, worker.extension_dir, tenant), prepared_lake
         ) as con:
             con.execute("CREATE SCHEMA lake.raw")
+        if owned_writer:
+            # Synthetic owner explicitly establishes actual stable epoch 1
+            # before source admission; the old receipt-only proof stays legacy.
+            canary = seal(settings.master_key, CANARY_PLAINTEXT, platform_aad(canary_name(1), 1), 1)
+            rows = await migrated_db.owner_fetch(
+                """INSERT INTO df.key_epoch_canaries
+                   (kek_id,version,wrapped_dek,dek_nonce,nonce,ciphertext)
+                   VALUES(1,1,$1,$2,$3,$4) RETURNING kek_id""",
+                canary.wrapped_dek,
+                canary.dek_nonce,
+                canary.nonce,
+                canary.ciphertext,
+            )
+            assert len(rows) == 1
+            rows = await migrated_db.owner_fetch(
+                """UPDATE df.key_epoch_state SET phase='stable',active_kek_id=1,generation=2
+                   WHERE singleton=true AND phase='legacy_unverified'
+                     AND generation=1 RETURNING generation"""
+            )
+            assert len(rows) == 1
         other = await new_tenant(db)
         async with db.in_tenant(tenant) as tx:
             await tx.execute(
@@ -279,10 +327,478 @@ def test_actual_reserved_initial_writer_c_close_receipt(
         spec = worker.task(tenant, job_id, preload=("postgres", "ducklake"))
         spill = tmp_path / "tmp" / "worker" / str(tenant) / str(job_id)
         assert not spill.exists()
+        if owned_writer:
+            assert read.admission.credential_epoch.phase == "stable"
+            bindings: list[BoundRawWriterControl] = []
+            owned_peer = await asyncpg.connect(migrated_db.app_dsn)
+            owned_monitor = await asyncpg.connect(migrated_db.super_dsn)
+            owned_ca_paths: list[Path] = []
+            actual_bind = bind_reserved_raw_writer_control
+            actual_create = lake_mount._PrivateCA.create
+
+            async def observe_binding(
+                current_ctx: JobContext,
+                current_settings: Settings,
+                owned_lifecycle: ReservedInitialWriterLifecycle,
+                owned_lock: DedicatedRawWriterLock,
+            ) -> BoundRawWriterControl:
+                actual = await actual_bind(
+                    current_ctx, current_settings, owned_lifecycle, owned_lock
+                )
+                assert owned_lock._tag is not None and owned_lock._session is not None
+                assert (
+                    await owned_peer.fetchval(
+                        "SELECT pg_try_advisory_lock($1::bigint)", owned_lock._tag.key
+                    )
+                    is False
+                )
+                bindings.append(actual)
+                return actual
+
+            def observe_writer_ca(pem: bytes) -> lake_mount._PrivateCA:
+                actual = actual_create(pem)
+                owned_ca_paths.append(actual.path)
+                return actual
+
+            try:
+                monkeypatch.setattr(
+                    sync_initial_owned, "bind_reserved_raw_writer_control", observe_binding
+                )
+                monkeypatch.setattr(lake_mount._PrivateCA, "create", observe_writer_ca)
+                if owned_case in ("owned_lease_loss", "owned_late_commit"):
+                    late_commit = owned_case == "owned_late_commit"
+                    # Separate controlled barriers: before cooperative COMMIT
+                    # after actual DML, or after actual COMMIT/capture.
+                    entered = Event()
+                    release = Event()
+                    observed_events: list[Event] = []
+                    pre_snapshots: list[int] = []
+                    post_snapshots: list[int] = []
+                    post_targets: list[LakeTarget] = []
+                    actual_insert = lake_sync_initial._insert
+
+                    def observe_writer_begin(
+                        native: duckdb.DuckDBPyConnection,
+                        definition: SyncDefinition,
+                        rows: tuple[tuple[object, ...], ...],
+                        *,
+                        dataset_id: UUID,
+                        sync_id: UUID,
+                        run_id: UUID,
+                        eof: bool,
+                        cancel: Event | None = None,
+                    ) -> InitialFullWitness:
+                        assert type(cancel) is Event
+                        observed_events.append(cancel)
+                        snapshot = native.execute(
+                            "SELECT max(snapshot_id) FROM ducklake_snapshots('lake')"
+                        ).fetchone()
+                        assert snapshot is not None and type(snapshot[0]) is int
+                        pre_snapshots.append(snapshot[0])
+                        return create_initial_full(
+                            native,
+                            definition,
+                            rows,
+                            dataset_id=dataset_id,
+                            sync_id=sync_id,
+                            run_id=run_id,
+                            eof=eof,
+                            cancel=cancel,
+                        )
+
+                    def pause_after_actual_dml(
+                        native: duckdb.DuckDBPyConnection,
+                        definition: SyncDefinition,
+                        rows: tuple[tuple[object, ...], ...],
+                        native_run: UUID,
+                        signal: Event | None,
+                    ) -> None:
+                        assert observed_events and signal is observed_events[0]
+                        actual_insert(native, definition, rows, native_run, signal)
+                        assert native.execute(
+                            "SELECT count(*) FROM lake.raw.raw_orders"
+                        ).fetchone() == (2,)
+                        entered.set()
+                        if not release.wait(12):
+                            raise RuntimeError("synthetic real DML barrier was not released")
+
+                    def pause_after_actual_commit(
+                        native: duckdb.DuckDBPyConnection,
+                        *,
+                        tenant_id: UUID,
+                        dataset_id: UUID,
+                        name: str,
+                    ) -> LakeTarget:
+                        # This fixed capture is only reached after real COMMIT
+                        # returned. Capture actual identity and persisted
+                        # snapshot; this is not a synthesized FullWitness.
+                        target = capture_unique_raw_target(
+                            native, tenant_id=tenant_id, dataset_id=dataset_id, name=name
+                        )
+                        committed = native.execute("FROM lake.last_committed_snapshot()").fetchone()
+                        assert committed is not None and type(committed[0]) is int
+                        assert committed[0] > pre_snapshots[0]
+                        assert native.execute(
+                            "SELECT snapshot_id FROM ducklake_snapshots('lake') "
+                            "WHERE commit_message=?",
+                            [f"sync-init:{sync_id}"],
+                        ).fetchall() == [(committed[0],)]
+                        assert native.execute(
+                            "SELECT count(*) FROM lake.raw.raw_orders"
+                        ).fetchone() == (2,)
+                        post_targets.append(target)
+                        post_snapshots.append(committed[0])
+                        entered.set()
+                        if not release.wait(12):
+                            raise RuntimeError("synthetic real COMMIT barrier was not released")
+                        return target
+
+                    with monkeypatch.context() as loss_patch:
+                        loss_patch.setattr(
+                            sync_initial_owned, "create_initial_full", observe_writer_begin
+                        )
+                        if late_commit:
+                            loss_patch.setattr(
+                                lake_sync_initial,
+                                "capture_unique_raw_target",
+                                pause_after_actual_commit,
+                            )
+                        else:
+                            loss_patch.setattr(lake_sync_initial, "_insert", pause_after_actual_dml)
+                        lost_task = asyncio.create_task(
+                            sync_initial_owned.run_reserved_owned_initial_full(
+                                ctx, settings, spec, read
+                            )
+                        )
+                        try:
+                            assert await asyncio.to_thread(entered.wait, 12)
+                            assert len(bindings) == 1 and len(observed_events) == 1
+                            assert len(post_snapshots) == len(post_targets) == int(late_commit)
+                            lost_bound = bindings[0]
+                            lost_owner, lost_lock = lost_bound.owner, lost_bound.lock
+                            assert lost_owner._native_application is not None
+                            lost_nonce = lost_owner._native_application
+                            assert lost_lock._tag is not None and lost_lock._session is not None
+                            # Actual lease expiry, not a fake signal or a mocked
+                            # lock response. The real monitor must see it.
+                            assert not ctx.lease_lost.is_set()
+                            async with asyncio.timeout(5):
+                                async with db.in_tenant(tenant) as tx:
+                                    assert (
+                                        await tx.execute(
+                                            "UPDATE df.df_jobs SET locked_until="
+                                            "clock_timestamp()-interval '1 second' "
+                                            "WHERE id=$1 AND attempts=$2",
+                                            job_id,
+                                            claimed.attempts,
+                                        )
+                                        == "UPDATE 1"
+                                    )
+                            assert await asyncio.to_thread(observed_events[0].wait, 8)
+                            assert lost_owner._interrupted
+                            assert not lost_task.done() and not release.is_set()
+                            assert lost_owner._mount_close is None
+                            assert lost_owner._control_close is None
+                            assert (
+                                await owned_peer.fetchval(
+                                    "SELECT pg_try_advisory_lock($1::bigint)", lost_lock._tag.key
+                                )
+                                is False
+                            )
+                            assert (
+                                await owned_monitor.fetchval(
+                                    "SELECT count(*) FROM pg_catalog.pg_stat_activity "
+                                    "WHERE application_name=$1",
+                                    lost_nonce,
+                                )
+                                >= 1
+                            )
+                            assert (
+                                spill.is_dir()
+                                and owned_ca_paths
+                                and all(p.exists() for p in owned_ca_paths)
+                            )
+                            release.set()
+                            with pytest.raises(InitialWriterUnconfirmed):
+                                await lost_task
+                        finally:
+                            # Release the actual thread even if an assertion
+                            # fails, then join the actual owner; no abandoned
+                            # native Task and no fabricated cleanup.
+                            release.set()
+                            await asyncio.gather(lost_task, return_exceptions=True)
+
+                    assert lost_owner._interrupted
+                    late_witness = lost_owner._witness
+                    if not late_commit:
+                        assert late_witness is None
+                    elif late_witness is not None:
+                        # A real late witness is retained, never authorized
+                        # as success. A genuine failed witness remains absent.
+                        assert late_witness.snapshot_id == post_snapshots[0]
+                        assert late_witness.target == post_targets[0]
+                        assert late_witness.commit.current_rows == 2
+                    assert lost_owner.disposition is Disposition.RECONCILE_STARTED
+                    assert (
+                        lost_owner._mount_close is not None
+                        and lost_owner._control_close is not None
+                    )
+                    lost_start = lost_owner._started.started
+                    if late_commit:
+                        assert post_targets[0].dataset_id == lost_start.target_dataset_id
+                        assert post_targets[0].tenant_id == tenant
+                        assert post_targets[0].name == read.admission.definition.target_name
+                    assert lost_owner._mount_close.attempt_id == lost_start.id
+                    assert lost_owner._control_close.attempt_id == lost_start.id
+                    assert not spill.exists() and all(not p.exists() for p in owned_ca_paths)
+                    assert (
+                        await owned_monitor.fetchval(
+                            "SELECT count(*) FROM pg_catalog.pg_stat_activity "
+                            "WHERE application_name=$1",
+                            lost_nonce,
+                        )
+                        == 0
+                    )
+                    assert (
+                        await owned_peer.fetchval(
+                            "SELECT count(*) FROM pg_catalog.pg_stat_activity "
+                            "WHERE pid=$1 AND backend_start=$2",
+                            lost_lock._session.pid,
+                            lost_lock._session.backend_started_at,
+                        )
+                        == 0
+                    )
+                    assert (
+                        await owned_peer.fetchval(
+                            "SELECT pg_try_advisory_lock($1::bigint)", lost_lock._tag.key
+                        )
+                        is True
+                    )
+                    assert (
+                        await owned_peer.fetchval(
+                            "SELECT pg_advisory_unlock($1::bigint)", lost_lock._tag.key
+                        )
+                        is True
+                    )
+
+                    # Actual queue reclaims the expired lease. A freshly
+                    # authorized complete source read still cannot repeat the
+                    # existing durable started attempt or bind another C.
+                    reclaimed = await claim(db, ("sync_run",), 2, "synthetic-owned-reclaim")
+                    assert reclaimed is not None and reclaimed.id == job_id
+                    assert reclaimed.attempts == claimed.attempts + 1
+                    reclaim_ctx = JobContext(db, reclaimed, SYSTEM_CLOCK)
+                    reclaim_admission = await prepare_initial_sync_read(reclaim_ctx, settings)
+                    reclaim_read = await read_initial_sync_source(
+                        reclaim_ctx, settings, worker, reclaim_admission
+                    )
+                    assert tuple(sorted(reclaim_read.rows, key=lambda row: str(row[0]))) == expected
+                    with pytest.raises(InitialWriterUnconfirmed):
+                        await sync_initial_owned.run_reserved_owned_initial_full(
+                            reclaim_ctx, settings, spec, reclaim_read
+                        )
+                    assert len(bindings) == 1
+
+                    # Actual readonly lake distinguishes the two original
+                    # effects. Do not infer rollback from cancellation.
+                    lost_check = await prepare_local_lake(
+                        db, settings, tenant, intent="open", reserved_native_test=True
+                    )
+                    async with open_reserved_readonly_worker_lake(
+                        _spec(tmp_path, worker.extension_dir, tenant), lost_check
+                    ) as lost_con:
+                        if late_commit:
+                            actual_target = post_targets[0]
+                            assert lost_con.execute(
+                                "SELECT schema_id,table_id,table_uuid "
+                                "FROM ducklake_table_info('lake') WHERE table_name='raw_orders'"
+                            ).fetchall() == [
+                                (
+                                    actual_target.schema_id,
+                                    actual_target.table_id,
+                                    actual_target.table_uuid,
+                                )
+                            ]
+                            assert lost_con.execute(
+                                "SELECT snapshot_id FROM ducklake_snapshots('lake') "
+                                "WHERE commit_message=?",
+                                [f"sync-init:{sync_id}"],
+                            ).fetchall() == [(post_snapshots[0],)]
+                            assert lost_con.execute(
+                                "SELECT max(snapshot_id) FROM ducklake_snapshots('lake')"
+                            ).fetchone() == (post_snapshots[0],)
+                            assert lost_con.execute(
+                                "SELECT count(*),count(*) FILTER (WHERE _df_run_id=?) "
+                                "FROM lake.raw.raw_orders",
+                                [run_id],
+                            ).fetchone() == (2, 2)
+                            assert (
+                                tuple(
+                                    lost_con.execute(
+                                        "SELECT id,amount FROM lake.raw.raw_orders ORDER BY id"
+                                    ).fetchall()
+                                )
+                                == expected
+                            )
+                            if late_witness is not None:
+                                observed = verify_initial_snapshot(
+                                    lost_con,
+                                    late_witness,
+                                    read.admission.definition,
+                                    sync_id=UUID(str(sync_id)),
+                                )
+                                assert observed.rows == 2
+                            # Fixed category only; never output IDs/data/keys.
+                            print(
+                                "owned_late_commit_actual_witness",
+                                "retained" if late_witness is not None else "unconfirmed",
+                            )
+                        else:
+                            assert lost_con.execute(
+                                "SELECT count(*) FROM duckdb_tables() WHERE database_name='lake' "
+                                "AND table_name='raw_orders'"
+                            ).fetchone() == (0,)
+                            assert lost_con.execute(
+                                "SELECT count(*) FROM ducklake_snapshots('lake') "
+                                "WHERE commit_message=?",
+                                [f"sync-init:{sync_id}"],
+                            ).fetchone() == (0,)
+                            assert lost_con.execute(
+                                "SELECT max(snapshot_id) FROM ducklake_snapshots('lake')"
+                            ).fetchone() == (pre_snapshots[0],)
+                    async with db.in_tenant(tenant) as tx:
+                        assert (
+                            await tx.fetchval("SELECT count(*) FROM df.sync_initial_attempts") == 1
+                        )
+                        assert (
+                            await tx.fetchval(
+                                "SELECT job_attempt FROM df.sync_initial_attempts WHERE id=$1",
+                                lost_start.id,
+                            )
+                            == claimed.attempts
+                        )
+                        assert (
+                            await tx.fetchval(
+                                "SELECT count(*) FROM df.datasets WHERE id=$1",
+                                lost_start.target_dataset_id,
+                            )
+                            == 0
+                        )
+                        assert (
+                            await tx.fetchval("SELECT status FROM df.sync_runs WHERE id=$1", run_id)
+                            == "running"
+                        )
+                        assert (
+                            await tx.fetchval("SELECT status FROM df.df_jobs WHERE id=$1", job_id)
+                            == "running"
+                        )
+                    async with db.in_tenant(other) as tx:
+                        assert (
+                            await tx.fetchval("SELECT count(*) FROM df.sync_initial_attempts") == 0
+                        )
+                    return
+                owned_result = await sync_initial_owned.run_reserved_owned_initial_full(
+                    ctx, settings, spec, read
+                )
+                assert len(bindings) == 1
+                actual = bindings[0]
+                owned_lifecycle, owned_lock = actual.owner, actual.lock
+                assert owned_lifecycle._invoked and owned_lifecycle._witness is owned_result.witness
+                assert owned_lifecycle.disposition is Disposition.INTERNAL_WITNESS_RECHECK_REQUIRED
+                assert (
+                    owned_lifecycle._mount_close is not None
+                    and owned_lifecycle._control_close is not None
+                )
+                assert owned_lifecycle._mount_close.attempt_id == owned_result.started.id
+                assert owned_lifecycle._control_close.attempt_id == owned_result.started.id
+                assert owned_lifecycle._native_application is not None
+                assert owned_lock._session is not None and owned_lock._tag is not None
+                assert (
+                    await owned_monitor.fetchval(
+                        "SELECT count(*) FROM pg_catalog.pg_stat_activity "
+                        "WHERE application_name=$1",
+                        owned_lifecycle._native_application,
+                    )
+                    == 0
+                )
+                assert (
+                    await owned_peer.fetchval(
+                        "SELECT count(*) FROM pg_catalog.pg_stat_activity "
+                        "WHERE pid=$1 AND backend_start=$2",
+                        owned_lock._session.pid,
+                        owned_lock._session.backend_started_at,
+                    )
+                    == 0
+                )
+                assert owned_ca_paths and all(not path.exists() for path in owned_ca_paths)
+                assert not spill.exists()
+                assert (
+                    await owned_peer.fetchval(
+                        "SELECT pg_try_advisory_lock($1::bigint)", owned_lock._tag.key
+                    )
+                    is True
+                )
+                assert (
+                    await owned_peer.fetchval(
+                        "SELECT pg_advisory_unlock($1::bigint)", owned_lock._tag.key
+                    )
+                    is True
+                )
+                assert owned_result.witness.commit.current_rows == 2
+                async with db.in_tenant(tenant) as tx:
+                    assert (
+                        await tx.fetchval(
+                            "SELECT count(*) FROM df.sync_initial_attempts WHERE id=$1",
+                            owned_result.started.id,
+                        )
+                        == 1
+                    )
+                    assert (
+                        await tx.fetchval(
+                            "SELECT count(*) FROM df.datasets WHERE id=$1",
+                            owned_result.started.target_dataset_id,
+                        )
+                        == 0
+                    )
+                    assert (
+                        await tx.fetchval("SELECT status FROM df.sync_runs WHERE id=$1", run_id)
+                        == "running"
+                    )
+                    assert (
+                        await tx.fetchval("SELECT status FROM df.df_jobs WHERE id=$1", job_id)
+                        == "running"
+                    )
+                async with db.in_tenant(other) as tx:
+                    assert await tx.fetchval("SELECT count(*) FROM df.sync_initial_attempts") == 0
+                with pytest.raises(InitialWriterUnconfirmed):
+                    await sync_initial_owned.run_reserved_owned_initial_full(
+                        ctx, settings, spec, read
+                    )
+                assert len(bindings) == 1
+                check = await prepare_local_lake(
+                    db, settings, tenant, intent="open", reserved_native_test=True
+                )
+                async with open_reserved_readonly_worker_lake(
+                    _spec(tmp_path, worker.extension_dir, tenant), check
+                ) as con:
+                    observed = verify_initial_snapshot(
+                        con,
+                        owned_result.witness,
+                        read.admission.definition,
+                        sync_id=UUID(str(sync_id)),
+                    )
+                    assert observed.rows == 2
+                assert not spill.exists()
+            finally:
+                await owned_peer.close()
+                await owned_monitor.close()
+            return
         plan = build_raw_initial_writer_plan(ctx, settings, spec, read)
         await verify_initial_sync_read(ctx, settings, read.admission)
         lock = await acquire_reserved_raw_sync_lock(db, settings, plan.key, plan.lease, timeout_s=5)
         lifecycle: ReservedInitialWriterLifecycle | None = None
+        bound: BoundRawWriterControl | None = None
+        control_close_attempted = False
         peer = await asyncpg.connect(migrated_db.app_dsn)
         monitor = await asyncpg.connect(migrated_db.super_dsn)
         try:
@@ -291,6 +807,13 @@ def test_actual_reserved_initial_writer_c_close_receipt(
             await _check_started(ctx, started)
             await verify_initial_sync_read(ctx, settings, read.admission)
             lifecycle = ReservedInitialWriterLifecycle(bind_committed_initial_start(plan, started))
+            bound = await bind_reserved_raw_writer_control(ctx, settings, lifecycle, lock)
+            # An actually bound native owner can never use the old unused
+            # close, and actual C close receipt is mandatory before control.
+            with pytest.raises(LakeWriteLockUnavailable):
+                await lock.close_unused()
+            with pytest.raises(LakeWriteLockUnavailable):
+                await close_bound_raw_writer_control(bound)
             raw_session = lock._session
             tag = lock._tag
             assert raw_session is not None and tag is not None
@@ -357,13 +880,14 @@ def test_actual_reserved_initial_writer_c_close_receipt(
             await lock.assert_current()
             assert await peer.fetchval("SELECT pg_try_advisory_lock($1::bigint)", tag.key) is False
             assert not lifecycle._invoked and lifecycle._witness is None
-            # Actual C receipt does not authorize control release or publication.
-            # The fixture never invoked a native writer; after actual native
-            # close it can explicitly clean the unused control component.
-            # No typed control-close producer exists: do NOT invent its receipt.
+            # With the actual C receipt, the exact bound raw adapter may
+            # now perform its own real unlock and physical connection close.
+            # No native writer invoked and no commit witness existed.
             assert lifecycle._control_close is None
             assert lifecycle.disposition is Disposition.KEEP_CHARGED_CLOSE_UNCONFIRMED
-            await lock.close_unused()
+            assert bound is not None
+            control_close_attempted = True
+            await close_bound_raw_writer_control(bound)
             assert (
                 await peer.fetchval(
                     "SELECT count(*) FROM pg_catalog.pg_stat_activity "
@@ -375,8 +899,16 @@ def test_actual_reserved_initial_writer_c_close_receipt(
             )
             assert await peer.fetchval("SELECT pg_try_advisory_lock($1::bigint)", tag.key) is True
             assert await peer.fetchval("SELECT pg_advisory_unlock($1::bigint)", tag.key) is True
-            assert lifecycle._control_close is None
-            assert lifecycle.disposition is Disposition.KEEP_CHARGED_CLOSE_UNCONFIRMED
+            control_receipt = lifecycle._control_close
+            assert control_receipt is not None
+            assert control_receipt.owner_token is lifecycle._owner_token
+            assert control_receipt.attempt_id == started.id
+            assert lock._cleanup_facts is None  # exact one-use consumption
+            assert lifecycle.disposition is Disposition.RECONCILE_STARTED
+            with pytest.raises(LakeWriteLockUnavailable):
+                await close_bound_raw_writer_control(bound)
+            with pytest.raises(LakeWriteLockUnavailable):
+                await lock.close_unused()
             # Actual append-only journal remains unresolved. No fabricated
             # target dataset, run/job terminal, or native writer retry.
             async with db.in_tenant(tenant) as tx:
@@ -405,12 +937,22 @@ def test_actual_reserved_initial_writer_c_close_receipt(
             with pytest.raises(SyncAdmissionInvalid, match="sync_initial_started"):
                 await record_initial_full_start(ctx, settings, read)
         finally:
-            # Test-only cleanup. If actual C receipt is missing, do not
-            # return the raw control slot by pretending native close.
-            if lifecycle is None or lifecycle._mount_close is not None:
-                await lock.close_unused()
-            await peer.close()
-            await monitor.close()
+            # Test-only cleanup. No raw control close after missing C receipt,
+            # nor a second close attempt after possible unknown cleanup.
+            try:
+                if bound is None and lock._owner_binding is None:
+                    await lock.close_unused()
+                elif (
+                    bound is not None
+                    and not control_close_attempted
+                    and lifecycle is not None
+                    and lifecycle._mount_close is not None
+                ):
+                    control_close_attempted = True
+                    await close_bound_raw_writer_control(bound)
+            finally:
+                await peer.close()
+                await monitor.close()
 
     async def bounded_fixture() -> None:
         db = await Database.open(migrated_db.app_secret, max_size=2, application_name="df-test")

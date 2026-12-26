@@ -32,7 +32,10 @@ from datafoundation.pipeline.sync_admission import (
 )
 from datafoundation.pipeline.sync_initial_attempt import record_initial_full_start
 from datafoundation.pipeline.sync_reader import read_initial_sync_source
+from datafoundation.pipeline.sync_writer_epoch import verify_reserved_initial_writer_epoch
 from datafoundation.store import Database
+from datafoundation.store.key_epoch import canary_name
+from datafoundation.store.sealing import CANARY_PLAINTEXT, platform_aad, seal
 from datafoundation.tenancy.principal import resolve_session
 from tests.live.connect.test_postgres_probe import target  # noqa: F401
 from tests.support.env import base_env, random_key
@@ -44,7 +47,7 @@ from tests.support.tenants import new_member, new_tenant
 pytestmark = [pytest.mark.live, pytest.mark.security]
 
 
-@pytest.mark.parametrize("mode", ["incremental", "full"])
+@pytest.mark.parametrize("mode", ["incremental", "full", "writer_epoch"])
 def test_initial_sync_metadata_admission_current_lease_acl_and_source(
     target: tuple[PostgresConfig, Secret, EgressPolicy, str, str],  # noqa: F811
     migrated_db: MetaDb,
@@ -53,6 +56,9 @@ def test_initial_sync_metadata_admission_current_lease_acl_and_source(
     live_dsn: Callable[[str], str],
     mode: str,
 ) -> None:
+    epoch_only = mode == "writer_epoch"
+    if epoch_only:
+        mode = "full"
     original, password, policy, _, _ = target
     ca_path = os.environ.get("DF_TEST_TLS_CA")
     if not ca_path:
@@ -217,6 +223,92 @@ def test_initial_sync_metadata_admission_current_lease_acl_and_source(
         assert prepared.names == ("id", "amount") and prepared.plan.max_rows == 10_000
         assert not prepared.plan.visible_relations and not any(prepared.plan.output_masks)
         await verify_initial_sync_read(ctx, settings, prepared)
+        if epoch_only:
+
+            async def no_start() -> None:
+                async with db.in_tenant(tenant) as tx:
+                    assert await tx.fetchval("SELECT count(*) FROM df.sync_initial_attempts") == 0
+                    assert (
+                        await tx.fetchval("SELECT count(*) FROM df.datasets WHERE space='raw'") == 0
+                    )
+
+            # Actual legacy canary permits the source read but not a reserved
+            # owned native writer. No durable intent or lake is created here.
+            assert prepared.credential_epoch.phase == "legacy_unverified"
+            with pytest.raises(SyncAdmissionInvalid, match="sync_writer_epoch_unavailable"):
+                await verify_reserved_initial_writer_epoch(ctx, settings, prepared)
+            await no_start()
+
+            future = Secret(random_key())
+            for epoch, key in ((1, settings.master_key), (2, future)):
+                canary = seal(key, CANARY_PLAINTEXT, platform_aad(canary_name(epoch), 1), epoch)
+                rows = await migrated_db.owner_fetch(
+                    """INSERT INTO df.key_epoch_canaries
+                       (kek_id,version,wrapped_dek,dek_nonce,nonce,ciphertext)
+                       VALUES($1,1,$2,$3,$4,$5) RETURNING kek_id""",
+                    epoch,
+                    canary.wrapped_dek,
+                    canary.dek_nonce,
+                    canary.nonce,
+                    canary.ciphertext,
+                )
+                assert len(rows) == 1
+
+            async def transition(
+                phase: str, active: int, other_epoch: int | None, generation: int
+            ) -> None:
+                rows = await migrated_db.owner_fetch(
+                    """UPDATE df.key_epoch_state
+                       SET phase=$1,active_kek_id=$2,other_kek_id=$3,generation=$4
+                       WHERE singleton=true AND generation=$4-1 RETURNING generation""",
+                    phase,
+                    active,
+                    other_epoch,
+                    generation,
+                )
+                assert len(rows) == 1
+
+            # Explicit synthetic owner transition, not an automatic bootstrap.
+            await transition("stable", 1, None, 2)
+            stable = await prepare_initial_sync_read(ctx, settings)
+            assert stable.credential_epoch.phase == "stable"
+            await verify_reserved_initial_writer_epoch(ctx, settings, stable)
+            with pytest.raises(SyncAdmissionInvalid, match="sync_source_changed"):
+                await verify_reserved_initial_writer_epoch(ctx, settings, prepared)
+            wrong = replace(
+                settings, values={**settings.values, "DF_MASTER_KEY": Secret(random_key())}
+            )
+            with pytest.raises(SyncAdmissionInvalid):
+                await verify_reserved_initial_writer_epoch(ctx, wrong, stable)
+            await no_start()
+
+            await transition("prepared", 1, 2, 3)
+            current_read = await prepare_initial_sync_read(ctx, settings)
+            with pytest.raises(SyncAdmissionInvalid, match="sync_writer_epoch_unavailable"):
+                await verify_reserved_initial_writer_epoch(ctx, settings, current_read)
+            next_settings = replace(
+                settings,
+                values={
+                    **settings.values,
+                    "DF_MASTER_KEY": future,
+                    "DF_MASTER_KEY_PREVIOUS": settings.master_key,
+                },
+            )
+            standby = await prepare_initial_sync_read(ctx, next_settings)
+            assert standby.credential_epoch.current == 2 and standby.credential_epoch.active == 1
+            with pytest.raises(SyncAdmissionInvalid, match="sync_writer_epoch_unavailable"):
+                await verify_reserved_initial_writer_epoch(ctx, next_settings, standby)
+            await no_start()
+
+            await transition("rewrapping", 2, 1, 4)
+            next_current = await prepare_initial_sync_read(ctx, next_settings)
+            assert (
+                next_current.credential_epoch.current == next_current.credential_epoch.active == 2
+            )
+            with pytest.raises(SyncAdmissionInvalid, match="sync_writer_epoch_unavailable"):
+                await verify_reserved_initial_writer_epoch(ctx, next_settings, next_current)
+            await no_start()
+            return
         read = await read_initial_sync_source(ctx, settings, worker, prepared)
         expected = ((1, Decimal("12.99")), (2, Decimal("22.99")))
         if mode == "incremental":

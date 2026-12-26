@@ -241,6 +241,28 @@ async def _observations(conn: Any, timeout: float) -> tuple[ExclusiveLockObserva
     )
 
 
+@dataclass(frozen=True, repr=False)
+class _BoundControlIdentity:
+    """Process-local identity from the exact trusted native-owner adapter."""
+
+    owner_token: object = field(repr=False)
+    guard_token: object = field(repr=False)
+    attempt_id: UUID
+    key: RawLakeWriterKey
+    lease: RawSyncLease = field(repr=False)
+
+
+@dataclass(frozen=True, repr=False)
+class _BoundControlCleanupFacts:
+    """Produced only at the actual successful physical-close boundary."""
+
+    binding: _BoundControlIdentity = field(repr=False)
+    session: PhysicalLockSession
+    peer: _DatabasePeer
+    tag: AdvisoryBigintTag
+    clean_unlock: bool
+
+
 class DedicatedRawWriterLock:
     """Private one-use reserved control session, not a native admission token."""
 
@@ -264,6 +286,9 @@ class DedicatedRawWriterLock:
         self._invalid = False
         self._quarantined = False
         self._operation = asyncio.Lock()
+        self._guard_token = object()
+        self._owner_binding: _BoundControlIdentity | None = None
+        self._cleanup_facts: _BoundControlCleanupFacts | None = None
         self.lost = asyncio.Event()
 
     def _check_connection(self) -> None:
@@ -356,8 +381,36 @@ class DedicatedRawWriterLock:
                 self.lost.set()
                 raise LakeWriteLockLost() from None
 
+    async def _bind_owner(self, binding: _BoundControlIdentity) -> None:
+        """One-use binding before C native ownership, after actual journal lock."""
+        async with self._operation:
+            if (
+                type(binding) is not _BoundControlIdentity
+                or self._owner_binding is not None
+                or self._cleanup_facts is not None
+                or self._closed
+                or self._quarantined
+                or binding.guard_token is not self._guard_token
+                or binding.key != self._key
+                or binding.lease is not self._lease
+                or not isinstance(binding.attempt_id, UUID)
+                or binding.attempt_id.int == 0
+            ):
+                raise LakeWriteLockUnavailable()
+            try:
+                await self._assert_current(_IO_TIMEOUT)
+            except asyncio.CancelledError:
+                self._invalid = True
+                self.lost.set()
+                raise
+            except Exception:
+                self._invalid = True
+                self.lost.set()
+                raise LakeWriteLockLost() from None
+            self._owner_binding = binding
+
     async def _close_and_verify(self) -> None:
-        # The caller uses this only before any native ownership is possible.
+        # Unused control or the trusted bound adapter after actual C receipt.
         # Await physical close, then actual old-session absence on a spare
         # authenticated same pool connection, not just a detached proxy.
         failed = False
@@ -419,28 +472,74 @@ class DedicatedRawWriterLock:
                         raise LakeWriteLockCleanupUnconfirmed()
         except BaseException:
             raise LakeWriteLockCleanupUnconfirmed() from None
+        # Capture facts only from this very actual close. A stale closed
+        # flag, external bool or already-returned proxy cannot mint them.
+        binding = self._owner_binding
+        facts = None
+        if binding is not None:
+            if self._session is None or self._peer is None or self._tag is None:
+                raise LakeWriteLockCleanupUnconfirmed()
+            facts = _BoundControlCleanupFacts(
+                binding, self._session, self._peer, self._tag, not failed
+            )
         self._closed = True
         _SLOT.release()
+        self._cleanup_facts = facts
         if failed:
             # Actual close is confirmed; unsuccessful unlock is still not a
             # successful operation or valid publication.
             raise LakeWriteLockLost()
 
+    async def _close_current_operation(self) -> None:
+        if self._quarantined:
+            raise LakeWriteLockCleanupUnconfirmed()
+        try:
+            _, cancelled = await _settled(self._close_and_verify())
+        except LakeWriteLockCleanupUnconfirmed:
+            self._quarantined = True
+            _QUARANTINE.append(self)
+            raise
+        if cancelled:
+            raise asyncio.CancelledError()
+
     async def close_unused(self) -> None:
-        """Close unused reserved component. Native ownership is not implemented."""
+        """Only a reserved control component with no bound native owner."""
         async with self._operation:
+            if self._owner_binding is not None:
+                raise LakeWriteLockUnavailable()
             if self._closed:
                 return
-            if self._quarantined:
-                raise LakeWriteLockCleanupUnconfirmed()
-            try:
-                _, cancelled = await _settled(self._close_and_verify())
-            except LakeWriteLockCleanupUnconfirmed:
-                self._quarantined = True
-                _QUARANTINE.append(self)
-                raise
-            if cancelled:
-                raise asyncio.CancelledError()
+            await self._close_current_operation()
+
+    async def _close_bound_after_native(self, binding: _BoundControlIdentity) -> None:
+        """Private adapter only, after verifying the actual matching C receipt."""
+        async with self._operation:
+            if (
+                self._owner_binding is not binding
+                or binding.guard_token is not self._guard_token
+                or binding.lease is not self._lease
+                or self._closed
+            ):
+                raise LakeWriteLockUnavailable()
+            await self._close_current_operation()
+
+    def _consume_cleanup_facts(self, binding: _BoundControlIdentity) -> _BoundControlCleanupFacts:
+        """One-time consume exact facts, never infer proof from self._closed."""
+        facts = self._cleanup_facts
+        if (
+            facts is None
+            or facts.binding is not binding
+            or self._owner_binding is not binding
+            or binding.guard_token is not self._guard_token
+            or binding.lease is not self._lease
+            or facts.session != self._session
+            or facts.peer != self._peer
+            or facts.tag != self._tag
+            or self._quarantined
+        ):
+            raise LakeWriteLockCleanupUnconfirmed()
+        self._cleanup_facts = None
+        return facts
 
 
 async def acquire_reserved_raw_sync_lock(

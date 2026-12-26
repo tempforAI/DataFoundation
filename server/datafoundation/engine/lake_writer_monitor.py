@@ -15,12 +15,15 @@ import time
 
 import duckdb
 
+from datafoundation.pipeline.sync_owned_guard import ReservedWriterAuthority
 from datafoundation.store.lake_write_session import DedicatedRawWriterLock
 
 from .lake_sync_initial import InitialFullWitness
 from .lake_writer_lifecycle import InitialWriterUnconfirmed, ReservedInitialWriterLifecycle
 
 _POLL_SECONDS = 0.1
+_AUTHORITY_INTERVAL_SECONDS = 1.0
+_AUTHORITY_TIMEOUT_SECONDS = 3.0
 
 
 async def _join_actual[T](task: asyncio.Task[T]) -> bool:
@@ -36,20 +39,36 @@ async def _join_actual[T](task: asyncio.Task[T]) -> bool:
     return cancelled
 
 
+async def _current_authority(authority: ReservedWriterAuthority, deadline: float) -> None:
+    remaining = min(_AUTHORITY_TIMEOUT_SECONDS, deadline - time.monotonic())
+    if remaining <= 0:
+        raise InitialWriterUnconfirmed()
+    async with asyncio.timeout(remaining):
+        await authority.verify()
+
+
 async def _monitor_actual(
     owner: ReservedInitialWriterLifecycle,
     lock: DedicatedRawWriterLock,
     stop: asyncio.Event,
     deadline: float,
+    native_cancel: threading.Event,
+    authority: ReservedWriterAuthority | None = None,
 ) -> None:
     lease = owner._started.plan.lease
+    next_authority = time.monotonic()
     while not stop.is_set():
-        if lease.lease_lost.is_set() or time.monotonic() >= deadline:
+        if native_cancel.is_set() or lease.lease_lost.is_set() or time.monotonic() >= deadline:
             raise InitialWriterUnconfirmed()
         # Actual same physical lock session, no reacquisition. This private
         # query actor is the only concurrent user of that control connection.
         await lock.assert_current()
-        if lease.lease_lost.is_set() or time.monotonic() >= deadline:
+        if authority is not None and time.monotonic() >= next_authority:
+            # The spare metadata lane may be contended. Bound its real
+            # acquisition/queries, fail closed and never hold over native I/O.
+            await _current_authority(authority, deadline)
+            next_authority = time.monotonic() + _AUTHORITY_INTERVAL_SECONDS
+        if native_cancel.is_set() or lease.lease_lost.is_set() or time.monotonic() >= deadline:
             raise InitialWriterUnconfirmed()
         try:
             async with asyncio.timeout(_POLL_SECONDS):
@@ -64,10 +83,12 @@ async def _await_owned_initial_writer(
     connection: duckdb.DuckDBPyConnection,
     native: asyncio.Task[InitialFullWitness],
     native_cancel: threading.Event,
+    *,
+    authority: ReservedWriterAuthority | None = None,
 ) -> InitialFullWitness:
     """Observe an actual fixed owned thread; interrupt and join on any loss.
 
-    This is source-only and not called by a runtime. The future concrete
+    This is not registered with a runtime. The reserved concrete
     native owner must create native via await_owned_thread around the fixed
     writer with cooperative checks, invoke owner._before_invocation first,
     and hold C's actual context until this method has returned/raised.
@@ -84,6 +105,15 @@ async def _await_owned_initial_writer(
         or not owner._invoked
         or owner._mount_close is not None
         or owner._interrupted
+        or (
+            authority is not None
+            and (
+                type(authority) is not ReservedWriterAuthority
+                or authority.started is not owner._started.started
+                or authority.ctx.db is not lock._db
+                or authority.ctx.lease_lost is not owner._started.plan.lease.lease_lost
+            )
+        )
     ):
         # Invalid internal API use must not permit a C-context exit while a
         # handed-off trusted native Task still runs. Do not interrupt an
@@ -96,7 +126,15 @@ async def _await_owned_initial_writer(
         await _join_actual(native)
         raise InitialWriterUnconfirmed()
     stop = asyncio.Event()
-    monitor = asyncio.create_task(_monitor_actual(owner, lock, stop, time.monotonic() + timeout))
+    deadline = time.monotonic() + timeout
+    if authority is None:
+        # Preserve the earlier reserved primitive-only test path. The real
+        # owned coordinator always supplies its exact actual authority.
+        monitor = asyncio.create_task(_monitor_actual(owner, lock, stop, deadline, native_cancel))
+    else:
+        monitor = asyncio.create_task(
+            _monitor_actual(owner, lock, stop, deadline, native_cancel, authority)
+        )
     interrupt: asyncio.Task[None] | None = None
     cancelled = False
     interrupted = False
@@ -113,6 +151,10 @@ async def _await_owned_initial_writer(
 
     try:
         try:
+            # The same trusted Event may already have been set by the owner
+            # before the monitor runs. This must not authorize a late result.
+            if native_cancel.is_set():
+                signal_interrupt()
             done, _ = await asyncio.wait({native, monitor}, return_when=asyncio.FIRST_COMPLETED)
             if monitor in done:
                 # Monitor only returns normally after stop; an early exit or
@@ -149,6 +191,11 @@ async def _await_owned_initial_writer(
                 raise asyncio.CancelledError()
             raise InitialWriterUnconfirmed() from None
         result = native.result()
+        # Even if native completed before the monitor observed the same
+        # private Event (including after actual COMMIT), record interruption
+        # while retaining the actual returned witness for reconciliation.
+        if native_cancel.is_set():
+            signal_interrupt()
         # A late genuine witness can aid reconciliation but is not authorized
         # output or proof of physical native closure.
         owner._observe_native_witness(result)
@@ -158,7 +205,19 @@ async def _await_owned_initial_writer(
             raise InitialWriterUnconfirmed()
         try:
             # Monitor has actually finished; no concurrent control query.
+            # The same native Event still fences authorized return across the
+            # final real guard check. Do not turn a late witness into rollback.
+            if native_cancel.is_set():
+                raise InitialWriterUnconfirmed()
             await lock.assert_current()
+            if authority is not None:
+                await _current_authority(authority, deadline)
+            if (
+                native_cancel.is_set()
+                or owner._started.plan.lease.lease_lost.is_set()
+                or time.monotonic() >= deadline
+            ):
+                raise InitialWriterUnconfirmed()
         except asyncio.CancelledError:
             owner._observe_interrupt_or_failure()
             raise

@@ -10,6 +10,7 @@ An uncertain or unpublished table is never automatically adopted or deleted.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from threading import Event
 from uuid import UUID
 
 import duckdb
@@ -63,11 +64,18 @@ def _absent(con: duckdb.DuckDBPyConnection, name: str) -> None:
             raise LakeAppendInvalid()
 
 
+def _check_cancel(cancel: Event | None) -> None:
+    # Only a private, trusted owner may supply this cooperative signal.
+    if cancel is not None and (type(cancel) is not Event or cancel.is_set()):
+        raise LakeAppendInvalid()
+
+
 def _insert(
     con: duckdb.DuckDBPyConnection,
     definition: SyncDefinition,
     rows: tuple[tuple[object, ...], ...],
     run_id: UUID,
+    cancel: Event | None,
 ) -> None:
     names = ", ".join(_ident(c.target) for c in definition.columns)
     params = ", ".join(f"CAST(? AS {_type(c.engine_type)})" for c in definition.columns)
@@ -78,11 +86,13 @@ def _insert(
     shape = f"({params}, CURRENT_TIMESTAMP, CAST(? AS UUID))"
     size = min(256, max(1, 4096 // (len(definition.columns) + 1)))
     for start in range(0, len(rows), size):
+        _check_cancel(cancel)
         group = rows[start : start + size]
         con.execute(
             prefix + ",".join(shape for _ in group),
             [value for row in group for value in (*row, run_id)],
         )
+        _check_cancel(cancel)
 
 
 def create_initial_full(
@@ -94,14 +104,19 @@ def create_initial_full(
     sync_id: UUID,
     run_id: UUID,
     eof: bool,
+    cancel: Event | None = None,
 ) -> InitialFullWitness:
     """Return actual original native identity and observed committed snapshot.
 
     The initial snapshot includes the table's creation, even for zero rows.
     A normal subsequent full-run witness must not be inferred from this
     differently identified creation snapshot. No existing same-name relation
-    is ever rebound, replaced, truncated or reclaimed.
+    is ever rebound, replaced, truncated or reclaimed. The optional private
+    signal stops before commit at bounded cooperative points. Once COMMIT
+    is attempted, do not infer rollback from cancellation: retain actual
+    witness verification or report an uncertain native effect.
     """
+    _check_cancel(cancel)
     _locked_worker(con)
     _id(dataset_id)
     _id(sync_id)
@@ -127,6 +142,7 @@ def create_initial_full(
     )
     total = 0
     for row in rows:
+        _check_cancel(cancel)
         if type(row) is not tuple or len(row) != len(definition.columns):
             raise LakeAppendInvalid()
         total += sum(
@@ -138,11 +154,22 @@ def create_initial_full(
 
     # The actual raw namespace must already exist. Creation only, no IF NOT EXISTS.
     message = f"sync-init:{sync_id}"
-    _absent(con, definition.target_name)
+    try:
+        _absent(con, definition.target_name)
+    except BaseException:
+        # No native mutation or transaction was attempted.
+        raise LakeAppendInvalid() from None
     commit = FullCommit(run_id, dataset_id, definition.digest(), 0, len(rows))
-    con.execute("BEGIN")
+    _check_cancel(cancel)
+    try:
+        con.execute("BEGIN")
+    except BaseException:
+        # An interrupted BEGIN need not have returned its actual state.
+        # Only the real owning connection's subsequent close proves cleanup.
+        raise LakeAppendUncertain() from None
     started = False
     try:
+        _check_cancel(cancel)
         _absent(con, definition.target_name)
         if (
             con.execute(
@@ -152,17 +179,22 @@ def create_initial_full(
             is not None
         ):
             raise LakeAppendInvalid()
+        _check_cancel(cancel)
         con.execute(
             f'CREATE TABLE lake.raw.{name} ({definitions}, "_df_loaded_at" TIMESTAMPTZ, '  # noqa: S608
             '"_df_run_id" UUID)'
         )
-        _insert(con, definition, rows, run_id)
+        _check_cancel(cancel)
+        _insert(con, definition, rows, run_id, cancel)
+        _check_cancel(cancel)
         if con.execute(f"SELECT count(*) FROM lake.raw.{name}").fetchone() != (len(rows),):  # noqa: S608
             raise LakeAppendInvalid()
+        _check_cancel(cancel)
         con.execute(
             "CALL lake.set_commit_message(?, ?, extra_info => ?)",
             ["datafoundation", message, commit.payload()],
         )
+        _check_cancel(cancel)
         started = True
         con.execute("COMMIT")
         last = con.execute("FROM lake.last_committed_snapshot()").fetchone()
