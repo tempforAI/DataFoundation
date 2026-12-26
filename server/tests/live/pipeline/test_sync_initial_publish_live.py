@@ -11,7 +11,7 @@ import asyncio
 import ipaddress
 import json
 import os
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -66,6 +66,11 @@ from datafoundation.store.sealing import CANARY_PLAINTEXT, platform_aad, seal
 from datafoundation.tenancy.principal import resolve_session
 from tests.live.connect.test_postgres_probe import target as target
 from tests.live.engine.test_lake_native_mount import _spec
+from tests.live.pipeline.sync_existing_full_cases import (
+    exercise_existing_held_prior,
+    exercise_existing_prior_observation,
+    exercise_existing_source_eof,
+)
 from tests.live.store.test_lake_provision_live import _drop_roles, _logging_policy
 from tests.support.env import base_env, random_key
 from tests.support.metadb import MetaDb, run
@@ -80,6 +85,9 @@ pytestmark = [pytest.mark.live, pytest.mark.security]
     [
         "success",
         "existing_full_admission",
+        "existing_full_source_eof",
+        "existing_full_prior_observation",
+        "existing_full_held_prior",
         "terminal_lease_expired",
         "finite_quota",
         "directory_nonunique",
@@ -441,7 +449,13 @@ def test_actual_reserved_initial_publication(
         elif publish_case == "commit_response_lost":
             monkeypatch.setattr(ctx, "tenant", lose_metadata_response)
         result = None
-        if publish_case in {"success", "existing_full_admission"}:
+        if publish_case in {
+            "success",
+            "existing_full_admission",
+            "existing_full_source_eof",
+            "existing_full_prior_observation",
+            "existing_full_held_prior",
+        }:
             result = await publish_reserved_owned_initial(ctx, settings, carrier)
             assert result.target_id == started.target_dataset_id
             assert result.snapshot_id == witness.snapshot_id and result.rows == 2
@@ -790,7 +804,12 @@ def test_actual_reserved_initial_publication(
                 assert observed.file_bytes == receipt["file_bytes"]
                 assert observed.snapshot_time == receipt["snapshot_time"]
 
-        if publish_case == "existing_full_admission":
+        if publish_case in {
+            "existing_full_admission",
+            "existing_full_source_eof",
+            "existing_full_prior_observation",
+            "existing_full_held_prior",
+        }:
             # This is an actual distinct subsequent manual queue attempt after
             # an actual first metadata COMMIT and actual immutable receipt.
             # No source I/O, native writer, new journal or publication occurs.
@@ -837,6 +856,36 @@ def test_actual_reserved_initial_publication(
             assert current.history.historical_policy_version == receipt["policy_version"]
             assert current.owner.policy_version != read.admission.owner.policy_version
             await verify_existing_full_admission(next_ctx, settings, current)
+            if publish_case == "existing_full_source_eof":
+                live_dsn = cast(Callable[[str], str], request.getfixturevalue("live_dsn"))
+                await exercise_existing_source_eof(
+                    next_ctx,
+                    settings,
+                    worker,
+                    tmp_path,
+                    current,
+                    witness,
+                    live_dsn("pg16"),
+                    config.database,
+                    config.username,
+                )
+                return
+            if publish_case == "existing_full_prior_observation":
+                await exercise_existing_prior_observation(
+                    next_ctx,
+                    settings,
+                    worker,
+                    tmp_path,
+                    current,
+                    witness,
+                    migrated_db.app_dsn,
+                )
+                return
+            if publish_case == "existing_full_held_prior":
+                await exercise_existing_held_prior(
+                    next_ctx, settings, worker, tmp_path, current, witness, migrated_db.app_dsn
+                )
+                return
             # Real current policy revision is separate from the immutable
             # historical receipt. Re-verification rejects the stale admission.
             async with db.in_tenant(tenant) as tx:
