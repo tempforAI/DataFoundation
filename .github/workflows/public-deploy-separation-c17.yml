@@ -1,0 +1,109 @@
+name: Check public warehouse deployment separation without running services
+'on':
+  push:
+    branches: ['codex/public-deploy-separation-c17-19c6358']
+    paths: ['.github/workflows/public-deploy-separation-c17.yml']
+permissions:
+  contents: read
+jobs:
+  public-compose:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      BASE: '19c6358c26bcf6b9bf86c73cec8bf5e1039daeab'
+      BASE_TREE: 'f43fe39a41147eb06333fdde95a94369a406ab18'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out the public warehouse only
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify unchanged source, examples and original deployment rules
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import os,subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          def blobs(ref):
+              result={}
+              for entry in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if entry:
+                      meta,path=entry.split(b"\t",1); mode,typ,sha,size=meta.decode().split()
+                      assert typ=="blob" and mode in {"100644","100755"}
+                      result[path.decode()]=(mode,sha,int(size))
+              return result
+          base,head=os.environ["BASE"],os.environ["GITHUB_SHA"]
+          assert git("rev-parse","HEAD").decode().strip()==head
+          assert git("rev-parse",base+"^{tree}").decode().strip()==os.environ["BASE_TREE"]
+          assert git("show","-s","--format=%P",head).decode().strip().split()==[base]
+          before,after=blobs(base),blobs(head)
+          own=".github/workflows/public-deploy-separation-c17.yml"
+          assert len(before)==1337 and len(after)==1338 and set(after)-set(before)=={own}
+          assert all(after.get(path)==entry for path,entry in before.items())
+          assert after[own][0]=="100644"
+          expected={"deploy/.env.example":"4cd86774ad6648bb25b7e396d5cf325dec0c1aa9","deploy/Dockerfile":"1d6e289968bfe82df3a28aca8cd9f11b9c87ac12","deploy/docker-compose.datadisk.yml":"9f37ceff984fd7063082bf21904bc9d7686f821f","deploy/docker-compose.https.yml":"d4c2ef94e3e06318ab7dd59d405cbb63b9463185","deploy/docker-compose.logship.yml":"23ff91c941aa5d0953a28c43ee1f48d51c575865","deploy/docker-compose.test-deps.yml":"104a71cf83914169d9f401ae27a2e97dff4c9d1a","deploy/docker-compose.yml":"536cce143bdae9363ca4ca514424156e73054638","scripts/check_deploy_separation.py":"a3e50a064df2ffb32c1fd038ff3423f01d1e7209","scripts/license-exceptions.json":"e68ca7dc1ce9562a3b893e83f9fdd67f586c841f","scripts/separation-allow.json":"bd5e03eb720617a940193831df6e20a95f87afa3"}
+          for path,sha in expected.items():
+              assert before[path][1]==sha and git("hash-object","--",path).decode().strip()==sha
+          print("All 1337 existing tracked files unchanged. Original warehouse-side checker, examples and deployment manifests retained.")
+          PY
+      - name: Render only original formal and test combinations and check D1 through D7
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-public-compose-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"
+          mkdir -m 700 "$own"
+          touch "$own/.created-by-this-job"
+          mkdir -m 700 "$own/home" "$own/tmp" "$own/docker"
+          clean=(env -i "PATH=$PATH" "HOME=$own/home" "TMPDIR=$own/tmp" "DOCKER_CONFIG=$own/docker" "PYTHONDONTWRITEBYTECODE=1" "LC_ALL=C.UTF-8")
+          "${clean[@]}" docker compose version
+          # The original checker calls only "docker compose ... config --format json".
+          # It uses public .env.example values and separate hard-coded synthetic test placeholders.
+          "${clean[@]}" python3 scripts/check_deploy_separation.py --json >"$own/original.json" || { rc=$?; echo "Original public deployment check failed (exit $rc)."; if [ -s "$own/original.json" ]; then python3 -c 'import json,sys; x=json.load(open(sys.argv[1])); print("Observed rule IDs:", [f.get("rule") for f in x.get("violations",[])])' "$own/original.json"; fi; exit "$rc"; }
+          "${clean[@]}" python3 - "$own/original.json" <<'PY'
+          import json, re, runpy, sys
+          from pathlib import Path
+          evidence=json.loads(Path(sys.argv[1]).read_text())
+          assert evidence["violations"]==[]
+          assert not any("D8" in n for n in evidence["notes"])
+          source=runpy.run_path("scripts/check_deploy_separation.py")
+          root=Path.cwd(); combinations=source["formal_combinations"](root)
+          assert combinations==[
+              ["deploy/docker-compose.yml"],
+              ["deploy/docker-compose.yml","deploy/docker-compose.datadisk.yml"],
+              ["deploy/docker-compose.yml","deploy/docker-compose.https.yml"],
+              ["deploy/docker-compose.yml","deploy/docker-compose.logship.yml"]]
+          cfg=source["placeholder_env"](root/"deploy"/".env.example")
+          cfg["COMPOSE_PROFILES"]="pg,worker,tools"
+          for manifest in combinations:
+              # Only count services in the same original offline config render; do not print the manifest or values.
+              count=len(source["render"](root,manifest,cfg).get("services",{}))
+              assert count>0
+              print("Formal combination:", " + ".join(manifest), "; rendered services:",count)
+          test_note=next(n for n in evidence["notes"] if n.startswith("测试组合 "))
+          test_services=re.search(r":(\d+) 个服务",test_note)
+          files_note=next(n for n in evidence["notes"] if n.startswith("D7 Dockerfile "))
+          files=re.search(r"Dockerfile (\d+) 个",files_note)
+          assert test_services and int(test_services[1])>0 and files and int(files[1])>0
+          print("Original public D1-D7: zero findings; formal combinations:",len(combinations),
+                "test combination services:",test_services[1],"reviewed Dockerfiles:",files[1])
+          print("No private checkout, D8, image download, container startup or runtime claim.")
+          PY
+      - name: Clean only this job's placeholders and confirm unchanged checkout
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-public-compose-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [ -f "$own/.created-by-this-job" ]; then
+            test -d "$own" && test ! -L "$own"
+            rm -rf -- "$own"
+          fi
+          test ! -e "$own"
+          git diff --exit-code
+          git diff --cached --exit-code
+          test -z "$(git ls-files --others --exclude-standard)"
