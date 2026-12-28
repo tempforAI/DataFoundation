@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from decimal import Decimal
 
 from pydantic import ValidationError
 from sqlglot import exp
@@ -153,7 +154,7 @@ def compile_simple(
         raise DocInvalid("semantic_source_drift")
     if time_col.engine_type != "DATE":
         raise DocInvalid("metric_type_unsupported")
-    # Restricted first compiler subset; no unproved quantile/median execution.
+    # Direct-column aggregates still require the checks above and the existing gateway below.
     col = exp.column(source_col.name, quoted=True) if source_col is not None else exp.Star()
     agg: exp.Expression
     if measure.agg == "count":
@@ -168,6 +169,11 @@ def compile_simple(
         agg = exp.Min(this=col)
     elif measure.agg == "max" and source_col is not None:
         agg = exp.Max(this=col)
+    elif measure.agg == "median" and source_col is not None:
+        agg = exp.Median(this=col)
+    elif measure.agg == "percentile" and source_col is not None and measure.percentile is not None:
+        probability = format(Decimal(str(measure.percentile)).scaleb(-2), "f")
+        agg = exp.PercentileCont(this=col, expression=exp.Literal.number(probability))
     else:
         raise DocInvalid("metric_type_unsupported")
     output_names = []
