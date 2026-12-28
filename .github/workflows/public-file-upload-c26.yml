@@ -1,0 +1,126 @@
+name: Verify the current file source upload and acceptance handoff
+'on':
+  push:
+    branches: ['codex/public-file-upload-c26-6e5e5a6']
+permissions:
+  contents: read
+jobs:
+  web:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Check out the candidate and its public parents
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - name: Verify the exact public starting tree and the upload-only change
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import os,subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          def entries(ref):
+              result={}
+              for row in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if row:
+                      meta,path=row.split(b"\t",1); mode,kind,sha,size=meta.decode().split()
+                      assert kind=="blob" and mode in {"100644","100755"}
+                      result[path.decode()]=(mode,sha,int(size))
+              return result
+          base="6e5e5a65f5dad4f8e0a8a709263ae145874c88f2"; head=os.environ["GITHUB_SHA"]
+          flow=".github/workflows/public-file-upload-c26.yml"; test="web/src/features/sources/SourceDetail.upload.test.tsx"; page="web/src/features/sources/SourceDetail.tsx"; helper="web/src/features/sources/SourceFileUpload.tsx"
+          assert git("rev-parse","HEAD").decode().strip()==head and git("rev-parse",base+"^{tree}").decode().strip()=="d012182608f63da4eb88fbdb254aed1a2eaa1af3"
+          old=entries(base); assert len(old)==1362 and page in old and not {test,flow}&set(old)
+          assert not helper or helper not in old
+          fixed={"web/src/features/sources/SourceDetail.tsx":["100644","cb98a704ee260e3c2c05aa47417cb8bda26d1b4c",6238],"web/src/features/sources/SourceMutations.tsx":["100644","3cd16d088bc00503a5f36b02c51e6f8a8e075a98",7426],"web/src/features/sources/SourceDetail.test.tsx":["100644","d2e56a693e1f548d929f3953b76384915f65f0d8",2610],"web/src/features/sources/FileVersion.test.tsx":["100644","ed8c327d26ad599561b0582408771442a94c84ad",4013],"web/src/features/sources/FileVersion.metadata.test.tsx":["100644","2d6dc64380313c77ba8f8e6f590d54bf750ff718",5921],"web/src/features/sources/FileVersion.tsx":["100644","3ac6e92816531d876b31bf6cb477548688f31256",22534],"web/src/shared/useRequest.ts":["100644","ebd62f391146f27ba41bd1b5f6650130c4da6964",1121],"web/src/api/client.ts":["100644","82ba5441f056ef18ea227c740737714feb1da9b0",6903],"web/src/app/App.tsx":["100644","5ce9e1a11643ec806b1a49caf494534b12feda87",3283],"web/src/app/router.tsx":["100644","89adc7413e48a2f0badd85eccbe7b91eadbc17a3",6404],"web/src/app/session.tsx":["100644","28dd71b760178ef9951b17e53f5225a5ae9e8252",7378],"web/package-lock.json":["100644","0f653ffe0b91994b6090f4a6482cf3ad01eeb583",175214],"server/datafoundation/connect/files/routes.py":["100644","77bfa598e6fec1d74206017c5de3519210c93c60",9824],"server/datafoundation/connect/files/service.py":["100644","66a67cefcf47d0879aa079c68cee2467c367efb6",15089]}
+          assert all(old[p]==tuple(value) for p,value in fixed.items())
+          products={"web/src/features/sources/SourceDetail.tsx":["100644","ec172f09a6992bb41096ea3724621542e4d74d7d",5000],"web/src/features/sources/SourceFileUpload.tsx":["100644","fdc58e094446c001104fb88ab93b85b415ff027c",6596]}
+          assert set(products)==({page,helper} if helper else {page})
+          history=git("rev-list","--first-parent",base+".."+head).decode().splitlines()
+          assert len(history) in (1,2) and history[0]==head
+          for i,ref in enumerate(history):
+              parent=git("show","-s","--format=%P",ref).decode().split(); assert parent==[history[i+1] if i+1<len(history) else base]
+              now=entries(ref); baseline=parent==[base]
+              allowed=set(old)|{test,flow}|({helper} if helper and not baseline else set())
+              assert set(now)==allowed and now[flow][0]=="100644" and now[test]==tuple(["100644","7cb2eff7eff410b9477399b79738f4cb1159329d",23487])
+              assert all(now[p]==v for p,v in old.items() if p!=page or baseline)
+              if not baseline:
+                  assert all(now[p]==tuple(v) for p,v in products.items())
+                  before=entries(parent[0]); assert now[flow]==before[flow] and now[test]==before[test]
+          print("Frozen public C25:",len(old),"files; current tree:",len(entries(head)),"; no changes to the upload API, original permissions or lock.")
+          PY
+      - name: Set up the established Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install the unchanged locked frontend dependencies
+        id: install
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck the application and tests
+        working-directory: web
+        run: npm run typecheck
+      - name: Lint the application and check the original architecture boundaries
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run lint
+      - name: Build the normal frontend without deploying
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run build
+      - name: Exercise the normal file-source upload route using only synthetic files and API responses
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          set -u
+          failed=0
+          run_group() {
+            group="$1"; shift
+            timeout 240s npm test -- "$@" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/df-c26-$group.json" || failed=1
+          }
+          run_group handoff src/features/sources/SourceDetail.upload.test.tsx
+          run_group previous src/features/sources/SourceDetail.test.tsx src/features/sources/FileVersion.test.tsx src/features/sources/FileVersion.metadata.test.tsx
+          exit "$failed"
+      - name: Check every selected test name and actual result without turning skips into passes
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const expected={"src/features/sources/SourceDetail.upload.test.tsx":["keeps B and its newly chosen file after leaving A through the real source list while A awaits a receipt","submits one original multipart request and enters the actual uploaded file route only after a valid UUID pair","starts only one multipart request for a double click and does not resend while awaiting the same receipt","clears a selected file on a same-component source parameter change instead of uploading it for B","does not let a late A receipt navigate or clear B when only the route parameter changes","discards a late upload receipt after the current user changes without transferring the selected file","discards a late upload receipt after the current tenant changes without transferring the selected file","retains the normal draft-source XLSX multipart path with the same empty options object","does not guess a destination or retry after a successful response with missing job","does not guess a destination or retry after a successful response with invalid job","does not guess a destination or retry after a successful response with invalid version","requires manual task verification rather than claiming rejection after network uncertainty","requires manual task verification rather than claiming rejection after post-commit forbidden","requires manual task verification rather than claiming rejection after post-commit not found","allows a fresh manual choice only after the specifically known pre-submission file-too-large refusal","keeps existing worker, tier, identity and effective source-management preconditions before any upload","requires a new explicit file choice after upload eligibility becomes unavailable and then returns"],"src/features/sources/SourceDetail.test.tsx":["shows distinct lifecycle, connectivity and discovery, but no write controls to discover-only user","only exposes real write controls after effective server manage is present"],"src/features/sources/FileVersion.test.tsx":["shows returned logical types and keeps legacy file preview metadata without guessing precision"],"src/features/sources/FileVersion.metadata.test.tsx":["shows the returned CSV encoding and sheet dimensions on the file-version route without landing","shows XLSX sheet dimensions including zero columns and retains the hidden-sheet label","does not invent CSV encoding or column totals when metadata was not returned"]};
+          const seen=new Set(),issues=[];let passed=0,failed=0,notRun=0;
+          for(const group of ['handoff','previous']){
+            const report=path.join(process.env.RUNNER_TEMP,'df-c26-'+group+'.json');
+            if(!fs.existsSync(report)){issues.push(group+': missing result');continue;}
+            const result=JSON.parse(fs.readFileSync(report,'utf8'));if(!result.success)issues.push(group+': suite failed');
+            for(const file of result.testResults){
+              const name=path.relative(process.cwd(),file.name);assert.ok(Object.hasOwn(expected,name)&&!seen.has(name));seen.add(name);
+              const titles=[];let fp=0,ff=0,fu=0;
+              for(const a of file.assertionResults){
+                titles.push(a.title);
+                if(a.status==='passed'){fp++;passed++;}else if(a.status==='failed'){ff++;failed++;issues.push(name+': '+a.title);}
+                else{fu++;notRun++;issues.push(name+': '+a.status+': '+a.title);}
+              }
+              console.log(name,JSON.stringify({passed:fp,failed:ff,notRun:fu}));
+              assert.deepEqual(titles.sort(),[...expected[name]].sort(),name+': complete case names');
+            }
+          }
+          console.log(JSON.stringify({files:seen.size,passed,failed,notRun,issues}));
+          assert.equal(seen.size,4);assert.equal(passed,23);assert.equal(failed,0);assert.equal(notRun,0);assert.deepEqual(issues,[]);
+          JS
+      - name: Recheck the original lock and all tracked code
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object web/package-lock.json)" = "0f653ffe0b91994b6090f4a6482cf3ad01eeb583"
+          git diff --exit-code
+          git diff --cached --exit-code
