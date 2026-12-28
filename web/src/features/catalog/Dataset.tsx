@@ -17,6 +17,8 @@ type Column=components['schemas']['CatalogColumn'];
 type Stamp={if_updated_at:string;policy_version:number;source_config_version:number|null};
 type Approval={column:Column;basis:DatasetOut};
 type Edit={basis:DatasetOut;label:string;description:string;row_meaning:string};
+const SEMANTIC_LABELS:Record<string,string>={money:'金额',quantity:'数量',percent:'百分比',duration:'时长',time:'时间',level:'等级',category:'类别',person:'人员',org:'组织',place:'地点',code:'编码',name:'名称',phone:'手机号',email:'邮箱',id_card:'身份证号',bank:'银行卡号',text:'文本',file:'文件'};
+const MASK_LABELS:Record<string,string>={mask_phone:'手机号脱敏',mask_email:'邮箱脱敏',mask_id:'身份证号脱敏',mask_bank:'银行卡号脱敏',mask_name:'姓名脱敏',mask_address:'地址脱敏',mask_money_band:'金额区间',mask_year:'仅保留年份',mask_text:'文本脱敏',mask_null:'置空脱敏'};
 function registeredStamp(ds:DatasetOut):Stamp|null{
   if(typeof ds.policy_version!=='number'||ds.upstream_deleted||ds.schema_drift)return null;
   if(ds.kind==='federated'&&ds.origin==='table'&&typeof ds.source_config_version==='number')
@@ -81,12 +83,16 @@ export function Dataset():ReactElement{
       <DatasetRefresh key={ds.id} dataset={ds} manages={manages} onChanged={result.retry}/>
       <DatasetRetire key={'retire-'+ds.id} dataset={ds} feature={me.features.includes('df.dataset.manage')} disabled={busy||approval!==null||edit!==null} onRefresh={result.retry} onRetired={()=>{void navigate('/catalog',{replace:true});}}/>
       {me.features.includes('df.catalog.view')&&<DatasetLineage key={'lineage-'+ds.id} dataset={ds.id} sourceLink={me.features.includes('df.source.manage')}/>}
-      <Table<Column> size="small" rowKey="id" dataSource={ds.columns} pagination={{pageSize:20}}
+      <Typography.Title level={4}>字段（当前返回 {ds.columns.length} 列）</Typography.Title>
+      <Table<Column> size="small" rowKey="id" dataSource={ds.columns} pagination={{pageSize:20}} scroll={{x:'max-content'}}
         columns={[
           {title:'字段',dataIndex:'name',key:'name'},
+          {title:'中文名',key:'label',render:(_,c)=>c.label||'—'},
           {title:'说明',dataIndex:'description',key:'description'},
-          {title:'逻辑类型',dataIndex:'logical_type',key:'type'},
+          {title:'逻辑类型',key:'type',render:(_,c)=><Space>{c.logical_type}{c.logical_type==='unknown'&&<Tag color="orange">类型未识别</Tag>}</Space>},
+          {title:'业务类型',key:'semantic',render:(_,c)=>c.semantic_type===null?'—':Object.hasOwn(SEMANTIC_LABELS,c.semantic_type)?SEMANTIC_LABELS[c.semantic_type]:'其他业务类型'},
           {title:'敏感级',key:'sensitivity',render:(_,c)=><Space><SensitivityTag value={c.sensitivity}/>{c.my_rule==='mask'&&<Tag>脱敏</Tag>}{c.sensitivity_pending&&<Tag color="orange">待确认</Tag>}</Space>},
+          {title:'当前脱敏方式',key:'mask',render:(_,c)=>c.my_rule==='mask'?(c.mask_fn!==null&&Object.hasOwn(MASK_LABELS,c.mask_fn)?MASK_LABELS[c.mask_fn]:'已脱敏'):'—'},
           ...(canApprove?[{title:'操作',key:'action',render:(_:unknown,c:Column)=>c.sensitivity_pending?<Button size="small" onClick={()=>{setError(null);setApproval({column:c,basis:ds});}}>确认当前敏感级</Button>:null}]:[]),
         ]}/>
     </>}</Loading>
