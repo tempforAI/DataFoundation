@@ -1,0 +1,146 @@
+name: Public master sync history ordinary checks
+'on':
+  push:
+    branches:
+      - codex/public-master-sync-history-v1-8c67712
+    paths:
+      - .github/workflows/public-master-sync-history.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  SYNC_BASE: '8c677120aa74757a6e42afc565cb490b530836a2'
+  SYNC_BASE_TREE: '09402ec02d4c49816b76fb30bdbef6235ef84549'
+  SYNC_WORKFLOW: '.github/workflows/public-master-sync-history.yml'
+  SYNC_SOURCES: |
+    2cba8761a0a1f522f857a946b86139ef4c1cdbea web/src/features/masterSync/MasterSync.tsx
+    5de38a26e18dcffdf5b0a11aad66dd7ec6dd043c web/src/features/masterSync/MasterSyncHistory.test.tsx
+  SYNC_FIXED: |
+    0f653ffe0b91994b6090f4a6482cf3ad01eeb583 web/package-lock.json
+    8c5f0f840f91eac285d5eb8f7c3662f410354b74 web/package.json
+    58ec6ef3518356c7c916c33bbbfa898165678940 web/tsconfig.json
+    03a666686cb0335b8311edf1b53503b9c5c3dafa web/vite.config.ts
+    4ded14860402274adf58defb1a7c376a3cd49c7f web/eslint.config.js
+    af6d10662551785a785504d8b6de902035bdc898 web/scripts/arch-check.mjs
+    57c88ffd67f3791f60134ff6662070e00659eec3 web/src/api/schema.d.ts
+    e2ade31d6d7e852cc5ba38cb4b26512a78ae6147 web/src/api/openapi.json
+    82ba5441f056ef18ea227c740737714feb1da9b0 web/src/api/client.ts
+    ebd62f391146f27ba41bd1b5f6650130c4da6964 web/src/shared/useRequest.ts
+    115bdbf7025dd349d2ab47d56b8aa3305d89e9d1 web/src/shared/format.tsx
+    4235b9b39dc105c9114877679565d55341337ad1 web/src/shared/RequestState.tsx
+    d77c2987ddcf595d023fb43e34b45c223c0e284e web/src/features/masterSync/model.ts
+    f00befec6afd8b4e501896730ad4c1a0e00c9189 web/src/features/masterSync/MappingForm.tsx
+    f65788401c6fd53e1dc2582040c35542e11adb02 web/src/features/masterSync/MasterSync.test.tsx
+    b12950fbdd3e6374d9dc201ec4ea1bb0f543163d server/datafoundation/connect/master_sync/routes.py
+    be378173556fa07d4b604a6e45705e4dabf5fa2f server/datafoundation/connect/master_sync/planner.py
+    afd9ecabc19692c763483f50a91408b44da35c1c server/datafoundation/connect/master_sync/mapping.py
+    f98eebc43e28f6386469ec7507e254b25183125f server/datafoundation/connect/master_sync/repository.py
+    d4fbd8808540d74dfb15e92c4c8fc1d4265b809f server/datafoundation/connect/master_sync/coordinator.py
+    c81fe4927b6c1d74c54dbccbbede16e33e88a1f3 server/datafoundation/connect/master_sync/cron.py
+    8e5278349447c4848cd607207dcdf5b869f0c8c8 docs/06-连接器规范.md
+    f9f9ac17a93cb0be6554ea657d05010c9a6a1725 docs/12-数据基座接口契约.md
+    d8a8f942631603c3b97c7136a9a763822e0e9afa docs/13-前端页面规范.md
+    ede435d2c314a70c4811e42ac1ac3661529bd959 .github/workflows/public-integrated-cohort1.yml
+    2ddcbaa9b06843df924fbb92ec2cd0dfb7433142 .github/workflows/public-integrated-cohort2.yml
+    9e55abc5bd220f22895ed270647990d72054724f .github/workflows/public-integrated-cohort3.yml
+    a25cc6150a9aa64e7699d64fae1556f80f62189c .github/workflows/public-integrated-cohort4.yml
+jobs:
+  master-sync-history:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-master-sync-history-v1-8c67712'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out only this public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact public source and lock preimages
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$SYNC_BASE"
+          test "$(git rev-parse "$SYNC_BASE^{tree}")" = "$SYNC_BASE_TREE"
+          test "$(git rev-list --parents -n1 HEAD | awk '{print NF}')" -eq 2
+          expected="$( { printf '%s\n' "$SYNC_WORKFLOW"; printf '%s\n' "$SYNC_SOURCES" | awk 'NF == 2 { print $2 }'; } | LC_ALL=C sort)"
+          test "$(git diff --name-only --no-renames "$SYNC_BASE" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git -c core.quotepath=false ls-tree -r --name-only "$SYNC_BASE" | wc -l)" -eq 1291
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD | wc -l)" -eq 1293
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD -- .github/workflows | LC_ALL=C sort)" = "$(printf '%s\n' '.github/workflows/public-integrated-cohort1.yml' '.github/workflows/public-integrated-cohort2.yml' '.github/workflows/public-integrated-cohort3.yml' '.github/workflows/public-integrated-cohort4.yml' "$SYNC_WORKFLOW" | LC_ALL=C sort)"
+          test "$(git rev-parse "$SYNC_BASE:web/src/features/masterSync/MasterSync.tsx")" = 4a8792e8c6cf202ecc15bed4472ce0d8d8c8b1eb
+          test -z "$(git -c core.quotepath=false ls-tree "$SYNC_BASE" -- web/src/features/masterSync/MasterSyncHistory.test.tsx "$SYNC_WORKFLOW")"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$SYNC_SOURCES"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+            test "$(git rev-parse "$SYNC_BASE:$file")" = "$sha"
+          done <<< "$SYNC_FIXED"
+          git diff --quiet HEAD --
+          printf 'Verified public master sync history commit %s; one product path, one ordinary test and one workflow differ.\n' "$GITHUB_SHA"
+      - name: Set up pinned Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install locked public Web dependencies
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          npm ci --no-audit --no-fund
+      - name: Typecheck Web
+        working-directory: web
+        run: npm run typecheck
+      - name: Original ESLint check
+        working-directory: web
+        run: ./node_modules/.bin/eslint . --max-warnings 0
+      - name: Original static architecture check
+        working-directory: web
+        run: npm run arch-check
+      - name: Production build without deployment
+        working-directory: web
+        run: npm run build
+      - name: Run only two reviewed ordinary master sync history cases
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test -- src/features/masterSync/MasterSyncHistory.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/master-sync-history.json"
+          node --input-type=commonjs - "$RUNNER_TEMP/master-sync-history.json" <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const r = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          const expected = [
+            'shows all returned ordinary run counters and business time without recomputing them',
+            'keeps an unfinished run and older reconciliation history on their returned pages',
+          ];
+          assert.equal(r.success, true);
+          assert.equal(r.numTotalTests, 2);
+          assert.equal(r.numPassedTests, 2);
+          assert.equal(r.numFailedTests, 0);
+          assert.equal(r.numPendingTests, 0);
+          assert.equal(r.numTodoTests ?? 0, 0);
+          assert.equal(r.testResults.length, 1);
+          const f = r.testResults[0];
+          assert.equal(path.relative(process.cwd(), f.name), 'src/features/masterSync/MasterSyncHistory.test.tsx');
+          assert.equal(f.assertionResults.length, 2);
+          assert.ok(f.assertionResults.every(test => test.status === 'passed'));
+          assert.deepEqual(f.assertionResults.map(test => test.title).sort(), expected.slice().sort());
+          console.log('Master sync history ordinary selected: 2 passed, 0 failure, 0 selected skip; other Web tests not run.');
+          NODE
+      - name: Verify tracked source and locks did not change
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
