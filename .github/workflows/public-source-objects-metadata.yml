@@ -1,0 +1,146 @@
+name: Public source objects metadata ordinary checks
+'on':
+  push:
+    branches:
+      - codex/public-source-objects-metadata-v1-929ac0d
+    paths:
+      - .github/workflows/public-source-objects-metadata.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  SOURCE_OBJECTS_BASE: '929ac0d3990151ba6cfbc4e0846dc43083172980'
+  SOURCE_OBJECTS_BASE_TREE: 'd078e37e0a1cae63d9ca2aef1abef381b63b91ff'
+  SOURCE_OBJECTS_WORKFLOW: '.github/workflows/public-source-objects-metadata.yml'
+  SOURCE_OBJECTS_SOURCES: |
+    ac3b5a537560bd3edbfb17fee27150d54dba9b26 web/src/features/sources/SourceObjects.tsx
+    f6ea6b294d7c8f858e020518ac5fcf38bb5c71df web/src/features/sources/SourceObjectsMetadata.test.tsx
+  SOURCE_OBJECTS_FIXED: |
+    0f653ffe0b91994b6090f4a6482cf3ad01eeb583 web/package-lock.json
+    8c5f0f840f91eac285d5eb8f7c3662f410354b74 web/package.json
+    58ec6ef3518356c7c916c33bbbfa898165678940 web/tsconfig.json
+    03a666686cb0335b8311edf1b53503b9c5c3dafa web/vite.config.ts
+    4ded14860402274adf58defb1a7c376a3cd49c7f web/eslint.config.js
+    af6d10662551785a785504d8b6de902035bdc898 web/scripts/arch-check.mjs
+    57c88ffd67f3791f60134ff6662070e00659eec3 web/src/api/schema.d.ts
+    e2ade31d6d7e852cc5ba38cb4b26512a78ae6147 web/src/api/openapi.json
+    82ba5441f056ef18ea227c740737714feb1da9b0 web/src/api/client.ts
+    8543a3fa522cfda23155a4df37b827c2a1e7983b web/src/api/errors.ts
+    ebd62f391146f27ba41bd1b5f6650130c4da6964 web/src/shared/useRequest.ts
+    4235b9b39dc105c9114877679565d55341337ad1 web/src/shared/RequestState.tsx
+    28dd71b760178ef9951b17e53f5225a5ae9e8252 web/src/app/session.tsx
+    e306ba394cc3f174f4a45c43c47f596ec4e908ce web/src/features/sources/types.ts
+    cb98a704ee260e3c2c05aa47417cb8bda26d1b4c web/src/features/sources/SourceDetail.tsx
+    f79a4fba4aea0f76016fc11c5e1689cb61e9c99e web/src/features/sources/SourceObjects.test.tsx
+    7d3b9a4d9e3405e3b2f186811247c9d2353900a8 server/datafoundation/connect/source_object_routes.py
+    71ca98dea9e215d09e63a0d148023f64c8daf93e server/datafoundation/connect/source_objects.py
+    bf5918f4b109d4ee19f92d6e2478eab40971c141 server/datafoundation/connect/source_projection.py
+    f9f9ac17a93cb0be6554ea657d05010c9a6a1725 docs/12-数据基座接口契约.md
+    d8a8f942631603c3b97c7136a9a763822e0e9afa docs/13-前端页面规范.md
+    ede435d2c314a70c4811e42ac1ac3661529bd959 .github/workflows/public-integrated-cohort1.yml
+    2ddcbaa9b06843df924fbb92ec2cd0dfb7433142 .github/workflows/public-integrated-cohort2.yml
+    9e55abc5bd220f22895ed270647990d72054724f .github/workflows/public-integrated-cohort3.yml
+    a25cc6150a9aa64e7699d64fae1556f80f62189c .github/workflows/public-integrated-cohort4.yml
+    cd87bb2b2533b220b7a0c20c5ab75b81df5eaa08 .github/workflows/public-integrated-cohort5.yml
+    94bc0219cbb866e5e87b94d231c57caabf8cfdec .github/workflows/public-integrated-cohort6.yml
+jobs:
+  source-objects-metadata:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false && github.ref == 'refs/heads/codex/public-source-objects-metadata-v1-929ac0d'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out only this public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact public source and lock preimages
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$SOURCE_OBJECTS_BASE"
+          test "$(git rev-parse "$SOURCE_OBJECTS_BASE^{tree}")" = "$SOURCE_OBJECTS_BASE_TREE"
+          test "$(git rev-list --parents -n1 HEAD | awk '{print NF}')" -eq 2
+          expected="$( { printf '%s\n' "$SOURCE_OBJECTS_WORKFLOW"; printf '%s\n' "$SOURCE_OBJECTS_SOURCES" | awk 'NF == 2 { print $2 }'; } | LC_ALL=C sort)"
+          test "$(git diff --name-only --no-renames "$SOURCE_OBJECTS_BASE" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git -c core.quotepath=false ls-tree -r --name-only "$SOURCE_OBJECTS_BASE" | wc -l)" -eq 1300
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD | wc -l)" -eq 1302
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD -- .github/workflows | LC_ALL=C sort)" = "$(printf '%s\n' '.github/workflows/public-integrated-cohort1.yml' '.github/workflows/public-integrated-cohort2.yml' '.github/workflows/public-integrated-cohort3.yml' '.github/workflows/public-integrated-cohort4.yml' '.github/workflows/public-integrated-cohort5.yml' '.github/workflows/public-integrated-cohort6.yml' "$SOURCE_OBJECTS_WORKFLOW" | LC_ALL=C sort)"
+          test "$(git rev-parse "$SOURCE_OBJECTS_BASE:web/src/features/sources/SourceObjects.tsx")" = bf231137fbb877a273c8202c16e044f814e3d1ea
+          test -z "$(git -c core.quotepath=false ls-tree "$SOURCE_OBJECTS_BASE" -- web/src/features/sources/SourceObjectsMetadata.test.tsx "$SOURCE_OBJECTS_WORKFLOW")"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$SOURCE_OBJECTS_SOURCES"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+            test "$(git rev-parse "$SOURCE_OBJECTS_BASE:$file")" = "$sha"
+          done <<< "$SOURCE_OBJECTS_FIXED"
+          git diff --quiet HEAD --
+          printf 'Verified public source objects metadata commit %s; one product path, one ordinary test and one workflow differ.\n' "$GITHUB_SHA"
+      - name: Set up pinned Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install locked public Web dependencies
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          test "$(node --version)" = v24.22.3
+          npm --version
+          npm ci --no-audit --no-fund
+      - name: Typecheck Web
+        working-directory: web
+        run: npm run typecheck
+      - name: Original ESLint check
+        working-directory: web
+        run: ./node_modules/.bin/eslint . --max-warnings 0
+      - name: Original static architecture check
+        working-directory: web
+        run: npm run arch-check
+      - name: Production build without deployment
+        working-directory: web
+        run: npm run build
+      - name: Run only two reviewed ordinary source objects metadata cases
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test -- src/features/sources/SourceObjectsMetadata.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/source-objects-metadata.json"
+          node --input-type=commonjs - "$RUNNER_TEMP/source-objects-metadata.json" <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const r = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          const expected = [
+            'uses server object kind and keyword filters while resetting the visible page',
+            'shows returned size and key metadata and marks unknown column types without extra reads',
+          ];
+          assert.equal(r.success, true);
+          assert.equal(r.numTotalTests, 2);
+          assert.equal(r.numPassedTests, 2);
+          assert.equal(r.numFailedTests, 0);
+          assert.equal(r.numPendingTests, 0);
+          assert.equal(r.numTodoTests ?? 0, 0);
+          assert.equal(r.testResults.length, 1);
+          const f = r.testResults[0];
+          assert.equal(path.relative(process.cwd(), f.name), 'src/features/sources/SourceObjectsMetadata.test.tsx');
+          assert.equal(f.assertionResults.length, 2);
+          assert.ok(f.assertionResults.every(test => test.status === 'passed'));
+          assert.deepEqual(f.assertionResults.map(test => test.title).sort(), expected.slice().sort());
+          console.log('Source objects metadata ordinary selected: 2 passed, 0 failure, 0 selected skip; other Web tests not run.');
+          NODE
+      - name: Verify tracked source and locks did not change
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
