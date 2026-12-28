@@ -246,6 +246,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"校验失败:{line}", file=sys.stderr)
         print("校验和与 expected 一致" if not diffs else "校验和与 expected 不一致")
         status = 1 if diffs else 0
+        if diffs:
+            return status
     targets = [t for t in args.load.split(",") if t]
     if targets:
         from tests.fixtures.maintenance import loaders
