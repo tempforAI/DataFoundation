@@ -30,7 +30,6 @@ from .preflight import MAX_CELL, MAX_COLUMNS, MAX_ROWS, FileFailure, Inference, 
 _KEY = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 _SAFE_TYPES = {
     "integer": "BIGINT",
-    "decimal": "DECIMAL(38,10)",
     "float": "DOUBLE",
     "boolean": "BOOLEAN",
     "date": "DATE",
@@ -46,11 +45,42 @@ class Selection:
 
 
 @dataclass(frozen=True)
+class _Column:
+    name: str
+    kind: str
+    decimal_dimensions: tuple[int, int] | None = None
+
+    @property
+    def logical_type(self) -> str:
+        if self.kind != "decimal":
+            return self.kind
+        if self.decimal_dimensions is None:
+            raise FileFailure("file_parse_failed", "decimal_precision")
+        precision, scale = self.decimal_dimensions
+        if (
+            type(precision) is not int
+            or type(scale) is not int
+            or not 1 <= precision <= 38
+            or not 0 <= scale <= precision
+        ):
+            raise FileFailure("file_parse_failed", "decimal_precision")
+        return f"decimal({precision},{scale})"
+
+    @property
+    def engine_type(self) -> str:
+        return self.logical_type.upper() if self.kind == "decimal" else _SAFE_TYPES[self.kind]
+
+
+@dataclass(frozen=True)
 class Landed:
     name: str
     path: str
     rows: int
-    columns: tuple[tuple[str, str], ...]
+    column_specs: tuple[_Column, ...]
+
+    @property
+    def columns(self) -> tuple[tuple[str, str], ...]:
+        return tuple((column.name, column.kind) for column in self.column_specs)
 
 
 def _directory(path: Path) -> None:
@@ -158,12 +188,12 @@ def _excel_rows(con: duckdb.DuckDBPyConnection, path: Path, sheet: str) -> Itera
         yield [v[:MAX_CELL] for v in values]
 
 
-def _prepare(
+def _prepare_columns(
     rows: Callable[[], Iterator[list[str]]],
     *,
     skip_rows: int,
     header: bool,
-) -> tuple[list[str], list[str], int]:
+) -> tuple[tuple[_Column, ...], int]:
     inferred: list[Inference] = []
     names: list[str] = []
     count = 0
@@ -191,7 +221,26 @@ def _prepare(
             raise FileFailure("file_limits_exceeded", "rows")
     if not names:
         raise FileFailure("file_parse_failed", "empty_sheet")
-    return names, [v.kind for v in inferred], count
+    columns = []
+    for name, inference in zip(names, inferred, strict=True):
+        kind = inference.kind
+        dimensions = (
+            (inference.max_integral_digits + inference.max_scale, inference.max_scale)
+            if kind == "decimal"
+            else None
+        )
+        columns.append(_Column(name, kind, dimensions))
+    return tuple(columns), count
+
+
+def _prepare(
+    rows: Callable[[], Iterator[list[str]]],
+    *,
+    skip_rows: int,
+    header: bool,
+) -> tuple[list[str], list[str], int]:
+    columns, count = _prepare_columns(rows, skip_rows=skip_rows, header=header)
+    return [column.name for column in columns], [column.kind for column in columns], count
 
 
 def _data_rows(
@@ -216,12 +265,12 @@ def _write(
     *,
     skip_rows: int,
     header: bool,
-) -> tuple[tuple[tuple[str, str], ...], int]:
-    names, kinds, count = _prepare(rows, skip_rows=skip_rows, header=header)
+) -> tuple[tuple[_Column, ...], int]:
+    columns, count = _prepare_columns(rows, skip_rows=skip_rows, header=header)
+    names = [column.name for column in columns]
+    kinds = [column.kind for column in columns]
     # Generated internal table name + allowlisted generated column identifiers and type names.
-    schema = ", ".join(
-        f"{_sql_ident(n)} {_SAFE_TYPES[k]}" for n, k in zip(names, kinds, strict=True)
-    )
+    schema = ", ".join(f"{_sql_ident(column.name)} {column.engine_type}" for column in columns)
     con.execute("DROP TABLE IF EXISTS df_file_ingest")
     con.execute(f"CREATE TEMP TABLE df_file_ingest ({schema})")
     # XLSX query and insert cannot share one cursor in-flight. For each Excel
@@ -244,7 +293,7 @@ def _write(
     con.execute(
         "COPY df_file_ingest TO ? (FORMAT PARQUET)", [str(dest / (selection.name + ".parquet"))]
     )
-    return tuple(zip(names, kinds, strict=True)), count
+    return columns, count
 
 
 def land_confirmed(
