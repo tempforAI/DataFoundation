@@ -1,0 +1,201 @@
+name: Verify visible catalog keyword ranking through the public GET handler
+'on':
+  push:
+    branches: ['codex/public-catalog-keywords-c17-fbbc17a']
+    paths:
+      - .github/workflows/public-catalog-keywords-c17.yml
+      - server/datafoundation/connect/catalog_read.py
+      - server/datafoundation/connect/catalog_keywords.py
+      - server/tests/connect/test_catalog_keyword_ranking.py
+permissions:
+  contents: read
+jobs:
+  catalog-keywords:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      TZ: UTC
+      PYTHONDONTWRITEBYTECODE: '1'
+      BASE: 'fbbc17ac3250d96880126304ecb7a1f9730a3989'
+      BASE_TREE: 'b40432d4d6b07727502c33c2a2bf602ca0de72f4'
+    steps:
+      - name: Check out the reviewed public baseline or correction
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Guard ancestry, exact source, existing reads and unchanged tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import ast, os, subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(["git",*args])
+          def read(ref):
+              result={}
+              for entry in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if entry:
+                      meta,path=entry.split(b"\t",1)
+                      mode,typ,sha,size=meta.decode().split()
+                      assert typ=="blob" and mode in {"100644","100755"}
+                      result[path.decode()]=(mode,sha,int(size))
+              return result
+          def parents(ref):
+              return git("show","-s","--format=%P",ref).decode().strip().split()
+          base,head=os.environ["BASE"],os.environ["GITHUB_SHA"]
+          assert git("rev-parse","HEAD").decode().strip()==head
+          assert git("rev-parse",base+"^{tree}").decode().strip()==os.environ["BASE_TREE"]
+          src,helper,test,flow="server/datafoundation/connect/catalog_read.py","server/datafoundation/connect/catalog_keywords.py","server/tests/connect/test_catalog_keyword_ranking.py",".github/workflows/public-catalog-keywords-c17.yml"
+          old,now=read(base),read(head)
+          assert len(old)==1334 and not set(old)-set(now)
+          assert old[src]==("100644","52b15114fc3dd7639776c990d2f63e58387a11fe",24409)
+          assert old["server/requirements-dev.lock"][1]=="8f9d43149dc7c471e772897b6435081ac193b255"
+          assert old["server/tests/connect/test_catalog_read_unit.py"][1]=="dfb599aeccceed402ea54cbf63b141246c07ca39"
+          assert old["scripts/check_separation.py"][1]=="26467cfe999dfc8400db2255c80b04f0af878c7e"
+          assert now[test]==("100644","ffcde18061c913a8cce7dcd3a9aba763298b918d",14498) and now[flow][0]=="100644"
+          changed={x for x in old if old[x]!=now[x]}
+          prior=parents(head)
+          assert len(prior)==1
+          if prior==[base]:
+              assert not changed and set(now)-set(old)=={test,flow} and len(now)==1336
+              print("Unmodified public product; new positive tests only.")
+          else:
+              assert parents(prior[0])==[base] and changed=={src}
+              assert set(now)-set(old)=={test,flow,helper} and len(now)==1337
+              red=read(prior[0])
+              assert set(red)-set(old)=={test,flow} and not set(old)-set(red)
+              assert all(red[x]==old[x] for x in old) and all(red[x]==now[x] for x in (test,flow))
+              assert now[helper]==("100644","d41b378d1bece72138e4d41f549407a1d8dbc663",2566)
+              assert now[src]==("100644","1168ea3deaddb17f1819171948099c9587e19f12",24436)
+              original=git("show",base+":"+src).decode()
+              current=Path(src).read_text()
+              marker="    async def search("
+              added="from datafoundation.connect.catalog_keywords import keyword_scores\n"
+              assert current.count(added)==1
+              assert original.partition(marker)[0]==current.partition(marker)[0].replace(added,"",1)
+              def reads(s):
+                  f=next(n for n in ast.walk(ast.parse(s)) if isinstance(n,ast.AsyncFunctionDef) and n.name=="search")
+                  names={"self.db.in_tenant","_snapshot","self._datasets","tx.fetch","tx.fetchval","decide_resource"}
+                  return sorted(ast.dump(n,include_attributes=False) for n in ast.walk(f) if isinstance(n,ast.Call) and ast.unparse(n.func) in names)
+              assert len(reads(original))==6 and reads(original)==reads(current)
+              assert original[original.index("            items.sort(key=lambda item:"):]==current[current.index("            items.sort(key=lambda item:"):]
+              print("Only visible metadata ranking changed; original list, eligibility calls, source SQL, tie order and limit are retained.")
+          for path in [src,test,flow]+([helper] if helper in now else []):
+              assert git("hash-object","--",path).decode().strip()==now[path][1]
+          PY
+      - name: Check runner budget and reserve private temporary working directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          python3 - <<'PY'
+          import os, pathlib, shutil
+          root=pathlib.Path("/sys/fs/cgroup")
+          paths=[l.split(":",2)[2] for l in pathlib.Path("/proc/self/cgroup").read_text().splitlines() if l.startswith("0::")]
+          mounts=[l.partition(" - ") for l in pathlib.Path("/proc/self/mountinfo").read_text().splitlines() if l.partition(" - ")[0].split()[4]==str(root)]
+          assert len(paths)==len(mounts)==1 and mounts[0][0].split()[3]=="/" and mounts[0][2].split()[0]=="cgroup2"
+          rel=pathlib.PurePosixPath(paths[0]); assert rel.is_absolute() and ".." not in rel.parts
+          here=root.joinpath(*rel.parts[1:]); assert here.resolve(strict=True)==here and here.is_dir()
+          memory={k:int(v.split()[0])*1024 for line in pathlib.Path("/proc/meminfo").read_text().splitlines() for k,v in [line.split(":",1)] if k in {"MemTotal","MemAvailable"}}
+          total,avail,cpu=memory["MemTotal"],memory["MemAvailable"],len(os.sched_getaffinity(0))
+          for node in [here,*[p for p in here.parents if p==root or root in p.parents]]:
+              mf,cf=node/"memory.max",node/"cpu.max"
+              if node==root and not mf.exists() and not cf.exists(): continue
+              assert mf.is_file() and cf.is_file()
+              m=mf.read_text().strip()
+              if m!="max":
+                  cap=int(m); total=min(total,cap); avail=min(avail,cap-int((node/"memory.current").read_text()))
+              q,period=cf.read_text().split()
+              if q!="max": cpu=min(cpu,int(q)//int(period))
+          free=shutil.disk_usage(os.environ["RUNNER_TEMP"]).free
+          print("capacity CPU, effective RAM, available RAM, free temp bytes:",cpu,total,avail,free)
+          assert cpu>=4 and total>=12*2**30 and avail>=8*2**30 and free>=10*2**30, "HOLD: below reviewed test budget"
+          PY
+          own="$RUNNER_TEMP/df-catalog-keywords-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"
+          mkdir -m 700 "$own"
+          touch "$own/.this-job-created"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+      - name: Set up Python 3.12
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install unchanged hash-locked development wheels
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$OWN/venv"
+          "$OWN/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$OWN/venv/bin/python" -m pip check
+          "$OWN/venv/bin/python" -c "import duckdb; assert duckdb.__version__=='2.0.1'"
+      - name: Check formatting, lint and repository-configured Python types
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(server/datafoundation/connect/catalog_read.py server/tests/connect/test_catalog_keyword_ranking.py)
+          if [ -f server/datafoundation/connect/catalog_keywords.py ]; then files+=(server/datafoundation/connect/catalog_keywords.py); fi
+          if ! "$OWN/venv/bin/ruff" format --check --no-cache server scripts; then
+            "$OWN/venv/bin/ruff" format --diff --no-cache "${files[@]}" || true
+            exit 1
+          fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts
+          ( cd server; "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy" )
+      - name: Run original one-sided public source separation checks R1 through R4
+        if: "!cancelled() && steps.deps.outcome == 'success'"
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$OWN/venv/bin/python" scripts/check_separation.py all
+      - name: Exercise normal ASGI GET and visible metadata ranking regressions
+        if: "!cancelled() && steps.deps.outcome == 'success'"
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          test "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -ge 4194304
+          test "$(df -Pk "$OWN" | awk 'END{print $4}')" -ge 6291456
+          old=tests/connect/test_catalog_read_unit.py
+          set +e
+          timeout 180s "$OWN/venv/bin/pytest" -q --tb=line --show-capture=no --basetemp="$OWN/pytest" --junitxml="$OWN/visible.xml" \
+            tests/connect/test_catalog_keyword_ranking.py "$old::test_drift_and_read_projection" "$old::test_catalog_services_and_routes"
+          rc=$?
+          set -e
+          "$OWN/venv/bin/python" - "$rc" <<'PY'
+          import os,sys,xml.etree.ElementTree as ET
+          from pathlib import Path
+          rc=int(sys.argv[1]); path=Path(os.environ["OWN"],"visible.xml")
+          if not path.exists():
+              assert rc!=0
+              raise SystemExit("test report not produced")
+          nodes=ET.parse(path).getroot().findall(".//testcase")
+          tests=[(n.get("classname",""),n.get("name","")) for n in nodes]
+          counts={k:sum(n.find(k) is not None for n in nodes) for k in ("failure","error","skipped")}
+          failures=[n.get("name","") for n in nodes if n.find("failure") is not None or n.find("error") is not None]
+          print("Observed cases:",len(nodes),"nonpasses:",counts,"failed IDs:",failures,"pytest exit:",rc)
+          assert len(nodes)==len(set(tests))==23
+          assert sum(c.endswith("test_catalog_keyword_ranking") for c,n in tests)==21
+          assert sum(c.endswith("test_catalog_read_unit") for c,n in tests)==2
+          assert counts["skipped"]==0
+          if rc==0:
+              assert not any(counts.values())
+          PY
+          exit "$rc"
+      - name: Check unchanged tracked source and remove only this job's temporary environment
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-catalog-keywords-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [ -f "$own/.this-job-created" ]; then
+            test -d "$own" && test ! -L "$own"
+            rm -rf -- "$own"
+          fi
+          test ! -e "$own"
+          git diff --exit-code
+          git diff --cached --exit-code
