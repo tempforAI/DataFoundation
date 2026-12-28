@@ -36,6 +36,9 @@ export function Dataset():ReactElement{
   const [error,setError]=useState<unknown>(null);
   const [catalogJob,setCatalogJob]=useState<string|null>(null);
   const ds=result.data;
+  const returnedNames=new Set(ds?.columns.filter(c=>!c.is_system&&!c.removed).map(c=>c.name)??[]);
+  const primaryKey=ds?.primary_key.filter(name=>returnedNames.has(name))??[];
+  const requiredFilters=ds?.required_filters.filter(name=>returnedNames.has(name))??[];
   const manages=Boolean(ds&&ds.my_actions.includes('manage')&&me.features.includes('df.dataset.manage'));
   const canEdit=Boolean(ds&&manages&&registeredStamp(ds));
   const canApprove=Boolean(ds&&manages&&(registeredStamp(ds)||(ds.kind==='api'&&typeof ds.source_config_version==='number')));
@@ -75,8 +78,11 @@ export function Dataset():ReactElement{
         {key:'meaning',label:'每行含义',children:ds.row_meaning||'—'},
         {key:'scope',label:'当前权限',children:ds.my_actions.map(a=><Tag key={a}>{a}</Tag>)},
         {key:'kind',label:'类型',children:ds.api_only?'仅接口读取':ds.kind},
+        {key:'primary-key',label:'主键（当前返回）',children:<Space direction="vertical">{primaryKey.length>0?<Space wrap>{primaryKey.map(name=><Tag key={name}>{name}</Tag>)}</Space>:<Typography.Text>未返回可见主键</Typography.Text>}<Typography.Text type="secondary">仅展示本次返回的可见字段，不代表完整主键。</Typography.Text></Space>},
+        {key:'required-filters',label:'必带过滤列（当前返回）',children:<Space direction="vertical">{requiredFilters.length>0?<Space wrap>{requiredFilters.map(name=><Tag key={name}>{name}</Tag>)}</Space>:<Typography.Text>未返回可见必带过滤列</Typography.Text>}<Typography.Text type="secondary">查询要求以服务端校验为准。</Typography.Text></Space>},
         {key:'rows',label:'预估行数',children:ds.row_estimate??'—'},
       ]}/>
+      {ds.large_table&&<Alert type="warning" showIcon message="大表数据集" description="查询时请注意数据范围，并遵守服务端要求的必带过滤条件。"/>}
       {ds.schema_drift&&<Alert type="warning" message="检测到结构变更，部分数据可能需要刷新或重新确认。"/>}
       {catalogJob&&<Alert type="success" message="编目任务已提交" description={'任务编号：'+catalogJob}/>}
       {manages&&<Space wrap>{canEdit&&<Button onClick={()=>{setError(null);setEdit({basis:ds,label:ds.label,description:ds.description,row_meaning:ds.row_meaning});}}>编辑说明</Button>}<Button loading={busy} onClick={()=>{void catalog();}}>生成编目建议</Button><Link to="/catalog/suggestions">查看建议</Link></Space>}
