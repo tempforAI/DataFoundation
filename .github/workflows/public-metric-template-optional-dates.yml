@@ -1,0 +1,309 @@
+name: Public metric template optional DATE defaults ordinary checks
+'on':
+  push:
+    branches:
+      - codex/public-metric-template-optional-dates-v1-95ba54c
+    paths:
+      - .github/workflows/public-metric-template-optional-dates.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  PYTHONDONTWRITEBYTECODE: '1'
+  COHORT_BASE: '95ba54cb048be150eaa04f54ea24980229e974a0'
+  COHORT_BASE_TREE: '98367e2119e32a93da321777085e131cd3c6566a'
+  COHORT_WORKFLOW: '.github/workflows/public-metric-template-optional-dates.yml'
+  COHORT_SOURCES: |
+    547afa066078bd4553443d014a116a7ef8ffe4ed server/datafoundation/openapi/simple_metric_template.py
+    d56d2a207b6f78a51dcb9a331df8a57555e4fb13 server/tests/openapi/test_metric_template_optional_dates.py
+  COHORT_FIXED: |
+    ede435d2c314a70c4811e42ac1ac3661529bd959 .github/workflows/public-integrated-cohort1.yml
+    2ddcbaa9b06843df924fbb92ec2cd0dfb7433142 .github/workflows/public-integrated-cohort2.yml
+    9e55abc5bd220f22895ed270647990d72054724f .github/workflows/public-integrated-cohort3.yml
+    a25cc6150a9aa64e7699d64fae1556f80f62189c .github/workflows/public-integrated-cohort4.yml
+    cd87bb2b2533b220b7a0c20c5ab75b81df5eaa08 .github/workflows/public-integrated-cohort5.yml
+    94bc0219cbb866e5e87b94d231c57caabf8cfdec .github/workflows/public-integrated-cohort6.yml
+    d7a2471c1c7bb76a3f06b4ebc1d1a1be79005d95 .github/workflows/public-integrated-cohort7.yml
+    8faa2059f4f44bc023d032e71d46e33d41c2f045 .github/workflows/public-integrated-cohort8.yml
+    152efcfa262555ef63fbb436a1f5a6bdee71d71e deploy/duckdb-extensions.lock
+    43d1e34479d8072c2b764fe6c7bd84c2f71cdeaa docs/09-指标与语义层.md
+    f9f9ac17a93cb0be6554ea657d05010c9a6a1725 docs/12-数据基座接口契约.md
+    0f93ddc8b9804d5f35863af42442f02231c3612b server/datafoundation/__init__.py
+    57d1268e2c4a234a0e4f76cafddda04972ad6889 server/datafoundation/dashboards/simple_plan.py
+    5e7a61eb40510260d67444c15b8f9caf7b58ae7c server/datafoundation/gateway/lineage.py
+    edd85bd064b525068cbcda30476cb95590ff24d7 server/datafoundation/gateway/rewrite.py
+    61db12a8687da9eb07e3b7a143d349a680ce0be5 server/datafoundation/gateway/service.py
+    e458efa1c45ba773a934a32ed5bd875018020089 server/datafoundation/gateway/syntax.py
+    9f6c2286f626cba0d6c12d06f8fc1bf1d540e209 server/datafoundation/openapi/__init__.py
+    4cded82cfa3c3f9390aafdd98e6278d423072f9c server/datafoundation/policy/decision.py
+    874eec0737ec35f2f8a5cbe62011ebcddeabf79a server/datafoundation/policy/filters.py
+    fbe9ced49d5d902b0302b9d066b2d4498f179737 server/datafoundation/semantic/__init__.py
+    03c41aa198440d92dbbd6209774e04e5500162b5 server/datafoundation/semantic/simple_compile.py
+    4f3e2ecb63a13a020863b720ecb24c0e9ad73c88 server/datafoundation/semantic/simple_document.py
+    4dc522adcba641a2ecc3ae7f7867258094affb7e server/pyproject.toml
+    8f9d43149dc7c471e772897b6435081ac193b255 server/requirements-dev.lock
+    8715f1d6a98e44898f924381a493d9bb86cc045a server/requirements.lock
+    67e56105b91ec32bc68c2b9ebcefa93d0f338f23 server/tests/__init__.py
+    3491daf33bcb7a95e40188d18619396c44b94d63 server/tests/conftest.py
+    eaf25dfafe4ddb0ee90efbf210151307be34eb60 server/tests/dashboards/test_native_category_equalities.py
+    302c3e5ad8744cfcc09250de66ec102dea5f5b02 server/tests/dashboards/test_native_category_membership.py
+    580197f4fddb0fca03419370098689d3463883b7 server/tests/dashboards/test_native_topn_order.py
+    443dd17e7c69277fb061ecc024d98d5c2069176e server/tests/dashboards/test_simple_plan.py
+    f7214fbd089b7195310e9a2376f25e9ab76d5143 server/tests/openapi/test_metric_template_order.py
+    5aca46761354b453c4f1bbe8e223021a72d316ad server/tests/openapi/test_simple_metric_template.py
+    c9e64bc8e363b62e9028611843fba5963e278c44 server/tests/semantic/test_simple_document.py
+jobs:
+  metric-template-optional-dates:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false && github.ref == 'refs/heads/codex/public-metric-template-optional-dates-v1-95ba54c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out only this public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact public source and lock preimages
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$COHORT_BASE"
+          test "$(git rev-parse "$COHORT_BASE^{tree}")" = "$COHORT_BASE_TREE"
+          test "$(git rev-list --parents -n1 HEAD | awk '{print NF}')" -eq 2
+          expected="$( { printf '%s\n' "$COHORT_WORKFLOW"; printf '%s\n' "$COHORT_SOURCES" | awk 'NF == 2 { print $2 }'; } | LC_ALL=C sort)"
+          test "$(git diff --name-only --no-renames "$COHORT_BASE" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git -c core.quotepath=false ls-tree -r --name-only "$COHORT_BASE" | wc -l)" -eq 1311
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD | wc -l)" -eq 1313
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD -- .github/workflows | LC_ALL=C sort)" = "$(printf '%s\n' '.github/workflows/public-integrated-cohort1.yml' '.github/workflows/public-integrated-cohort2.yml' '.github/workflows/public-integrated-cohort3.yml' '.github/workflows/public-integrated-cohort4.yml' '.github/workflows/public-integrated-cohort5.yml' '.github/workflows/public-integrated-cohort6.yml' '.github/workflows/public-integrated-cohort7.yml' '.github/workflows/public-integrated-cohort8.yml' "$COHORT_WORKFLOW" | LC_ALL=C sort)"
+          test "$(git rev-parse "$COHORT_BASE:server/datafoundation/openapi/simple_metric_template.py")" = ceeb07842e4ef2d7e90d1f35dba4eab8e506bbd1
+          test -z "$(git -c core.quotepath=false ls-tree "$COHORT_BASE" -- server/tests/openapi/test_metric_template_optional_dates.py "$COHORT_WORKFLOW")"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$COHORT_SOURCES"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+            test "$(git rev-parse "$COHORT_BASE:$file")" = "$sha"
+          done <<< "$COHORT_FIXED"
+          git diff --quiet HEAD --
+          printf 'Verified public optional DATE defaults commit %s; one product path, one ordinary test and one workflow differ.\n' "$GITHUB_SHA"
+      - name: Set up the repository-supported Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install hash-locked public Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python --version
+          python -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+      - name: Original Ruff format check
+        run: server/.venv/bin/ruff format --check server scripts
+      - name: Original Ruff lint check
+        run: server/.venv/bin/ruff check server scripts
+      - name: Original configured mypy check
+        working-directory: server
+        run: .venv/bin/mypy
+      - name: Strict typing of the changed product and test
+        working-directory: server
+        run: .venv/bin/mypy --strict datafoundation/openapi/simple_metric_template.py tests/openapi/test_metric_template_optional_dates.py
+      - name: Verify original unfiltered and categorical scalar and grouped bytes and plans
+        shell: bash
+        run: |
+          set -euo pipefail
+          python="$GITHUB_WORKSPACE/server/.venv/bin/python"
+          tmp="$(mktemp -d "$RUNNER_TEMP/secondary-date.XXXXXX")"
+          trap 'rm -rf -- "$tmp"' EXIT
+          mkdir "$tmp/base"
+          git archive --format=tar "$COHORT_BASE" server | tar -xf - -C "$tmp/base"
+          cat > "$tmp/baseline.py" <<'PY'
+          import hashlib
+          
+          from datafoundation.dashboards.simple_plan import check_dashboard, plan_dashboard
+          from tests.dashboards.test_native_category_equalities import _context, _eq, _planned
+          from tests.dashboards.test_native_category_membership import _in
+          from tests.dashboards.test_simple_plan import ACTOR, _semantic, _spec
+          from tests.semantic.test_simple_document import CATALOG, NOW
+          
+          semantic = _semantic()
+          for label, index in (("scalar", 0), ("grouped", 1)):
+              panel = _spec()
+              panel["widgets"] = [panel["widgets"][index]]
+              saved = check_dashboard(panel, semantic, catalog=CATALOG, actor=ACTOR, grants=(), now=NOW)
+              plans = plan_dashboard(saved, semantic, catalog=CATALOG, actor=ACTOR, grants=(), now=NOW, filters={})
+              assert len(plans) == 1 and plans[0].error is None
+              compiled = plans[0].compiled
+              assert compiled is not None
+              assert compiled.columns == (("sales",) if index == 0 else ("orders__line", "total"))
+              for name, value in (
+                  ("canonical", saved.canonical_json),
+                  ("logical", compiled.logical_sql),
+                  ("rewritten", compiled.rewritten.sql),
+              ):
+                  print(label + "." + name + " " + hashlib.sha256(value.encode("utf-8")).hexdigest())
+          eq_semantic, eq_catalog = _context()
+          for label, index in (("eq-scalar", 0), ("eq-grouped", 1)):
+              panel = _spec()
+              panel["widgets"] = [panel["widgets"][index]]
+              query = panel["widgets"][0]["query"]
+              conditions = [_eq("orders.channel", "Dealer's branch")]
+              if index == 0:
+                  conditions.append(_eq("orders.line", "North"))
+              else:
+                  query["order"] = [{"by": "total", "dir": "desc"}, {"by": "orders.line", "dir": "asc"}]
+                  query["limit"] = 2
+              query["where"] = [conditions]
+              saved, (compiled,) = _planned(panel, eq_semantic, eq_catalog)
+              assert compiled.columns == (("sales",) if index == 0 else ("orders__line", "total"))
+              for name, value in (
+                  ("canonical", saved.canonical_json),
+                  ("logical", compiled.logical_sql),
+                  ("rewritten", compiled.rewritten.sql),
+              ):
+                  print(label + "." + name + " " + hashlib.sha256(value.encode("utf-8")).hexdigest())
+          for label, index in (("in-scalar", 0), ("in-grouped", 1)):
+              panel = _spec()
+              panel["widgets"] = [panel["widgets"][index]]
+              query = panel["widgets"][0]["query"]
+              memberships = [_in("orders.channel", "Dealer's branch", "Retail")]
+              if index == 0:
+                  memberships.append(_in("orders.line", "North", "South"))
+              else:
+                  query["order"] = [{"by": "total", "dir": "desc"}, {"by": "orders.line", "dir": "asc"}]
+                  query["limit"] = 2
+              query["where"] = [memberships]
+              saved, (compiled,) = _planned(panel, eq_semantic, eq_catalog)
+              assert compiled.columns == (("sales",) if index == 0 else ("orders__line", "total"))
+              for name, value in (
+                  ("canonical", saved.canonical_json),
+                  ("logical", compiled.logical_sql),
+                  ("rewritten", compiled.rewritten.sql),
+              ):
+                  print(label + "." + name + " " + hashlib.sha256(value.encode("utf-8")).hexdigest())
+          PY
+          (cd "$tmp/base/server" && PYTHONPATH="$tmp/base/server" "$python" "$tmp/baseline.py") > "$tmp/base.txt"
+          (cd "$GITHUB_WORKSPACE/server" && PYTHONPATH="$GITHUB_WORKSPACE/server" "$python" "$tmp/baseline.py") > "$tmp/current.txt"
+          cmp "$tmp/base.txt" "$tmp/current.txt"
+          "$python" - "$tmp/current.txt" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+          value = Path(sys.argv[1]).read_text()
+          expected = [f"{label}.{name}" for label in ("scalar", "grouped", "eq-scalar", "eq-grouped", "in-scalar", "in-grouped")
+                      for name in ("canonical", "logical", "rewritten")]
+          lines = value.splitlines()
+          assert [line.split(" ", 1)[0] for line in lines] == expected
+          assert all(re.fullmatch(r"(scalar|grouped|eq-scalar|eq-grouped|in-scalar|in-grouped)\.(canonical|logical|rewritten) [0-9a-f]{64}", line)
+                     for line in lines)
+          print("Original unfiltered and categorical scalar and grouped canonical and both SQL hashes are unchanged.")
+          print(value, end="")
+          PY
+          rm -rf -- "$tmp"
+          trap - EXIT
+          test ! -e "$tmp"
+      - name: Verify original no-order typed query and compiled plans
+        shell: bash
+        run: |
+          set -euo pipefail
+          python="$GITHUB_WORKSPACE/server/.venv/bin/python"
+          tmp="$(mktemp -d "$RUNNER_TEMP/metric-template-default.XXXXXX")"
+          trap 'rm -rf -- "$tmp"' EXIT
+          mkdir "$tmp/base"
+          git archive --format=tar "$COHORT_BASE" server | tar -xf - -C "$tmp/base"
+          cat > "$tmp/default.py" <<'PY'
+          import hashlib
+          import json
+          from dataclasses import asdict, replace
+          from datetime import date
+
+          from datafoundation.openapi.simple_metric_template import bind_metric_template, parse_metric_template
+          from datafoundation.semantic.simple_compile import SimpleQuery, compile_simple
+          from tests.dashboards.test_simple_plan import ACTOR, _semantic
+          from tests.openapi.test_simple_metric_template import _definition, _parameters
+          from tests.semantic.test_simple_document import CATALOG, NOW
+
+          template = parse_metric_template(_definition(), _parameters(), page_size_max=50)
+          bound = bind_metric_template(
+              template, {"first": "2026-01-01", "last": "2026-01-31"}, limit=50
+          )
+          expected = SimpleQuery(
+              "sales", ("orders.line",), date(2026, 1, 1), date(2026, 2, 1), 50
+          )
+          assert bound == expected and bound.order == ()
+          catalog = {"raw.orders": replace(CATALOG["raw.orders"], physical=("memory", "main", "orders"))}
+          compiled = compile_simple(
+              _semantic(), bound, catalog=catalog, actor=ACTOR, grants=(), now=NOW
+          )
+          assert compiled.columns == ("orders__line", "sales")
+          for label, value in (
+              ("bound", json.dumps(asdict(bound), default=str, sort_keys=True, separators=(",", ":"))),
+              ("logical", compiled.logical_sql),
+              ("rewritten", compiled.rewritten.sql),
+          ):
+              print(label + " " + hashlib.sha256(value.encode("utf-8")).hexdigest())
+          PY
+          (cd "$tmp/base/server" && PYTHONPATH="$tmp/base/server" "$python" "$tmp/default.py") > "$tmp/base.txt"
+          (cd "$GITHUB_WORKSPACE/server" && PYTHONPATH="$GITHUB_WORKSPACE/server" "$python" "$tmp/default.py") > "$tmp/current.txt"
+          cmp "$tmp/base.txt" "$tmp/current.txt"
+          "$python" - "$tmp/current.txt" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          lines = Path(sys.argv[1]).read_text().splitlines()
+          assert [line.split(" ", 1)[0] for line in lines] == ["bound", "logical", "rewritten"]
+          assert all(re.fullmatch(r"(bound|logical|rewritten) [0-9a-f]{64}", line) for line in lines)
+          print("Original no-order typed query and both SQL hashes are unchanged.")
+          print("\n".join(lines))
+          PY
+          rm -rf -- "$tmp"
+          trap - EXIT
+          test ! -e "$tmp"
+      - name: Run four reviewed ordinary typed DATE binding cases
+        working-directory: server
+        env:
+          DF_TEST_GATE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m pytest -q -x -p no:cacheprovider --junitxml="$RUNNER_TEMP/optional-dates.xml" \
+            tests/openapi/test_simple_metric_template.py::test_exact_typed_dates_and_inclusive_contract \
+            tests/openapi/test_metric_template_order.py::test_fixed_template_order_binds_only_the_predeclared_projected_fields \
+            tests/openapi/test_metric_template_optional_dates.py::test_optional_date_boundary_uses_declared_default_only_when_omitted \
+            tests/openapi/test_metric_template_optional_dates.py::test_explicit_date_overrides_leap_day_default_and_keeps_fixed_order
+          .venv/bin/python - "$RUNNER_TEMP/optional-dates.xml" <<'PY'
+          import sys
+          from collections import Counter
+          from xml.etree import ElementTree as ET
+          expected = Counter([
+              ("tests.openapi.test_simple_metric_template", "test_exact_typed_dates_and_inclusive_contract"),
+              ("tests.openapi.test_metric_template_order", "test_fixed_template_order_binds_only_the_predeclared_projected_fields"),
+              ("tests.openapi.test_metric_template_optional_dates", "test_optional_date_boundary_uses_declared_default_only_when_omitted"),
+              ("tests.openapi.test_metric_template_optional_dates", "test_explicit_date_overrides_leap_day_default_and_keeps_fixed_order"),
+          ])
+          root = ET.parse(sys.argv[1]).getroot()
+          cases = root.findall(".//testcase")
+          assert len(cases) == 4
+          assert Counter((case.attrib["classname"], case.attrib["name"]) for case in cases) == expected
+          assert all(len(list(case)) == 0 for case in cases), "Failure, error, skip or unexpected metadata"
+          suites = root.findall(".//testsuite")
+          assert len(suites) == 1
+          assert int(suites[0].attrib["tests"]) == 4
+          assert all(int(suites[0].attrib[field]) == 0 for field in ("failures", "errors", "skipped"))
+          print("Optional DATE defaults selected ordinary: 4 passed, 0 failure/error/skip; no native query execution; full suite not run.")
+          PY
+      - name: Verify tracked source and lock files did not change
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --

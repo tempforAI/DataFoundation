@@ -2,7 +2,7 @@
 
 No app authentication, credential, publication, quota, pagination executor, SQL,
 or outbound call. This is a deliberately narrow pure first shape: one static
-metric, fixed dimensions and grouped order, absolute DATE boundaries, required date parameters.
+metric, fixed dimensions and grouped order, absolute DATE boundary parameters.
 A later real app authorizer must not substitute the publisher's identity.
 """
 
@@ -68,6 +68,14 @@ class ParameterShape(_Shape):
     label: Annotated[str, Field(max_length=80)] | None = None
 
 
+class OptionalParameterShape(_Shape):
+    name: Annotated[str, Field(min_length=1, max_length=64)]
+    type: Literal["date"]
+    required: Literal[False]
+    default: DateText
+    label: Annotated[str, Field(max_length=80)] | None = None
+
+
 @dataclass(frozen=True)
 class Boundary:
     date_value: date | None
@@ -84,6 +92,7 @@ class SimpleMetricTemplate:
     query_limit: int
     page_size_max: int
     order: tuple[SimpleOrder, ...] = ()
+    defaults: tuple[tuple[str, date], ...] = ()
 
 
 def _day(value: object, path: str) -> date:
@@ -111,12 +120,17 @@ def parse_metric_template(
     if (
         type(params) is not list
         or len(params) > 2
-        or any(type(p) is not dict or p.get("required") is not True for p in params)
+        or any(type(p) is not dict or type(p.get("required")) is not bool for p in params)
     ):
         raise TemplateInvalid("params")
     try:
         shape = DefinitionShape.model_validate(definition)
-        declarations = [ParameterShape.model_validate(p) for p in params]
+        declarations: list[ParameterShape | OptionalParameterShape] = [
+            ParameterShape.model_validate(p)
+            if p["required"] is True
+            else OptionalParameterShape.model_validate(p)
+            for p in params
+        ]
     except ValidationError:
         raise TemplateInvalid("definition") from None
     q = shape.query
@@ -141,8 +155,20 @@ def parse_metric_template(
         or used != set(declared)
     ):
         raise TemplateInvalid("params")
-    if start.date_value is not None and end.date_value is not None:
-        _range(start.date_value, end.date_value)
+    defaults = tuple(
+        sorted(
+            (d.name, _day(d.default, "params"))
+            for d in declarations
+            if isinstance(d, OptionalParameterShape)
+        )
+    )
+    default_dates = dict(defaults)
+    start_value = (
+        start.date_value if start.parameter is None else default_dates.get(start.parameter)
+    )
+    end_value = end.date_value if end.parameter is None else default_dates.get(end.parameter)
+    if start_value is not None and end_value is not None:
+        _range(start_value, end_value)
     return SimpleMetricTemplate(
         metric,
         tuple(q.group_by),
@@ -152,6 +178,7 @@ def parse_metric_template(
         q.limit,
         page_size_max,
         tuple(SimpleOrder(item.by, item.dir) for item in q.order),
+        defaults,
     )
 
 
@@ -181,14 +208,35 @@ def bind_metric_template(
         or offset != 0
     ):
         raise TemplateInvalid("limit_or_offset")
-    if len(params) > 2 or set(params) != set(template.parameters):
+    if (
+        type(template.defaults) is not tuple
+        or len(template.defaults) > 2
+        or any(
+            type(item) is not tuple
+            or len(item) != 2
+            or type(item[0]) is not str
+            or type(item[1]) is not date
+            for item in template.defaults
+        )
+    ):
+        raise TemplateInvalid("params")
+    defaults = dict(template.defaults)
+    declared = set(template.parameters)
+    if len(defaults) != len(template.defaults) or not set(defaults) <= declared:
+        raise TemplateInvalid("params")
+    provided = set(params)
+    required = declared - set(defaults)
+    if len(params) > 2 or not provided <= declared or not required <= provided:
         raise TemplateInvalid("params")
 
     def resolve(boundary: Boundary) -> date:
         if boundary.parameter is None and boundary.date_value is not None:
             return boundary.date_value
         if boundary.parameter is not None and boundary.date_value is None:
-            return _day(params[boundary.parameter], "params")
+            if boundary.parameter in params:
+                return _day(params[boundary.parameter], "params")
+            if boundary.parameter in defaults:
+                return defaults[boundary.parameter]
         raise TemplateInvalid("params")
 
     start, end = _range(resolve(template.start), resolve(template.end))
