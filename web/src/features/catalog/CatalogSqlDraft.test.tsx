@@ -106,8 +106,11 @@ async function expectSql(value:string):Promise<void>{
   await screen.findByLabelText('SQL');
   await waitFor(()=>expect(sql()).toBe(value));
 }
+function editorTabs():HTMLElement[]{
+  return screen.getAllByRole('tab',{name:/^查询 \d+$/});
+}
 function chooseTab(index:number):void{
-  const tab=screen.getAllByRole('tab')[index-1];
+  const tab=editorTabs()[index-1];
   if(tab===undefined)throw new Error('Missing ordinary editor tab');
   expect(tab.textContent).toContain('查询 '+String(index));
   fireEvent.click(tab);
@@ -127,7 +130,7 @@ it('creates only the fixed visible-dataset draft on a real click and never auto-
     fireEvent.click(open);
     await expectSql('SELECT * FROM "raw"."orders" LIMIT 100;');
     expect(window.location.pathname+window.location.search).toBe('/app/sql');
-    expect(screen.getAllByRole('tab')).toHaveLength(1);
+    expect(editorTabs()).toHaveLength(1);
     expect(fake.takeDraft).toHaveBeenCalledTimes(1);
     expect(fake.takeDraft).toHaveBeenCalledWith('draft-tenant','draft-user','sql');
     expect(screen.getByText('运行查询后，结果将显示在这里')).toBeTruthy();
@@ -143,7 +146,7 @@ it('quotes both valid logical identifier parts for an ordinary reserved-word nam
   mount('/catalog');
   fireEvent.click(await screen.findByRole('button',{name:'在 SQL 控制台打开'}));
   await expectSql('SELECT * FROM "group"."order" LIMIT 100;');
-  expect(screen.getAllByRole('tab')).toHaveLength(1);
+  expect(editorTabs()).toHaveLength(1);
 });
 
 it('preserves two unsaved editors, their order and active tab across catalog navigation and back/forward without replay',async()=>{
@@ -156,14 +159,14 @@ it('preserves two unsaved editors, their order and active tab across catalog nav
   go('前往测试目录');
   fireEvent.click(await screen.findByRole('button',{name:'在 SQL 控制台打开'}));
   await expectSql('SELECT * FROM "raw"."orders" LIMIT 100;');
-  expect(screen.getAllByRole('tab')).toHaveLength(3);
+  expect(editorTabs()).toHaveLength(3);
   chooseTab(1);await expectSql('SELECT 11;');
   chooseTab(2);await expectSql('SELECT 23;');
   go('测试后退');
   await screen.findByRole('button',{name:'在 SQL 控制台打开'});
   go('测试前进');
   await expectSql('SELECT 23;');
-  expect(screen.getAllByRole('tab')).toHaveLength(3);
+  expect(editorTabs()).toHaveLength(3);
   expect(fake.takeDraft).toHaveBeenCalledTimes(1);
 });
 
@@ -174,7 +177,7 @@ it('does not consume SSO text while browsing and restores every old editor befor
   expect(fake.takeDraft).not.toHaveBeenCalled();
   fireEvent.click(open);
   await expectSql('SELECT * FROM "raw"."orders" LIMIT 100;');
-  expect(screen.getAllByRole('tab')).toHaveLength(3);
+  expect(editorTabs()).toHaveLength(3);
   chooseTab(1);await expectSql('SELECT 41;');
   chooseTab(2);await expectSql('SELECT 42;');
   expect(fake.takeDraft).toHaveBeenCalledTimes(1);
@@ -192,7 +195,7 @@ it('keeps an initialized ten-tab workspace unchanged and stays in the catalog wh
   expect(screen.queryByLabelText('SQL')).toBeNull();
   go('前往测试控制台');
   await expectSql(old[0]??'');
-  expect(screen.getAllByRole('tab')).toHaveLength(10);
+  expect(editorTabs()).toHaveLength(10);
   for(const [index,value] of old.entries()){chooseTab(index+1);await expectSql(value);}
   expect(fake.takeDraft).toHaveBeenCalledTimes(1);
 });
@@ -207,7 +210,7 @@ it('restores ten SSO editors only after entering the console and shows the limit
   await expectSql(old[0]??'');
   expect(screen.getByTestId('draft-route').textContent).toBe('/sql');
   expect(await screen.findByText('最多可打开 10 个查询标签。')).toBeTruthy();
-  expect(screen.getAllByRole('tab')).toHaveLength(10);
+  expect(editorTabs()).toHaveLength(10);
   for(const [index,value] of old.entries()){chooseTab(index+1);await expectSql(value);}
   expect(fake.takeDraft).toHaveBeenCalledTimes(1);
 });
@@ -219,7 +222,7 @@ it('does not persist the in-memory workspace when the actual App instance is rem
   first.unmount();
   mount('/sql');
   await expectSql('');
-  expect(screen.getAllByRole('tab')).toHaveLength(1);
+  expect(editorTabs()).toHaveLength(1);
   expect(fake.takeDraft).toHaveBeenCalledTimes(2);
 });
 
@@ -227,7 +230,7 @@ it('preserves the original bare Console restore and edit path without a workspac
   saveDraft('draft-tenant','draft-user','sql',JSON.stringify(['SELECT 81;','SELECT 82;']));
   render(<SessionProvider><Console/></SessionProvider>);
   await expectSql('SELECT 81;');
-  expect(screen.getAllByRole('tab')).toHaveLength(2);
+  expect(editorTabs()).toHaveLength(2);
   chooseTab(2);await expectSql('SELECT 82;');
   fireEvent.change(screen.getByLabelText('SQL'),{target:{value:'SELECT 83;'}});
   await expectSql('SELECT 83;');
@@ -252,7 +255,7 @@ it.each(['tenant','user','feature'] as const)('destroys old editor memory when t
   go('刷新测试会话');
   await waitFor(()=>expect(screen.getByTestId('draft-identity').textContent).toBe('draft-tenant|draft-user|true'));
   await expectSql('');
-  expect(screen.getAllByRole('tab')).toHaveLength(1);
+  expect(editorTabs()).toHaveLength(1);
 });
 
 it.each(['feature','query','api-only','identifier','full-name'] as const)('does not offer an SQL draft for an unsupported returned %s row or session',async restriction=>{

@@ -20,12 +20,12 @@ jobs:
       CI: 'true'
       TZ: UTC
       BASE: '846d37685dce972780c0cd6798d60a9d61474ca1'
-      PARENT: '846d37685dce972780c0cd6798d60a9d61474ca1'
+      PARENT: 'ec5aaec966c93294bb82eb52141785ff5667900e'
     steps:
       - name: Check out the reviewed public frontend
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Verify exact public ancestry, source and locks
         id: source
@@ -49,7 +49,7 @@ jobs:
               return entries
           old, now = read(os.environ["BASE"]), read("HEAD")
           original = {"web/src/app/App.tsx":["8600f4ec21528d8a6183a18e981e55b7a4d0361b",3213],"web/src/features/catalog/Catalog.tsx":["e00d537cc256870cee8993b39754ca0a221441f9",7852],"web/src/features/sql/Console.tsx":["7c6adc4028af554efa604332e0ef0eb2bc8b6824",17535]}
-          candidate = {"web/src/features/sql/Console.tsx":["6168c683f4448fafb0a2961df2da1e3b5ce53049",18015],"web/src/features/sql/workspace.tsx":["4548d7b917a51f8c6eb471078b147c7b6233f478",4482],"web/src/app/App.tsx":["b26a8ea9d2eb1f93d24fa7c83174feaf7f17af05",3324],"web/src/features/catalog/Catalog.tsx":["706abcc58100e1fd70553f718cabe3842f5fbd52",8815],"web/src/features/catalog/CatalogSqlDraft.test.tsx":["59256104aed8371551ced2f0e456a89f3b05b206",14461]}
+          candidate = {"web/src/features/sql/Console.tsx":["6168c683f4448fafb0a2961df2da1e3b5ce53049",18015],"web/src/features/sql/workspace.tsx":["4548d7b917a51f8c6eb471078b147c7b6233f478",4482],"web/src/app/App.tsx":["b26a8ea9d2eb1f93d24fa7c83174feaf7f17af05",3324],"web/src/features/catalog/Catalog.tsx":["706abcc58100e1fd70553f718cabe3842f5fbd52",8815],"web/src/features/catalog/CatalogSqlDraft.test.tsx":["b6d0322944fd9a4085b69667dd399586177a4dd3",14405]}
           flow = ".github/workflows/public-catalog-console-c14.yml"
           assert len(old)==1325 and len(now)==1328
           assert not set(old)-set(now)
