@@ -13,6 +13,7 @@ import type { DatasetPermission, VisibleColumn } from '../permissions/types';
 import { exportAllowed, newQueryId, restoreTabs, safeDownloadPath, visiblePageCsv } from './model';
 import { ResultColumnHeading, ResultValue } from './ResultValue';
 import type { SqlTab, QueryResponse } from './model';
+import { useSqlWorkspace } from './workspace';
 
 type QueryInput = components['schemas']['QueryInput'];
 type ExportRequest = components['schemas']['ExportRequest'];
@@ -23,12 +24,16 @@ const PAGE_SIZE = 20;
 
 export function Console(): ReactElement {
   const { me } = useSession();
-  const [tabs, setTabs] = useState<SqlTab[]>(() => {
+  const workspace = useSqlWorkspace();
+  const [initial] = useState(() => {
+    if (workspace) return workspace.ensure();
     const restored = restoreTabs(takeDraft(me.tenant.id, me.user.id, 'sql'));
-    return restored.length ? restored : [{ id: '1', sql: '' }];
+    const tabs = restored.length ? restored : [{ id: '1', sql: '' }];
+    return { tabs, active: tabs[0]?.id ?? '1', next: tabs.length + 1 };
   });
-  const [active, setActive] = useState(tabs[0]?.id ?? '1');
-  const next = useRef(tabs.length + 1);
+  const [tabs, setTabs] = useState<SqlTab[]>(initial.tabs);
+  const [active, setActive] = useState(initial.active);
+  const next = useRef(initial.next);
   const editor = useRef<HTMLTextAreaElement>(null);
   const controller = useRef<AbortController | null>(null);
   const runningId = useRef<string | null>(null);
@@ -55,8 +60,10 @@ export function Console(): ReactElement {
   const resources = permissions(tree.data).datasets;
   const history = useRequest<HistoryResponse>('/queries/history?limit=100');
   const sql = tabs.find((tab) => tab.id === active)?.sql ?? '';
+  const workspaceFull = workspace !== null && tabs.length >= 10;
 
   useEffect(() => () => { controller.current?.abort(); treeReq.current?.abort(); }, []);
+  useEffect(() => { workspace?.save({ tabs, active, next: next.current }); }, [workspace, tabs, active]);
   const unsaved = useCallback(() => tabs.some((tab) => tab.sql.trim()) ? ({ editor: 'sql' as const, text: JSON.stringify(tabs.map((tab) => tab.sql)) }) : null, [tabs]);
   useUnsaved(unsaved);
   function setSql(value: string): void {
@@ -238,7 +245,7 @@ export function Console(): ReactElement {
           {canExport && <><Button disabled={exportBusy} onClick={() => { void exportQuery('csv'); }}>导出 CSV</Button>
             <Button disabled={exportBusy} onClick={() => { void exportQuery('xlsx'); }}>导出 Excel</Button></>}
         </Space>
-        {notice && <Alert type="info" message={notice} showIcon />}
+        {(notice || workspaceFull) && <Alert type="info" message={notice || '最多可打开 10 个查询标签。'} showIcon />}
         {error !== null && <RequestError error={error} />}
         {showHistory && <Card title="我的最近查询" size="small">
           {history.error !== null && <RequestError error={history.error} retry={history.retry} />}

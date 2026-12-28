@@ -1,0 +1,141 @@
+name: Catalog to non-executing SQL draft and editor regressions
+'on':
+  push:
+    branches: ['codex/public-catalog-console-c14-846d376']
+    paths:
+      - '.github/workflows/public-catalog-console-c14.yml'
+      - 'web/src/features/sql/Console.tsx'
+      - 'web/src/features/sql/workspace.tsx'
+      - 'web/src/app/App.tsx'
+      - 'web/src/features/catalog/Catalog.tsx'
+      - 'web/src/features/catalog/CatalogSqlDraft.test.tsx'
+permissions:
+  contents: read
+jobs:
+  catalog-draft:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CI: 'true'
+      TZ: UTC
+      BASE: '846d37685dce972780c0cd6798d60a9d61474ca1'
+      PARENT: '846d37685dce972780c0cd6798d60a9d61474ca1'
+    steps:
+      - name: Check out the reviewed public frontend
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact public ancestry, source and locks
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list -n1 --parents HEAD)" = "$GITHUB_SHA $PARENT"
+          test "$(git rev-parse "$BASE^{tree}")" = 'c4e6cf46ec7efeb3c58e5627da8fcec56c77e060'
+          python3 - <<'PY'
+          import os, subprocess
+
+          def read(ref):
+              entries = {}
+              for record in subprocess.check_output(["git","ls-tree","-rlz",ref]).split(b"\0"):
+                  if record:
+                      meta,path = record.split(b"\t",1)
+                      mode,kind,sha,size = meta.decode().split()
+                      assert kind=="blob"
+                      entries[path.decode()]=(mode,sha,int(size))
+              return entries
+          old, now = read(os.environ["BASE"]), read("HEAD")
+          original = {"web/src/app/App.tsx":["8600f4ec21528d8a6183a18e981e55b7a4d0361b",3213],"web/src/features/catalog/Catalog.tsx":["e00d537cc256870cee8993b39754ca0a221441f9",7852],"web/src/features/sql/Console.tsx":["7c6adc4028af554efa604332e0ef0eb2bc8b6824",17535]}
+          candidate = {"web/src/features/sql/Console.tsx":["6168c683f4448fafb0a2961df2da1e3b5ce53049",18015],"web/src/features/sql/workspace.tsx":["4548d7b917a51f8c6eb471078b147c7b6233f478",4482],"web/src/app/App.tsx":["b26a8ea9d2eb1f93d24fa7c83174feaf7f17af05",3324],"web/src/features/catalog/Catalog.tsx":["706abcc58100e1fd70553f718cabe3842f5fbd52",8815],"web/src/features/catalog/CatalogSqlDraft.test.tsx":["59256104aed8371551ced2f0e456a89f3b05b206",14461]}
+          flow = ".github/workflows/public-catalog-console-c14.yml"
+          assert len(old)==1325 and len(now)==1328
+          assert not set(old)-set(now)
+          assert set(now)-set(old)==(set(candidate)-set(original))|{flow}
+          assert {p for p in old if old[p]!=now[p]}==set(original)
+          for p,(sha,size) in original.items():
+              assert old[p]==("100644",sha,size),p
+          for p,(sha,size) in candidate.items():
+              assert now[p]==("100644",sha,size),p
+          assert now[flow][0]=="100644"
+          assert now["web/package-lock.json"][1]=="0f653ffe0b91994b6090f4a6482cf3ad01eeb583"
+          assert now["web/src/app/router.tsx"]==old["web/src/app/router.tsx"]
+          assert now["web/src/shared/draftStore.ts"]==old["web/src/shared/draftStore.ts"]
+          print("Source guard: 1325 original entries with exactly three changed web files, two new web files and one workflow; no backend, router, lock or persisted storage changes.")
+          PY
+      - name: Set up the established Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install the existing locked web dependencies
+        id: install
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck the application and tests
+        working-directory: web
+        run: npm run typecheck
+      - name: Run the repository lint and architecture guard
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run lint
+      - name: Build the normal web application without deploying
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run build
+      - name: Exercise the real route click, editor recovery and catalog regressions
+        id: component
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          set -u
+          failed=0
+          run_group() {
+            group="$1"; shift
+            npm test -- "$@" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/df-c14-$group.json" || failed=1
+          }
+          run_group handoff src/features/catalog/CatalogSqlDraft.test.tsx
+          run_group detail src/features/catalog/DatasetOverview.test.tsx src/features/catalog/DatasetColumns.test.tsx
+          run_group catalog src/features/catalog/Catalog.test.tsx src/features/catalog/CatalogSort.test.tsx src/features/catalog/CatalogSpace.test.tsx
+          run_group filters src/features/catalog/CatalogEmptyFilters.test.tsx src/features/catalog/CatalogQuality.test.tsx
+          run_group store src/shared/draftStore.test.ts
+          run_group restore src/features/sql/model.test.ts -t 'uses UUIDv4 and restores only known SQL text tabs'
+          run_group shell src/app/App.test.tsx -t 'fetches me before rendering shell'
+          exit "$failed"
+      - name: Check every selected test name and actual result
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const expected={"src/features/catalog/Catalog.test.tsx":["shows returned catalog descriptions freshness and drift on the same paged GET"],"src/features/catalog/CatalogSort.test.tsx":["restores the server sort from the URL and keeps returned order through paging and history","resets only the offset when changing sort and preserves the default request when restored"],"src/features/catalog/CatalogSpace.test.tsx":["restores the visible space from the URL and changes server pages without losing other filters","keeps the all-spaces option with an empty visible tree and honest empty dataset result"],"src/features/catalog/CatalogEmptyFilters.test.tsx":["clears all empty-result filters in one navigation while retaining sort page size and other URL values","does not offer clearing for the successful empty unfiltered catalog","waits for a successful response before offering clearing","does not offer clearing when the filtered request fails","does not confuse an empty out-of-range page with zero matches","does not offer clearing when the filtered page contains returned datasets","offers clearing for a successful zero-match q=missing filter","offers clearing for a successful zero-match kind=lake filter","offers clearing for a successful zero-match space=raw filter"],"src/features/catalog/CatalogQuality.test.tsx":["keeps the original tier-one request and hides quality even when a shared URL contains a quality choice","restores the quality URL and preserves the server-filtered page total through paging and history","resets only the offset for a new quality choice and removes the optional API field when all qualities are selected","does not send an unsupported quality query value or treat it as an active filter","shows only the returned quality metadata at tier 2 without requiring pipeline management or lake access","shows only the returned quality metadata at tier 3 without requiring pipeline management or lake access","clears empty quality_status=failed together with existing filters and restores it on back navigation","clears empty q=missing&kind=lake&space=raw&quality_status=unknown together with existing filters and restores it on back navigation"],"src/features/catalog/DatasetColumns.test.tsx":["shows the returned column dictionary and actual current masking metadata","keeps missing labels and classifications unfilled while reporting the returned mask rule"],"src/features/catalog/DatasetOverview.test.tsx":["shows only current returned logical key and required-filter names in their declared order","describes a visibility-projected key as returned metadata rather than a proven complete key","keeps empty projected lists explicitly unreturned instead of claiming no keys or restrictions","shows a large-table notice from the returned flag even when the row estimate is absent","does not infer a large-table notice from the displayed estimate when the returned flag is false","uses only the new detail response after normal navigation to another dataset"],"src/shared/draftStore.test.ts":["按租户、用户、编辑器分键;取回即删"],"src/features/sql/model.test.ts":["uses UUIDv4 and restores only known SQL text tabs"],"src/app/App.test.tsx":["fetches me before rendering shell and never displays undelivered/unauthorized navigation"],"src/features/catalog/CatalogSqlDraft.test.tsx":["creates only the fixed visible-dataset draft on a real click and never auto-runs it","quotes both valid logical identifier parts for an ordinary reserved-word name","preserves two unsaved editors, their order and active tab across catalog navigation and back/forward without replay","does not consume SSO text while browsing and restores every old editor before appending a clicked dataset","keeps an initialized ten-tab workspace unchanged and stays in the catalog when there is no room","restores ten SSO editors only after entering the console and shows the limit without replacing any of them","does not persist the in-memory workspace when the actual App instance is remounted","preserves the original bare Console restore and edit path without a workspace provider","destroys old editor memory when the actual session tenant scope changes","destroys old editor memory when the actual session user scope changes","destroys old editor memory when the actual session feature scope changes","does not offer an SQL draft for an unsupported returned feature row or session","does not offer an SQL draft for an unsupported returned query row or session","does not offer an SQL draft for an unsupported returned api-only row or session","does not offer an SQL draft for an unsupported returned identifier row or session","does not offer an SQL draft for an unsupported returned full-name row or session"]};
+          const excluded={"src/app/App.test.tsx":["preserves benign return path/query, stops third redirect in 60s, removes only markers","rejects foreign/traversal links and never presents javascript credentials as main links","uses one permission/tier guard for navigation and direct paths"],"src/features/sql/model.test.ts":["copies only the current shown page and protects formula cells","only exposes actual eligible export and same-ID one-time download"]};
+          const seen=new Set(),bad=[];let passed=0,failed=0,notRun=0;
+          for(const group of ['handoff','detail','catalog','filters','store','restore','shell']){
+            const fpath=path.join(process.env.RUNNER_TEMP,'df-c14-'+group+'.json');
+            if(!fs.existsSync(fpath)){bad.push(group+': missing result');continue;}
+            const result=JSON.parse(fs.readFileSync(fpath,'utf8'));
+            if(!result.success)bad.push(group+': suite failed');
+            for(const file of result.testResults){
+              const name=path.relative(process.cwd(),file.name);
+              assert.ok(Object.hasOwn(expected,name)&&!seen.has(name),name);seen.add(name);
+              const selected=[],other=[];
+              for(const a of file.assertionResults){
+                if(a.status==='passed'){passed++;selected.push(a.title);}
+                else if(a.status==='failed'){failed++;selected.push(a.title);bad.push(name+': '+a.title);}
+                else {notRun++;other.push(a.title);}
+              }
+              assert.deepEqual(selected.sort(),[...expected[name]].sort(),name+': selected');
+              assert.deepEqual(other.sort(),[...(excluded[name]||[])].sort(),name+': intentionally unselected');
+            }
+          }
+          console.log(JSON.stringify({files:seen.size,passed,failed,notRun,issues:bad}));
+          assert.equal(seen.size,11);assert.equal(passed,49);assert.equal(failed,0);assert.equal(notRun,5);assert.deepEqual(bad,[]);
+          JS
+      - name: Recheck tracked source and original dependency lock
+        if: always() && steps.source.outcome == 'success'
+        run: git diff --exit-code HEAD --

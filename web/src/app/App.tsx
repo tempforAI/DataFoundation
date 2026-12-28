@@ -5,6 +5,7 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { RequestError } from '../shared/RequestState';
 import { visiblePages } from './navigation';
 import { useWorkCounts } from '../features/tasks/useWorkCounts';
+import { SqlWorkspaceProvider } from '../features/sql/workspace';
 import { SessionProvider, useSession } from './session';
 import { mainLink } from './sessionUrl';
 
@@ -39,7 +40,7 @@ function Shell(): ReactElement {
       </Layout.Sider>
       <Layout.Content style={{ padding: 24, minWidth: 0 }}>
         {error !== null && <RequestError error={error} />}
-        <Outlet key={me.tenant.id + ':' + me.user.id} />
+        <SqlWorkspaceProvider><Outlet key={me.tenant.id + ':' + me.user.id} /></SqlWorkspaceProvider>
       </Layout.Content>
     </Layout>
     <Layout.Footer style={{ textAlign: 'center' }}>时间按业务时区 {me.timezone} 显示 · {me.versions.app}</Layout.Footer>

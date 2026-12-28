@@ -1,11 +1,13 @@
-import { Button, Col, Empty, Input, Row, Select, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Col, Empty, Input, Row, Select, Space, Table, Tag, Typography } from 'antd';
+import { useState } from 'react';
 import type { ReactElement } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import type { components } from '../../api/schema';
 import { useSession } from '../../app/session';
 import { businessTime } from '../../shared/format';
 import { Loading, RequestError } from '../../shared/RequestState';
 import { useRequest } from '../../shared/useRequest';
+import { useSqlWorkspace } from '../sql/workspace';
 
 type Dataset = components['schemas']['DatasetRead'];
 type DatasetList = components['schemas']['DatasetList'];
@@ -29,6 +31,9 @@ function freshnessDetails(dataset:Dataset,timezone:string):ReactElement{
 }
 export function Catalog():ReactElement{
   const {me}=useSession();
+  const workspace=useSqlWorkspace();
+  const navigate=useNavigate();
+  const [draftNotice,setDraftNotice]=useState('');
   const [params,setParams]=useSearchParams();
   const q=params.get('q')??'',kind=params.get('kind')??'',space=params.get('space')??'';
   const showQuality=me.deployment.tier>=2;
@@ -50,10 +55,18 @@ export function Catalog():ReactElement{
   const canClearFilters=hasFilters&&isEmptyResult;
   const emptyDescription=result.busy?'正在读取数据集':result.error!==null?'暂时无法读取数据集':isEmptyResult?(hasFilters?'没有符合条件的数据集':'还没有可访问的数据集'):'当前页没有数据集';
   function clearFilters():void{const next=new URLSearchParams(params);for(const key of ['q','kind','space','offset',...(showQuality?['quality_status']:[])])next.delete(key);setParams(next);}
+  function openSql(dataset:Dataset):void{
+    if(workspace?.canOpenDataset(dataset)!==true)return;
+    const opened=workspace.openDataset(dataset);
+    if(opened==='opened'){setDraftNotice('');void navigate('/sql');}
+    else if(opened==='full')setDraftNotice('最多可打开 10 个查询标签。');
+    else setDraftNotice('无法打开该数据集的 SQL 草稿。');
+  }
   return <Space direction="vertical" size={16} style={{width:'100%'}}>
     <Space style={{justifyContent:'space-between',width:'100%'}}><Typography.Title level={2} style={{margin:0}}>数据目录</Typography.Title>
       {me.features.includes('df.dataset.manage')&&<Link to="/catalog/suggestions"><Button>编目建议</Button></Link>}</Space>
     <Typography.Paragraph type="secondary">只列当前有权发现的数据集；隐藏字段和无权数据集不出现。</Typography.Paragraph>
+    {draftNotice&&<Alert type="info" showIcon message={draftNotice}/>}
     <Row gutter={[16,16]} style={{width:'100%'}}>
       <Col xs={24} md={6}>
         <nav aria-label="数据目录空间">
@@ -84,6 +97,7 @@ export function Catalog():ReactElement{
               {title:'新鲜度与结构',key:'freshness',render:(_,d)=>freshnessDetails(d,me.timezone)},
               ...(showQuality?[{title:'质量状态',key:'quality',render:(_:unknown,d:Dataset)=><Tag color={QUALITY[d.quality_status]?.color}>{QUALITY[d.quality_status]?.label??'—'}</Tag>}]:[]),
               {title:'我的权限',key:'actions',render:(_,d)=><Space wrap>{d.my_actions.map(a=><Tag key={a}>{a}</Tag>)}</Space>},
+              ...(workspace!==null&&me.features.includes('df.sql.use')?[{title:'操作',key:'open_sql',render:(_:unknown,d:Dataset)=>workspace.canOpenDataset(d)?<Button onClick={()=>openSql(d)}>在 SQL 控制台打开</Button>:<Typography.Text type="secondary">—</Typography.Text>}]:[]),
               {title:'更新',key:'updated',render:(_,d)=>businessTime(d.updated_at,me.timezone)},
             ]}/>
         </Space>
