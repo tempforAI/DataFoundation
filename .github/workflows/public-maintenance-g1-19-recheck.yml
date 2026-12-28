@@ -1,0 +1,546 @@
+name: Public maintenance fixture G1-19 recheck after the C13 output guard
+'on':
+  push:
+    branches:
+      - codex/public-g1-19-c13-846d376
+    paths:
+      - .github/workflows/public-maintenance-g1-19-recheck.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  LC_ALL: C.UTF-8
+  PYTHONDONTWRITEBYTECODE: '1'
+  FIXTURE_BASE: '846d37685dce972780c0cd6798d60a9d61474ca1'
+  FIXTURE_BASE_TREE: 'c4e6cf46ec7efeb3c58e5627da8fcec56c77e060'
+  FIXTURE_WORKFLOW: '.github/workflows/public-maintenance-g1-19-recheck.yml'
+  FIXTURE_FIXED: |
+    edf051b61a929da9f58db08f58f63bcc0e827528 89826 docs/17-测试与验收策略.md
+    4407a09694b1a8444c144ff8afefcbbdc89ffb20 10574 docs/progress/P1-04.md
+    4dc522adcba641a2ecc3ae7f7867258094affb7e 5488 server/pyproject.toml
+    8f9d43149dc7c471e772897b6435081ac193b255 99129 server/requirements-dev.lock
+    8715f1d6a98e44898f924381a493d9bb86cc045a 65760 server/requirements.lock
+    67e56105b91ec32bc68c2b9ebcefa93d0f338f23 136 server/tests/__init__.py
+    e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 0 server/tests/fixtures/__init__.py
+    0b73ef2315dbfe75b7718be80a6e05344d800273 5128 server/tests/fixtures/maintenance/README.md
+    e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 0 server/tests/fixtures/maintenance/__init__.py
+    680b2448bcab18ad3eb3206acec6c54789ed3282 15373 server/tests/fixtures/maintenance/core.py
+    bcb6212666c2af82d3a8ff524bf90872cc70cce7 500 server/tests/fixtures/maintenance/dictionaries/identity.json
+    08f2aa3e3541c04b60926f50ae7adf8e4a72cb27 889 server/tests/fixtures/maintenance/dictionaries/names.json
+    e593a37194740a52f93061bdbb48499a012d22db 1335 server/tests/fixtures/maintenance/dictionaries/parts.json
+    77828ed3d91e7dc14665b3e9a40a1f994f69612a 986 server/tests/fixtures/maintenance/dictionaries/plant.json
+    ae95ab4cd1204dad50b0324bc6540b31724842d1 12445 server/tests/fixtures/maintenance/dictionaries/source_tables.json
+    fe18efba4f23c613f8a2a54c0276cd3fe58c9926 2538 server/tests/fixtures/maintenance/expected/eval.sha256
+    7d2a4c787645e3916b56ebab19bf033b88628f47 537 server/tests/fixtures/maintenance/expected/s10k.sha256
+    ff43748d32280d5daac0c2f2e96e652e3f01000d 537 server/tests/fixtures/maintenance/expected/s10m.sha256
+    d3ea313f3621dfdf43bc844abcc8fa82df1d69d9 631 server/tests/fixtures/maintenance/expected/s1m.sha256
+    b2e9481c405db81d6f4bdfc796ada9362a1d8771 11590 server/tests/fixtures/maintenance/generate.py
+    9c3d86c4ac1f394ec20a322a94eeb7d907cecc15 5986 server/tests/fixtures/maintenance/output_guard.py
+    78ddcc49f66830852b21453881697b2280f36c2c 18043 server/tests/fixtures/maintenance/loaders.py
+    28db8cf2beca64225a069b981317164c37ed7d71 16532 server/tests/fixtures/maintenance/quirks.py
+    937d302b5fc6b90b447e9f4aa208316d114f4a56 9644 server/tests/fixtures/maintenance/source.py
+    7201bebdbb7884222ee70627b60da0b5a6588e57 10283 server/tests/fixtures/test_maintenance_generator.py
+jobs:
+  fixture-recheck:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false && github.ref == 'refs/heads/codex/public-g1-19-c13-846d376'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Checkout exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify immutable source and original frozen inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+          
+          repo = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          os.chdir(repo)
+          base = os.environ["FIXTURE_BASE"]
+          workflow = os.environ["FIXTURE_WORKFLOW"]
+          
+          def git(*args):
+              return subprocess.check_output(["git", *args], cwd=repo)
+          
+          head = os.environ["GITHUB_SHA"]
+          if git("rev-list", "--parents", "-n", "1", "HEAD").decode().strip() != f"{head} {base}":
+              raise SystemExit("unexpected head or sole parent")
+          if git("rev-parse", base + "^{tree}").decode().strip() != os.environ["FIXTURE_BASE_TREE"]:
+              raise SystemExit("unexpected base tree")
+          
+          def entries(ref):
+              result = {}
+              for item in git("ls-tree", "-r", "-z", ref).split(b"\0"):
+                  if not item:
+                      continue
+                  header, path = item.split(b"\t", 1)
+                  mode, kind, sha = header.decode().split()
+                  if kind != "blob":
+                      raise SystemExit("unexpected non-blob")
+                  result[path.decode()] = (mode, sha)
+              return result
+          
+          before, after = entries(base), entries("HEAD")
+          if len(before) != 1325 or len(after) != 1326:
+              raise SystemExit("unexpected tracked file denominator")
+          if set(after) - set(before) != {workflow} or set(before) - set(after):
+              raise SystemExit("change outside sole new workflow")
+          if any(after[path] != value for path, value in before.items()):
+              raise SystemExit("existing file changed")
+          for path, (mode, sha) in after.items():
+              item = repo / path
+              if not item.is_file() or item.is_symlink():
+                  raise SystemExit("missing or unexpected worktree item")
+              if git("hash-object", "--", path).decode().strip() != sha:
+                  raise SystemExit("worktree content changed")
+              actual_mode = "100755" if item.stat().st_mode & 0o111 else "100644"
+              if mode != actual_mode:
+                  raise SystemExit("worktree mode changed")
+          fixed = os.environ["FIXTURE_FIXED"].splitlines()
+          for line in fixed:
+              sha, size, path = line.split(" ", 2)
+              frozen_mode = "100755" if path == "server/tests/fixtures/maintenance/generate.py" else "100644"
+              if after[path] != (frozen_mode, sha) or (repo / path).stat().st_size != int(size):
+                  raise SystemExit("frozen input changed")
+          if git("status", "--porcelain", "--untracked-files=normal").strip():
+              raise SystemExit("unexpected worktree additions")
+          if git("ls-files", "server/tests/.data").strip():
+              raise SystemExit("generated data tracked")
+          print("SOURCE_GUARD files=1326 base_unchanged=1325 added_workflow=1 frozen_inputs=25 locks_unchanged=true generated_data_tracked=0")
+          PY
+
+      - name: Python from existing supported series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Initial standard-runner resource budget
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT}" = github-hosted
+          test "${RUNNER_OS}" = Linux
+          test -x /usr/bin/time
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+          g = 1 << 30
+          mem = {}
+          for line in Path("/proc/meminfo").read_text().splitlines():
+              key, value = line.split(":", 1)
+              mem[key] = int(value.strip().split()[0]) * 1024
+          free = shutil.disk_usage(os.environ["RUNNER_TEMP"]).free
+          cpus = len(os.sched_getaffinity(0))
+          print("INITIAL_RESOURCE " + json.dumps({"affinity_cpus": cpus, "host_total_bytes": mem["MemTotal"],
+                 "host_available_bytes": mem["MemAvailable"], "free_temp_bytes": free}, sort_keys=True))
+          if cpus < 4 or mem["MemTotal"] < 12*g or mem["MemAvailable"] < 10*g or free < 12*g:
+              raise SystemExit("HOLD insufficient_resources_for_reserved_budget")
+          PY
+      - name: Install unchanged hash-locked existing environment
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+          server/.venv/bin/python -c 'import duckdb; assert duckdb.__version__ == "2.0.1"; print("DuckDB", duckdb.__version__)'
+      - name: Recheck four profiles twice through original CLI
+        timeout-minutes: 40
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import shutil
+          import signal
+          import subprocess
+          import sys
+          import time
+          
+          GIB = 1 << 30
+          repo = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve()
+          owned = runner_temp / ("df-maintenance-" + os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"])
+          summary_path = runner_temp / "df-maintenance-summary.json"
+          python = repo / "server/.venv/bin/python"
+          generator = repo / "server/tests/fixtures/maintenance/generate.py"
+          expected_dir = generator.parent / "expected"
+          profiles = (("eval", 30), ("s10k", 30), ("s1m", 180), ("s10m", 900))
+          results = []
+          status = "failure"
+          
+          def memory():
+              info = {}
+              for line in Path("/proc/meminfo").read_text().splitlines():
+                  key, value = line.split(":", 1)
+                  info[key] = int(value.strip().split()[0]) * 1024
+              total, available = info["MemTotal"], info["MemAvailable"]
+              maximum, current = None, None
+              limit_file = Path("/sys/fs/cgroup/memory.max")
+              current_file = Path("/sys/fs/cgroup/memory.current")
+              if limit_file.is_file():
+                  text = limit_file.read_text().strip()
+                  if text.isdecimal():
+                      maximum = int(text)
+                      total = min(total, maximum)
+                      if current_file.is_file():
+                          current = int(current_file.read_text().strip())
+                          available = min(available, max(0, maximum - current))
+              return {"effective_total_bytes": total, "available_bytes": available,
+                      "observed_cgroup_limit_bytes": maximum, "observed_cgroup_current_bytes": current}
+          
+          def cpu():
+              count = len(os.sched_getaffinity(0))
+              quota = None
+              p = Path("/sys/fs/cgroup/cpu.max")
+              if p.is_file():
+                  q, period = p.read_text().split()
+                  if q != "max":
+                      quota = int(q) / int(period)
+                      count = min(count, quota)
+              return {"effective_cpus": count, "observed_cgroup_cpus": quota}
+          
+          def snapshot():
+              return {"memory": memory(), "cpu": cpu(),
+                      "free_temp_bytes": shutil.disk_usage(runner_temp).free}
+          
+          def hold(reason):
+              print("HOLD " + reason, flush=True)
+              raise RuntimeError("resource_hold")
+          
+          def preflight(initial=False):
+              observed = snapshot()
+              print("RESOURCE " + json.dumps(observed, sort_keys=True), flush=True)
+              if observed["cpu"]["effective_cpus"] < 4:
+                  hold("fewer_than_4_effective_cpus")
+              if observed["memory"]["effective_total_bytes"] < 12 * GIB:
+                  hold("less_than_12_GiB_effective_total_memory")
+              if observed["memory"]["available_bytes"] < 10 * GIB:
+                  hold("less_than_10_GiB_available_memory")
+              if observed["free_temp_bytes"] < (12 if initial else 8) * GIB:
+                  hold("insufficient_free_temporary_disk")
+              return observed
+          
+          def group_rss_kib(pid):
+              seen, pending, total = set(), [pid], 0
+              while pending:
+                  item = pending.pop()
+                  if item in seen:
+                      continue
+                  seen.add(item)
+                  base = Path("/proc") / str(item)
+                  try:
+                      for line in (base / "status").read_text().splitlines():
+                          if line.startswith("VmRSS:"):
+                              total += int(line.split()[1])
+                              break
+                      children = base / "task" / str(item) / "children"
+                      pending.extend(int(x) for x in children.read_text().split())
+                  except (FileNotFoundError, ProcessLookupError):
+                      pass
+              return total
+          
+          def stop(proc):
+              if proc.poll() is not None:
+                  return
+              try:
+                  os.killpg(proc.pid, signal.SIGTERM)
+              except ProcessLookupError:
+                  return
+              try:
+                  proc.wait(timeout=5)
+              except subprocess.TimeoutExpired:
+                  try:
+                      os.killpg(proc.pid, signal.SIGKILL)
+                  except ProcessLookupError:
+                      pass
+                  proc.wait(timeout=5)
+          
+          def parse_expected(profile):
+              result = {}
+              for line in (expected_dir / (profile + ".sha256")).read_text(encoding="utf-8").splitlines():
+                  digest, rel = line.split(None, 1)
+                  path = Path(rel)
+                  if not re.fullmatch(r"[0-9a-f]{64}", digest) or path.is_absolute() or ".." in path.parts:
+                      raise ValueError("invalid_expected_entry")
+                  if rel in result:
+                      raise ValueError("duplicate_expected_entry")
+                  result[rel] = digest
+              return result
+          
+          def hashes(out):
+              result = {}
+              for path in sorted(out.rglob("*")):
+                  if path.is_symlink():
+                      raise ValueError("unexpected_symlink")
+                  if not path.is_file():
+                      continue
+                  rel = path.relative_to(out).as_posix()
+                  if not rel.endswith((".json", ".parquet")):
+                      raise ValueError("unexpected_output_extension")
+                  digest = hashlib.sha256()
+                  with path.open("rb") as handle:
+                      for block in iter(lambda: handle.read(1 << 20), b""):
+                          digest.update(block)
+                  result[rel] = digest.hexdigest()
+              return result
+          
+          def compare_expected(profile, run, actual, expected):
+              diffs = []
+              for rel in sorted(set(expected) - set(actual)):
+                  diffs.append(("missing", rel))
+              for rel in sorted(set(actual) - set(expected)):
+                  diffs.append(("extra", rel))
+              for rel in sorted(set(actual) & set(expected)):
+                  if actual[rel] != expected[rel]:
+                      diffs.append(("mismatch", rel))
+              for kind, rel in diffs:
+                  print("DIFFERENCE " + json.dumps({"profile": profile, "run": run,
+                                                   "kind": kind, "file": rel}, sort_keys=True), flush=True)
+              return len(diffs)
+          
+          def bytewise(a, b, files):
+              for rel in files:
+                  with (a / rel).open("rb") as left, (b / rel).open("rb") as right:
+                      while True:
+                          x, y = left.read(1 << 20), right.read(1 << 20)
+                          if x != y:
+                              print("BYTE_DIFFERENCE " + rel, flush=True)
+                              return False
+                          if not x:
+                              break
+              return True
+          
+          def run_one(profile, number, limit):
+              before = preflight()
+              work = owned / profile / ("run" + str(number))
+              work.mkdir(parents=True, exist_ok=False)
+              out = work / "out"
+              out.mkdir()
+              if list(out.iterdir()):
+                  raise ValueError("output_not_empty")
+              log = work / "generator.log"
+              stats = work / "process.tsv"
+              cmd = ["/usr/bin/time", "-f", "%e\t%M\t%x", "-o", str(stats),
+                     str(python), str(generator), "--profile", profile, "--seed", "20261216",
+                     "--tenant", "T1", "--out", str(out), "--verify"]
+              started = time.monotonic()
+              reason = None
+              peak_group = 0
+              min_free = before["free_temp_bytes"]
+              min_available = before["memory"]["available_bytes"]
+              proc = None
+              try:
+                  with log.open("wb") as output:
+                      proc = subprocess.Popen(cmd, cwd=work, stdout=output, stderr=subprocess.STDOUT,
+                                              start_new_session=True)
+                      while proc.poll() is None:
+                          elapsed = time.monotonic() - started
+                          observed = snapshot()
+                          min_free = min(min_free, observed["free_temp_bytes"])
+                          min_available = min(min_available, observed["memory"]["available_bytes"])
+                          peak_group = max(peak_group, group_rss_kib(proc.pid))
+                          if elapsed > limit:
+                              reason = "wall_timeout"
+                          elif min_free < 2 * GIB:
+                              reason = "free_disk_below_2_GiB"
+                          elif min_available < GIB:
+                              reason = "available_memory_below_1_GiB"
+                          elif peak_group > 8 * GIB // 1024:
+                              reason = "process_group_rss_above_8_GiB"
+                          if reason is not None:
+                              stop(proc)
+                              break
+                          time.sleep(0.25)
+                      rc = proc.wait()
+              finally:
+                  if proc is not None:
+                      stop(proc)
+              peak_rss = None
+              measured_elapsed = None
+              if stats.is_file():
+                  for line in stats.read_text(errors="replace").splitlines():
+                      fields = line.split("\t")
+                      if len(fields) == 3 and re.fullmatch(r"\d+(?:\.\d+)?", fields[0]) and fields[1].isdecimal():
+                          measured_elapsed = float(fields[0])
+                          peak_rss = int(fields[1])
+              # Emit only counters and mismatch filenames, never generated rows, SQL, manifests or raw exceptions.
+              for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+                  if (re.fullmatch(r"生成 (eval|s10k|s1m|s10m):\d+ 张表 \d+ 行,\d+\.\d 秒", line)
+                          or line in ("校验和与 expected 一致", "校验和与 expected 不一致")
+                          or re.fullmatch(r"校验失败:(?:缺少|多出|不一致) [A-Za-z0-9_./-]+", line)):
+                      print("GENERATOR " + line, flush=True)
+              record = {"profile": profile, "run": number, "cli_exit_code": rc,
+                        "wall_seconds": round(time.monotonic() - started, 3),
+                        "gnu_time_seconds": measured_elapsed, "gnu_time_peak_rss_kib": peak_rss,
+                        "sampled_peak_group_rss_kib": peak_group, "min_free_temp_bytes": min_free,
+                        "min_available_memory_bytes": min_available, "abort_reason": reason}
+              actual = hashes(out)
+              record["expected_differences"] = compare_expected(profile, number, actual, parse_expected(profile))
+              record["generated_files"] = len(actual)
+              record["generated_bytes"] = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
+              results.append(record)
+              print("RUN_RESULT " + json.dumps(record, sort_keys=True), flush=True)
+              if reason is not None:
+                  hold(reason)
+              return out, actual
+          
+          if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or os.environ.get("RUNNER_OS") != "Linux":
+              raise SystemExit("HOLD standard_GitHub_hosted_Linux_required")
+          if owned.parent != runner_temp or owned.exists():
+              raise SystemExit("HOLD owned_output_directory_not_clean")
+          owned.mkdir()
+          try:
+              preflight(initial=True)
+              for profile, limit in profiles:
+                  first, first_hashes = run_one(profile, 1, limit)
+                  second, second_hashes = run_one(profile, 2, limit)
+                  identical = first_hashes == second_hashes and bytewise(first, second, sorted(first_hashes))
+                  print("PROFILE_RESULT " + json.dumps({"profile": profile, "pair_byte_identical": identical,
+                                                       "paired_files": len(first_hashes)}, sort_keys=True), flush=True)
+                  if not identical:
+                      raise RuntimeError("generation_determinism_failed")
+                  if any(r["cli_exit_code"] != 0 or r["expected_differences"] != 0 for r in results[-2:]):
+                      raise RuntimeError("committed_expected_verification_failed")
+                  shutil.rmtree(owned / profile)
+              if len(results) != 8 or sum(r["generated_files"] for r in results) != 98:
+                  raise RuntimeError("profile_or_file_denominator_changed")
+              status = "passed"
+          except Exception as exc:
+              status = "hold" if str(exc) == "resource_hold" else "failed"
+              print("CHECK_RESULT " + status + " reason_type=" + type(exc).__name__, flush=True)
+              raise
+          finally:
+              shutil.rmtree(owned)
+              if owned.exists():
+                  raise RuntimeError("owned_output_cleanup_failed")
+              summary = {"scope": "17:G1-19 current-public-candidate recheck; not a complete phase gate",
+                         "status": status, "completed_runs": len(results), "planned_runs": 8,
+                         "results": results, "generated_data_uploaded": False, "owned_output_absent": True}
+              summary_path.write_text(json.dumps(summary, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+              print("OWNED_OUTPUT_CLEANUP verified_absent", flush=True)
+          if status != "passed":
+              raise SystemExit(1)
+          print("G1-19_RECHECK passed profiles=4 generations=8 expected_file_checks=98 pair_file_checks=49", flush=True)
+          PY
+      - name: Always remove only this job's owned synthetic output
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import shutil
+          root = Path(os.environ["RUNNER_TEMP"]).resolve()
+          owned = root / ("df-maintenance-" + os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"])
+          if owned.parent != root:
+              raise SystemExit("cleanup path outside owned temporary root")
+          if owned.is_symlink():
+              raise SystemExit("unexpected owned-root symlink")
+          if owned.exists():
+              shutil.rmtree(owned)
+          if owned.exists():
+              raise SystemExit("owned output remains")
+          print("OWNED_OUTPUT_CLEANUP verified_absent")
+          PY
+
+      - name: Always reverify original source, golden checksums and locks
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+          
+          repo = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          os.chdir(repo)
+          base = os.environ["FIXTURE_BASE"]
+          workflow = os.environ["FIXTURE_WORKFLOW"]
+          
+          def git(*args):
+              return subprocess.check_output(["git", *args], cwd=repo)
+          
+          head = os.environ["GITHUB_SHA"]
+          if git("rev-list", "--parents", "-n", "1", "HEAD").decode().strip() != f"{head} {base}":
+              raise SystemExit("unexpected head or sole parent")
+          if git("rev-parse", base + "^{tree}").decode().strip() != os.environ["FIXTURE_BASE_TREE"]:
+              raise SystemExit("unexpected base tree")
+          
+          def entries(ref):
+              result = {}
+              for item in git("ls-tree", "-r", "-z", ref).split(b"\0"):
+                  if not item:
+                      continue
+                  header, path = item.split(b"\t", 1)
+                  mode, kind, sha = header.decode().split()
+                  if kind != "blob":
+                      raise SystemExit("unexpected non-blob")
+                  result[path.decode()] = (mode, sha)
+              return result
+          
+          before, after = entries(base), entries("HEAD")
+          if len(before) != 1325 or len(after) != 1326:
+              raise SystemExit("unexpected tracked file denominator")
+          if set(after) - set(before) != {workflow} or set(before) - set(after):
+              raise SystemExit("change outside sole new workflow")
+          if any(after[path] != value for path, value in before.items()):
+              raise SystemExit("existing file changed")
+          for path, (mode, sha) in after.items():
+              item = repo / path
+              if not item.is_file() or item.is_symlink():
+                  raise SystemExit("missing or unexpected worktree item")
+              if git("hash-object", "--", path).decode().strip() != sha:
+                  raise SystemExit("worktree content changed")
+              actual_mode = "100755" if item.stat().st_mode & 0o111 else "100644"
+              if mode != actual_mode:
+                  raise SystemExit("worktree mode changed")
+          fixed = os.environ["FIXTURE_FIXED"].splitlines()
+          for line in fixed:
+              sha, size, path = line.split(" ", 2)
+              frozen_mode = "100755" if path == "server/tests/fixtures/maintenance/generate.py" else "100644"
+              if after[path] != (frozen_mode, sha) or (repo / path).stat().st_size != int(size):
+                  raise SystemExit("frozen input changed")
+          if git("status", "--porcelain", "--untracked-files=normal").strip():
+              raise SystemExit("unexpected worktree additions")
+          if git("ls-files", "server/tests/.data").strip():
+              raise SystemExit("generated data tracked")
+          print("SOURCE_GUARD files=1326 base_unchanged=1325 added_workflow=1 frozen_inputs=25 locks_unchanged=true generated_data_tracked=0")
+          PY
+
+      - name: Publish numeric-only verification summary
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          p = Path(os.environ["RUNNER_TEMP"]) / "df-maintenance-summary.json"
+          if not p.is_file():
+              print("G1-19_RECHECK no_result_or_preflight_blocked; not_passed")
+          else:
+              s = json.loads(p.read_text(encoding="utf-8"))
+              print("FINAL_SUMMARY " + json.dumps(s, sort_keys=True))
+              with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as f:
+                  f.write("## G1-19 current public candidate recheck\n\n")
+                  f.write("Status: " + s["status"] + "; completed generations: " + str(s["completed_runs"]) + "/8.\n\n")
+                  f.write("C13 generator and output guard, original expected checksums and locks retained. No database load; no generated data uploaded.\n")
+                  f.write("This is a current-candidate recheck of an existing implemented check, not full phase acceptance or a performance benchmark.\n")
+          PY
