@@ -20,7 +20,7 @@ jobs:
       - name: Check out the public commit
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Verify baseline, complete source scope and package lock
         id: source
@@ -28,7 +28,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list -n1 --parents HEAD)" = "$GITHUB_SHA $BASE"
+          test "$(git rev-list -n1 --parents HEAD)" = "$GITHUB_SHA 506870a57ab333a06dedb7e1d3868e2aa1b75836"
+          test "$(git rev-list -n1 --parents HEAD^)" = "506870a57ab333a06dedb7e1d3868e2aa1b75836 $BASE"
           test "$(git rev-parse "$BASE^{tree}")" = "$BASE_TREE"
           test "$(git ls-tree -r --name-only "$BASE" | wc -l)" -eq 1311
           test "$(git ls-tree -r --name-only HEAD | wc -l)" -eq 1314
@@ -38,11 +39,13 @@ jobs:
           entries = {
               "README.md": ("cb1f7ce3395ee288aa8428a37a00d031defa31d4", "148ce9b103ed2200c62e7e91af22a2b4e12fc2e0"),
               "web/src/features/catalog/Catalog.tsx": ("726f43985d7fc3971b668eeeb19360ffa873b670", "957307440c809be6fc5d3da5d4a98296074e1e57"),
-              "web/src/features/catalog/CatalogEmptyFilters.test.tsx": (None, "126fe1cb9f9b416888fe7d24c22bdb913aec73bb"),
+              "web/src/features/catalog/CatalogEmptyFilters.test.tsx": (None, "4e59150ebac110e9e0aa3dcfe9d6fd7078d46292"),
               "web/src/features/sources/FileVersion.metadata.test.tsx": (None, "2d6dc64380313c77ba8f8e6f590d54bf750ff718"),
               "web/src/features/sources/FileVersion.tsx": ("7174bafb73bd710d1bcae5c58b105e7467c07f43", "55f8d7d6a02bc4b44af2be21e76ff5143194368a"),
           }
           workflow = ".github/workflows/public-ui-c9.yml"
+          restaged = subprocess.check_output(["git", "diff", "--name-only", "HEAD^", "HEAD"], text=True).splitlines()
+          assert sorted(restaged) == sorted([workflow, "web/src/features/catalog/CatalogEmptyFilters.test.tsx"]), restaged
           changes = subprocess.check_output(["git", "diff", "--no-renames", "--name-status", base, "HEAD"], text=True)
           expected_changes = {path: ("M" if old else "A") for path, (old, new) in entries.items()}
           expected_changes[workflow] = "A"
@@ -57,7 +60,7 @@ jobs:
               assert blob("HEAD", path) == f"100644 blob {new}\t{path}", path
           lock = "web/package-lock.json"
           assert blob(base, lock) == blob("HEAD", lock) == f"100644 blob 0f653ffe0b91994b6090f4a6482cf3ad01eeb583\t{lock}"
-          print("C8 parent and tree verified; 6 scoped changes, 1314 tracked files.")
+          print("C8 baseline and exact first-red parent verified; only the catalog test and this workflow changed since first red.")
           PY
       - name: Verify README local links
         run: |

@@ -61,14 +61,14 @@ it('clears all empty-result filters in one navigation while retaining sort page 
   expect(locationParams()).toEqual({sort:'-updated_at',limit:'50',view:'compact'});
   expect(mock.request).toHaveBeenLastCalledWith('GET','/datasets?limit=50&offset=0&sort=-updated_at',expect.objectContaining({signal:expect.anything()}));
   expect(screen.queryByRole('button',{name:'清除筛选'})).toBeNull();
-  expect((screen.getByRole('textbox',{name:'搜索数据集'}) as HTMLInputElement).value).toBe('');
+  expect((screen.getByRole('searchbox',{name:'搜索数据集'}) as HTMLInputElement).value).toBe('');
   expect(screen.getByRole('button',{name:'全部空间'}).getAttribute('aria-pressed')).toBe('true');
 
   fireEvent.click(screen.getByRole('button',{name:'返回筛选目录'}));
   await screen.findByRole('button',{name:'清除筛选'});
   expect(locationParams()).toEqual({q:'missing',kind:'lake',space:'raw',sort:'-updated_at',limit:'50',offset:'50',view:'compact'});
   expect(mock.request).toHaveBeenLastCalledWith('GET','/datasets?limit=50&offset=50&q=missing&kind=lake&sort=-updated_at&space=raw',expect.objectContaining({signal:expect.anything()}));
-  expect((screen.getByRole('textbox',{name:'搜索数据集'}) as HTMLInputElement).value).toBe('missing');
+  expect((screen.getByRole('searchbox',{name:'搜索数据集'}) as HTMLInputElement).value).toBe('missing');
   expect(mock.request.mock.calls.filter(([,path])=>path.startsWith('/datasets?'))).toHaveLength(3);
   expect(mock.request.mock.calls.filter(([,path])=>path==='/catalog/tree?purpose=query')).toHaveLength(1);
 });
@@ -105,7 +105,7 @@ it('does not offer clearing when the filtered request fails',async()=>{
     throw new Error('合成请求暂不可用');
   });
   mount('/catalog?q=missing');
-  await screen.findByRole('button',{name:'重试'});
+  await screen.findByRole('button',{name:/^重\s*试$/});
   expect(screen.queryByText('没有符合条件的数据集')).toBeNull();
   expect(screen.queryByRole('button',{name:'清除筛选'})).toBeNull();
 });
