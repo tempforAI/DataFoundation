@@ -1,0 +1,140 @@
+name: Public native median and percentile ordinary checks
+'on':
+  push:
+    branches:
+      - codex/public-native-distribution-v1-b7cc53c
+    paths:
+      - .github/workflows/public-native-distribution.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  PYTHONDONTWRITEBYTECODE: '1'
+  DISTRIBUTION_BASE: 'b7cc53cfde0108d8d5a725e9155ead566bc769ae'
+  DISTRIBUTION_BASE_TREE: '1696419649aa40ec6001d3bd12f27d03d8803972'
+  DISTRIBUTION_WORKFLOW: '.github/workflows/public-native-distribution.yml'
+  DISTRIBUTION_SOURCES: |
+    752cf4b55d84c4400b1352bfc20238b95c66c919 server/datafoundation/semantic/simple_compile.py
+    22af6ffd0018bd487207562d204c90c61a52601e server/tests/dashboards/test_native_distribution_metrics.py
+  DISTRIBUTION_FIXED: |
+    4f3e2ecb63a13a020863b720ecb24c0e9ad73c88 server/datafoundation/semantic/simple_document.py
+    ab001427f3d1bf4a96198a87eb0ea4618dd74946 server/datafoundation/dashboards/simple_plan.py
+    edd85bd064b525068cbcda30476cb95590ff24d7 server/datafoundation/gateway/rewrite.py
+    e458efa1c45ba773a934a32ed5bd875018020089 server/datafoundation/gateway/syntax.py
+    4cded82cfa3c3f9390aafdd98e6278d423072f9c server/datafoundation/policy/decision.py
+    c594a5fc434d0bc973d761f6dd65d560c3d09801 server/datafoundation/engine/factory.py
+    443dd17e7c69277fb061ecc024d98d5c2069176e server/tests/dashboards/test_simple_plan.py
+    49fa3d428bd85fd765bf9bcf25d53e022878ecbf server/tests/dashboards/test_native_filter_binding.py
+    c9e64bc8e363b62e9028611843fba5963e278c44 server/tests/semantic/test_simple_document.py
+    1f4695dc8c53a93eac95ce0477bfb2fcfb1cfbb5 server/tests/semantic/test_simple_compile.py
+    3491daf33bcb7a95e40188d18619396c44b94d63 server/tests/conftest.py
+    4dc522adcba641a2ecc3ae7f7867258094affb7e server/pyproject.toml
+    8f9d43149dc7c471e772897b6435081ac193b255 server/requirements-dev.lock
+    8715f1d6a98e44898f924381a493d9bb86cc045a server/requirements.lock
+    43d1e34479d8072c2b764fe6c7bd84c2f71cdeaa docs/09-指标与语义层.md
+    f0c47acf15ad135403b84146998c1b315be47950 docs/07-SQL网关与数据权限.md
+    ede435d2c314a70c4811e42ac1ac3661529bd959 .github/workflows/public-integrated-cohort1.yml
+jobs:
+  native-distribution:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-native-distribution-v1-b7cc53c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out only this public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact public source and lock preimages
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$DISTRIBUTION_BASE"
+          test "$(git rev-parse "$DISTRIBUTION_BASE^{tree}")" = "$DISTRIBUTION_BASE_TREE"
+          test "$(git rev-list --parents -n1 HEAD | awk '{print NF}')" -eq 2
+          expected="$( { printf '%s\n' "$DISTRIBUTION_WORKFLOW"; printf '%s\n' "$DISTRIBUTION_SOURCES" | awk 'NF == 2 { print $2 }'; } | LC_ALL=C sort)"
+          test "$(git diff --name-only --no-renames "$DISTRIBUTION_BASE" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git ls-tree -r --name-only "$DISTRIBUTION_BASE" | wc -l)" -eq 1278
+          test "$(git ls-tree -r --name-only HEAD | wc -l)" -eq 1280
+          test "$(git ls-tree -r --name-only HEAD -- .github/workflows | LC_ALL=C sort)" = "$(printf '%s\n' '.github/workflows/public-integrated-cohort1.yml' "$DISTRIBUTION_WORKFLOW" | LC_ALL=C sort)"
+          test "$(git rev-parse "$DISTRIBUTION_BASE:server/datafoundation/semantic/simple_compile.py")" = "156c00e129b5f16c0e441f400b937edb423c6240"
+          test -z "$(git ls-tree "$DISTRIBUTION_BASE" -- server/tests/dashboards/test_native_distribution_metrics.py "$DISTRIBUTION_WORKFLOW")"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$DISTRIBUTION_SOURCES"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+            test "$(git rev-parse "$DISTRIBUTION_BASE:$file")" = "$sha"
+          done <<< "$DISTRIBUTION_FIXED"
+          git diff --quiet HEAD --
+          printf 'Verified public native distribution candidate %s; one compiler, one ordinary test and one workflow differ.\n' "$GITHUB_SHA"
+      - name: Set up supported Python
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install hash-locked public Python wheels only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python --version
+          python -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+          server/.venv/bin/python -c 'import duckdb; from importlib.metadata import version; assert duckdb.__version__ == "2.0.1"; assert version("sqlglot") == "30.40.0"; print("DuckDB", duckdb.__version__, "SQLGlot", version("sqlglot"))'
+      - name: Original Ruff format check
+        run: server/.venv/bin/ruff format --check server scripts
+      - name: Original Ruff lint check
+        run: server/.venv/bin/ruff check server scripts
+      - name: Original configured mypy check
+        working-directory: server
+        run: .venv/bin/mypy
+      - name: Strict typing of the two changed Python sources
+        working-directory: server
+        run: .venv/bin/mypy --strict datafoundation/semantic/simple_compile.py tests/dashboards/test_native_distribution_metrics.py
+      - name: Run four reviewed ordinary synthetic metric nodes
+        working-directory: server
+        env:
+          DF_TEST_GATE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m pytest -q -x -s -p no:cacheprovider --basetemp="$RUNNER_TEMP/native-distribution-pytest" --junitxml="$RUNNER_TEMP/native-distribution.xml" \
+            tests/dashboards/test_native_distribution_metrics.py::test_native_median_uses_direct_decimal_metric \
+            tests/dashboards/test_native_distribution_metrics.py::test_native_percentile_uses_continuous_direct_decimal_metric \
+            tests/semantic/test_simple_compile.py::test_real_gateway_compiles_direct_metric \
+            tests/dashboards/test_native_filter_binding.py::test_only_opted_in_card_uses_native_date_filter
+          .venv/bin/python - "$RUNNER_TEMP/native-distribution.xml" <<'PY'
+          import sys
+          from collections import Counter
+          from xml.etree import ElementTree as ET
+          expected = Counter([
+              ("tests.dashboards.test_native_distribution_metrics", "test_native_median_uses_direct_decimal_metric"),
+              ("tests.dashboards.test_native_distribution_metrics", "test_native_percentile_uses_continuous_direct_decimal_metric"),
+              ("tests.semantic.test_simple_compile", "test_real_gateway_compiles_direct_metric"),
+              ("tests.dashboards.test_native_filter_binding", "test_only_opted_in_card_uses_native_date_filter"),
+          ])
+          root = ET.parse(sys.argv[1]).getroot()
+          cases = root.findall(".//testcase")
+          assert len(cases) == 4
+          assert Counter((c.attrib["classname"], c.attrib["name"]) for c in cases) == expected
+          assert all(len(list(c)) == 0 for c in cases), "Failure, error, skip or unexpected metadata"
+          suites = root.findall(".//testsuite")
+          assert len(suites) == 1 and int(suites[0].attrib["tests"]) == 4
+          assert all(int(suites[0].attrib[field]) == 0 for field in ("failures", "errors", "skipped"))
+          print("Native distribution ordinary selected: 4 passed, 0 failure/error/skip; full suite not run.")
+          print("Only fixed own in-memory synthetic data was used; no public API or deployed query was executed.")
+          PY
+      - name: Verify tracked source and locks did not change
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
