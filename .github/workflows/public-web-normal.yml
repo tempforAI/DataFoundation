@@ -1,0 +1,103 @@
+name: Public DataFoundation selected ordinary Web tests
+'on':
+  push:
+    branches:
+      - codex/public-ci-web-normal-v2-3e2870e
+    paths:
+      - .github/workflows/public-web-normal.yml
+permissions:
+  contents: read
+jobs:
+  selected-ordinary-web:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-ci-web-normal-v2-3e2870e'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+    steps:
+      - name: Check out only this public commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify public baseline and reviewed test inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD^)" = "3e2870e4569312579b2dabb0accdfb55a3a0dd29"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/public-web-normal.yml"
+          test "$(git rev-parse HEAD:web/package.json)" = "8c5f0f840f91eac285d5eb8f7c3662f410354b74"
+          test "$(git rev-parse HEAD:web/package-lock.json)" = "0f653ffe0b91994b6090f4a6482cf3ad01eeb583"
+          test "$(git rev-parse HEAD:web/vite.config.ts)" = "03a666686cb0335b8311edf1b53503b9c5c3dafa"
+          test "$(git rev-parse HEAD:web/src/shared/format.test.tsx)" = "5db2cd753ebadf2f344e460fd222e1063d1d054e"
+          test "$(git rev-parse HEAD:web/src/features/masterSync/MasterSync.test.tsx)" = "f65788401c6fd53e1dc2582040c35542e11adb02"
+          test "$(git rev-parse HEAD:web/src/features/catalog/DatasetLineage.test.tsx)" = "433845de83b1df125831e5d007d36f8997a9d8ba"
+          test "$(git rev-parse HEAD:web/src/features/sources/SourceObjects.test.tsx)" = "f79a4fba4aea0f76016fc11c5e1689cb61e9c99e"
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install locked public Web dependencies
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          npm ci --no-audit --no-fund
+      - name: Run reviewed ordinary synthetic tests only
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test -- src/shared/format.test.tsx \
+            --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/public-web-format.json"
+          npm test -- \
+            src/features/masterSync/MasterSync.test.tsx \
+            src/features/catalog/DatasetLineage.test.tsx \
+            src/features/sources/SourceObjects.test.tsx \
+            --testNamePattern '^\s*(list has actual route and deployment guard, not fabricated mappings|loads the real encoded route only when opened, shows only returned visible nodes and hidden count|registers the actual discovered object at the displayed source version only after explicit submit)\s*$' \
+            --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/public-web-normal.json"
+          node - "$RUNNER_TEMP/public-web-format.json" "$RUNNER_TEMP/public-web-normal.json" <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const reports = process.argv.slice(2).map(file => JSON.parse(fs.readFileSync(file, 'utf8')));
+          assert.equal(reports.length, 2);
+          const total = key => reports.reduce((sum, report) => {
+            assert.equal(typeof report[key], 'number');
+            return sum + report[key];
+          }, 0);
+          const files = reports.flatMap(report => report.testResults);
+          const expected = [
+            'src/shared/format.test.tsx::uses the supplied business timezone, not browser timezone',
+            'src/features/masterSync/MasterSync.test.tsx::list has actual route and deployment guard, not fabricated mappings',
+            'src/features/catalog/DatasetLineage.test.tsx::loads the real encoded route only when opened, shows only returned visible nodes and hidden count',
+            'src/features/sources/SourceObjects.test.tsx::registers the actual discovered object at the displayed source version only after explicit submit',
+          ].sort();
+          const actual = [];
+          for (const file of files) {
+            for (const test of file.assertionResults) {
+              if (test.status === 'passed') actual.push(path.relative(process.cwd(), file.name) + '::' + test.title);
+              assert.notEqual(test.status, 'failed');
+            }
+          }
+          assert.equal(total('numFailedTests'), 0);
+          assert.equal(total('numPassedTests'), expected.length);
+          assert.equal(total('numTotalTests'), 22);
+          assert.equal(total('numPendingTests'), 18);
+          assert.deepEqual(actual.sort(), expected);
+          console.log(JSON.stringify({
+            selectedPassed: actual.length,
+            originalCasesInReviewedFiles: 22,
+            notSelectedInReviewedFiles: 18,
+            runnerReportedTotal: total('numTotalTests'),
+            runnerReportedPending: total('numPendingTests'),
+            selected: actual
+          }));
+          NODE
+      - name: Verify tracked source and lock did not change
+        shell: bash
+        run: git diff --quiet HEAD --
