@@ -45,6 +45,7 @@ function DatasetDetail():ReactElement{
   const [catalogReceiptUnknown,setCatalogReceiptUnknown]=useState(false);
   const hasCatalogSubject=Boolean(me.tenant?.id&&me.user?.id);
   const ds=result.data;
+  const ownerOfCurrent=ds&&typeof ds.id==='string'&&validId(id)&&ds.id.toLowerCase()===id.toLowerCase()?ds.owner:null;
   const returnedNames=new Set(ds?.columns.filter(c=>!c.is_system&&!c.removed).map(c=>c.name)??[]);
   const primaryKey=ds?.primary_key.filter(name=>returnedNames.has(name))??[];
   const requiredFilters=ds?.required_filters.filter(name=>returnedNames.has(name))??[];
@@ -91,6 +92,7 @@ function DatasetDetail():ReactElement{
         {key:'name',label:'名称',children:ds.label||ds.name},
         {key:'desc',label:'说明',children:ds.description||'—'},
         {key:'meaning',label:'每行含义',children:ds.row_meaning||'—'},
+        {key:'owner',label:'负责人',children:ownerOfCurrent?<Space direction="vertical" size="small"><Typography.Text>{typeof ownerOfCurrent.name==='string'&&ownerOfCurrent.name.trim()?ownerOfCurrent.name:'未返回负责人姓名'}</Typography.Text>{typeof ownerOfCurrent.id==='string'&&validId(ownerOfCurrent.id)&&<Link to={'/catalog?owner_id='+encodeURIComponent(ownerOfCurrent.id)}>查看此人负责的数据集</Link>}</Space>:'未返回负责人'},
         {key:'scope',label:'当前权限',children:ds.my_actions.map(a=><Tag key={a}>{a}</Tag>)},
         {key:'kind',label:'类型',children:ds.api_only?'仅接口读取':ds.kind},
         {key:'primary-key',label:'主键（当前返回）',children:<Space direction="vertical">{primaryKey.length>0?<Space wrap>{primaryKey.map(name=><Tag key={name}>{name}</Tag>)}</Space>:<Typography.Text>未返回可见主键</Typography.Text>}<Typography.Text type="secondary">仅展示本次返回的可见字段，不代表完整主键。</Typography.Text></Space>},
