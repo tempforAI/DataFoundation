@@ -85,7 +85,7 @@ export function Dataset():ReactElement{
       {ds.large_table&&<Alert type="warning" showIcon message="大表数据集" description="查询时请注意数据范围，并遵守服务端要求的必带过滤条件。"/>}
       {ds.schema_drift&&<Alert type="warning" message="检测到结构变更，部分数据可能需要刷新或重新确认。"/>}
       {catalogJob&&<Alert type="success" message="编目任务已提交" description={'任务编号：'+catalogJob}/>}
-      {manages&&<Space wrap>{canEdit&&<Button onClick={()=>{setError(null);setEdit({basis:ds,label:ds.label,description:ds.description,row_meaning:ds.row_meaning});}}>编辑说明</Button>}<Button loading={busy} onClick={()=>{void catalog();}}>生成编目建议</Button><Link to="/catalog/suggestions">查看建议</Link></Space>}
+      {manages&&<Space wrap>{canEdit&&<Button onClick={()=>{setError(null);setEdit({basis:ds,label:ds.label,description:ds.description,row_meaning:ds.row_meaning});}}>编辑说明</Button>}<Button loading={busy} onClick={()=>{void catalog();}}>生成编目建议</Button><Link to={'/catalog/suggestions?dataset_id='+encodeURIComponent(ds.id)}>查看建议</Link></Space>}
       <DatasetRefresh key={ds.id} dataset={ds} manages={manages} onChanged={result.retry}/>
       <DatasetRetire key={'retire-'+ds.id} dataset={ds} feature={me.features.includes('df.dataset.manage')} disabled={busy||approval!==null||edit!==null} onRefresh={result.retry} onRetired={()=>{void navigate('/catalog',{replace:true});}}/>
       {me.features.includes('df.catalog.view')&&<DatasetLineage key={'lineage-'+ds.id} dataset={ds.id} sourceLink={me.features.includes('df.source.manage')}/>}
