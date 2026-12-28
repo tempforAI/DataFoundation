@@ -27,11 +27,12 @@ function TaskDetail({id,changed}:{id:string;changed:()=>void}):ReactElement {
  async function cancel():Promise<void>{if(!job?.cancelable||busy)return;setBusy(true);setError(null);try{const current=await request<Job>('POST','/jobs/'+encodeURIComponent(job.id)+'/cancel');setLatest(current);changed();detail.retry();window.dispatchEvent(new Event(WORK_CHANGED));}catch(err){setError(err);detail.retry();}finally{setBusy(false);}}
  if(!job)return detail.error!==null?<RequestError error={detail.error} retry={detail.retry}/>:<Loading busy={detail.busy}>正在读取任务</Loading>;
  const link=safeWorkLink(job.result_link);
+ const reviewLink=Boolean(me.tenant?.id&&me.user?.id)&&me.features.includes('df.catalog.view')&&me.features.includes('df.dataset.manage')&&typeof job.id==='string'&&validId(job.id)&&validId(id)&&job.id.toLowerCase()===id.toLowerCase()&&job.kind==='ai_catalog'&&job.status==='done'&&job.target.type==='dataset'&&job.target.id!==null&&validId(job.target.id)&&link==='/datasets/'+job.target.id?'/catalog/suggestions?dataset_id='+encodeURIComponent(job.target.id):null;
  return <Space direction="vertical" style={{width:'100%'}}>{detail.error!==null&&<RequestError error={detail.error} retry={detail.retry}/>} {error!==null&&<RequestError error={error}/>}
  <Descriptions title={job.kind_label} column={1} items={[{key:'id',label:'任务编号',children:job.id},{key:'status',label:'状态',children:<Tag>{STATUS[job.status]}</Tag>},{key:'target',label:'对象',children:job.target.id?`${job.target.type}:${job.target.id}`:'—'},{key:'attempts',label:'尝试',children:`${job.attempts} / ${job.max_attempts}`},{key:'run',label:'预计运行',children:businessTime(job.run_at,me.timezone,true)},{key:'start',label:'开始',children:job.started_at?businessTime(job.started_at,me.timezone,true):'—'},{key:'finish',label:'结束',children:job.finished_at?businessTime(job.finished_at,me.timezone,true):'—'}]}/>
  {job.progress&&<Space direction="vertical"><Typography.Text>{job.progress.done} / {job.progress.total} {job.progress.unit}</Typography.Text><Progress percent={Math.floor(job.progress.done/job.progress.total*100)}/></Space>}
  {!job.progress&&job.status==='running'&&<ElapsedJob key={job.started_at??''} startedAt={job.started_at}/> }
- {job.last_error&&<Alert type={job.status==='failed'?'error':'info'} message={job.last_error}/>}{link&&<Link to={link}>查看目标对象</Link>}{job.export_id&&validId(job.export_id)&&<ExportDownload id={job.export_id}/>}
+ {job.last_error&&<Alert type={job.status==='failed'?'error':'info'} message={job.last_error}/>}{link&&<Link to={link}>查看目标对象</Link>}{reviewLink&&<Link to={reviewLink}>查看本表待审建议</Link>}{job.export_id&&validId(job.export_id)&&<ExportDownload id={job.export_id}/>}
  <Space><Button onClick={()=>{setLatest(null);detail.retry();}}>刷新真实状态</Button>{job.cancelable&&<Popconfirm title="取消该任务？已发生的外部操作不会撤回。" okText="确认取消" cancelText="返回" onConfirm={()=>{void cancel();}}><Button danger disabled={busy}>取消任务</Button></Popconfirm>}</Space>
  </Space>;
 }
@@ -51,6 +52,6 @@ export function Tasks():ReactElement {
  {title:'开始',render:(_:unknown,j:Job)=>j.started_at?businessTime(j.started_at,me.timezone,true):'—'},{title:'结束',render:(_:unknown,j:Job)=>j.finished_at?businessTime(j.finished_at,me.timezone,true):'—'},{title:'失败原因',dataIndex:'last_error'},
  {title:'操作',render:(_:unknown,j:Job)=><Button type="link" onClick={()=>setParams({job:j.id})}>{j.cancelable?'详情/取消':'详情'}</Button>}
  ]}/><Pagination current={page} total={result.data?.total??0} pageSize={30} showSizeChanger={false} onChange={setPage}/></Loading>}
- <Drawer title="任务详情" size="large" open={selectedId!==null} onClose={()=>setParams({})}>{selectedId&&<TaskDetail key={selectedId} id={selectedId} changed={refresh}/>}</Drawer>
+ <Drawer title="任务详情" size="large" open={selectedId!==null} onClose={()=>setParams({})}>{selectedId&&<TaskDetail key={JSON.stringify([me.tenant?.id??null,me.user?.id??null,selectedId])} id={selectedId} changed={refresh}/>}</Drawer>
  </Space>;
 }

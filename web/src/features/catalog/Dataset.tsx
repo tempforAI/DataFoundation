@@ -1,5 +1,5 @@
 import { Alert, Button, Descriptions, Input, Modal, Space, Table, Tag, Typography } from 'antd';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { request } from '../../api/client';
@@ -11,6 +11,7 @@ import { useRequest } from '../../shared/useRequest';
 import { DatasetRefresh } from './DatasetRefresh';
 import { DatasetRetire } from './DatasetRetire';
 import { DatasetLineage } from './DatasetLineage';
+import { validId } from '../tasks/workModel';
 
 type DatasetOut=paths['/api/v1/datasets/{id}']['get']['responses'][200]['content']['application/json'];
 type Column=components['schemas']['CatalogColumn'];
@@ -28,13 +29,21 @@ function registeredStamp(ds:DatasetOut):Stamp|null{
   return null;
 }
 export function Dataset():ReactElement{
+  const {id=''}=useParams();const {me}=useSession();
+  return <DatasetDetail key={JSON.stringify([me.tenant?.id??null,me.user?.id??null,id,me.features.includes('df.catalog.view'),me.features.includes('df.dataset.manage')])}/>;
+}
+function DatasetDetail():ReactElement{
   const {id=''}=useParams();const {me}=useSession();const navigate=useNavigate();
+  const alive=useRef(true);const catalogPending=useRef(false);
+  useLayoutEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   const result=useRequest<DatasetOut>('/datasets/'+encodeURIComponent(id));
   const [approval,setApproval]=useState<Approval|null>(null);
   const [edit,setEdit]=useState<Edit|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<unknown>(null);
   const [catalogJob,setCatalogJob]=useState<string|null>(null);
+  const [catalogReceiptUnknown,setCatalogReceiptUnknown]=useState(false);
+  const hasCatalogSubject=Boolean(me.tenant?.id&&me.user?.id);
   const ds=result.data;
   const returnedNames=new Set(ds?.columns.filter(c=>!c.is_system&&!c.removed).map(c=>c.name)??[]);
   const primaryKey=ds?.primary_key.filter(name=>returnedNames.has(name))??[];
@@ -62,9 +71,15 @@ export function Dataset():ReactElement{
     }catch(err){setError(err);}finally{setBusy(false);}
   }
   async function catalog():Promise<void>{
-    if(!ds||!manages||busy)return;setBusy(true);setError(null);
-    try{const out=await request<{job_id:string}>('POST','/catalog/datasets/'+encodeURIComponent(ds.full_name)+'/ai-describe');setCatalogJob(out.job_id);}
-    catch(err){setError(err);}finally{setBusy(false);}
+    if(!hasCatalogSubject||!ds||!validId(id)||ds.id.toLowerCase()!==id.toLowerCase()||!manages||busy||catalogPending.current)return;
+    catalogPending.current=true;setBusy(true);setError(null);setCatalogJob(null);setCatalogReceiptUnknown(false);
+    try{
+      const out=await request<{job_id?:unknown}|null>('POST','/catalog/datasets/'+encodeURIComponent(ds.full_name)+'/ai-describe');
+      if(!alive.current)return;
+      if(typeof out?.job_id!=='string'||!validId(out.job_id)){setCatalogReceiptUnknown(true);return;}
+      setCatalogJob(out.job_id);
+    }catch(err){if(alive.current)setError(err);}
+    finally{catalogPending.current=false;if(alive.current)setBusy(false);}
   }
   return <Space direction="vertical" style={{width:'100%'}}>
     <Link to="/catalog">数据目录</Link>
@@ -84,8 +99,9 @@ export function Dataset():ReactElement{
       ]}/>
       {ds.large_table&&<Alert type="warning" showIcon message="大表数据集" description="查询时请注意数据范围，并遵守服务端要求的必带过滤条件。"/>}
       {ds.schema_drift&&<Alert type="warning" message="检测到结构变更，部分数据可能需要刷新或重新确认。"/>}
-      {catalogJob&&<Alert type="success" message="编目任务已提交" description={'任务编号：'+catalogJob}/>}
-      {manages&&<Space wrap>{canEdit&&<Button onClick={()=>{setError(null);setEdit({basis:ds,label:ds.label,description:ds.description,row_meaning:ds.row_meaning});}}>编辑说明</Button>}<Button loading={busy} onClick={()=>{void catalog();}}>生成编目建议</Button><Link to={'/catalog/suggestions?dataset_id='+encodeURIComponent(ds.id)}>查看建议</Link></Space>}
+      {catalogReceiptUnknown&&<Alert type="warning" showIcon message="编目回执缺少有效任务编号，请在任务中心核对，请勿重复提交。"/>}
+      {catalogJob&&<Alert type="success" message="编目任务已提交" description={<Space direction="vertical"><Typography.Text>{'任务编号：'+catalogJob}</Typography.Text><Link to={'/tasks?job='+encodeURIComponent(catalogJob)}>在任务中心查看进度</Link></Space>}/>}
+      {manages&&<Space wrap>{canEdit&&<Button onClick={()=>{setError(null);setEdit({basis:ds,label:ds.label,description:ds.description,row_meaning:ds.row_meaning});}}>编辑说明</Button>}<Button loading={busy} disabled={!hasCatalogSubject} onClick={()=>{void catalog();}}>生成编目建议</Button><Link to={'/catalog/suggestions?dataset_id='+encodeURIComponent(ds.id)}>查看建议</Link></Space>}
       <DatasetRefresh key={ds.id} dataset={ds} manages={manages} onChanged={result.retry}/>
       <DatasetRetire key={'retire-'+ds.id} dataset={ds} feature={me.features.includes('df.dataset.manage')} disabled={busy||approval!==null||edit!==null} onRefresh={result.retry} onRetired={()=>{void navigate('/catalog',{replace:true});}}/>
       {me.features.includes('df.catalog.view')&&<DatasetLineage key={'lineage-'+ds.id} dataset={ds.id} sourceLink={me.features.includes('df.source.manage')}/>}
