@@ -236,9 +236,7 @@ def test_any_nonempty_stub_is_preserved_and_refused(
 ) -> None:
     output = _copy_output(standard_outputs, "s10k", tmp_path / "output")
     if stub_kind == "generated":
-        status = gen.main(
-            ["--profile", "s10k", "--out", str(output), "--verify", "--load", "stub"]
-        )
+        status = gen.main(["--profile", "s10k", "--out", str(output), "--verify", "--load", "stub"])
         assert status == 0
         assert (output / "stub" / "extend-t1.json").is_file()
         assert capsys.readouterr().err == ""
@@ -259,9 +257,7 @@ def test_unknown_directory_is_refused_before_expected_write_or_load(
     output.mkdir()
     (output / "notes.json").write_bytes(b'{"fictional": "keep"}\n')
     expected_before = _snapshot(frozen_expected_copy)
-    _assert_refused_without_writes(
-        output, capsys, "--write-expected", "--verify", "--load", "stub"
-    )
+    _assert_refused_without_writes(output, capsys, "--write-expected", "--verify", "--load", "stub")
     assert _snapshot(frozen_expected_copy) == expected_before
 
 

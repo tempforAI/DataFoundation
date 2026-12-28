@@ -21,7 +21,7 @@ jobs:
       BASE_TREE: 'edd1439a9ba142eab9a6aad276a66d63b7cbc0ee'
       GENERATOR: 'server/tests/fixtures/maintenance/generate.py'
       TEST_FILE: 'server/tests/fixtures/test_maintenance_output_guard.py'
-      TEST_SHA: '391d9f08753aa8a93c999b5a7d905694b149deae'
+      TEST_SHA: '4f6664a52455c767e1834f9bf46a661c97b91913'
       GUARD_SHA: '9c3d86c4ac1f394ec20a322a94eeb7d907cecc15'
       DOC_SHA: '0b73ef2315dbfe75b7718be80a6e05344d800273'
       FIXED_GENERATOR_SHA: 'b2e9481c405db81d6f4bdfc796ada9362a1d8771'
@@ -30,7 +30,7 @@ jobs:
       - name: Check out the exact public commit
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Verify sole-parent ancestry, full public source scope and locked inputs
         shell: bash
@@ -69,11 +69,23 @@ jobs:
           added = set(now)-set(before)
           parent = parents(head)
           assert len(parent)==1
-          if parent == [base]:
+          first="0ee9ae551dad91dcd0ab917fe63da579d575fd9b"
+          assert parents(first)==[base]
+          first_tree=filetree(first)
+          assert set(first_tree)==set(before)|{test,flow}
+          assert all(first_tree[p]==before[p] for p in before)
+          assert first_tree[test][:2]==("100644","391d9f08753aa8a93c999b5a7d905694b149deae")
+          assert first_tree[flow][:2]==("100644","a49df2eb13147fd912e8fd33f0e1b2238c765856")
+          import ast
+          first_ast=ast.dump(ast.parse(git("show",first+":"+test)), include_attributes=False)
+          candidate_ast=ast.dump(ast.parse(Path(test).read_bytes()), include_attributes=False)
+          assert first_ast==candidate_ast, "formatter-only test changes must preserve the exact AST"
+          if parent == [first]:
               assert not changed and added == {test,flow} and len(now)==1324
-              stage="regression against unchanged C12 generator"
+              assert {p for p in first_tree if first_tree[p]!=now[p]}=={test,flow}
+              stage="same 32 regression cases, formatter-normalized; unmodified C12 generator"
           else:
-              assert parents(parent[0]) == [base] and len(now)==1325
+              assert parents(parent[0]) == [first] and len(now)==1325
               assert changed == {src,doc} and added == {guard,test,flow}
               assert now[src][:2] == ("100755",fixed)
               assert now[guard][:2] == ("100644",os.environ["GUARD_SHA"])
@@ -82,7 +94,7 @@ jobs:
               assert set(prior)==set(before)|{test,flow}
               assert all(prior[p]==before[p] for p in before)
               assert prior[test]==now[test] and prior[flow]==now[flow]
-              stage="same pinned tests and workflow against guarded output"
+              stage="identical normalized regression source and workflow against guarded output"
           for p in (src,test,flow):
               assert git("hash-object","--",p).decode().strip() == now[p][1]
           print(stage+"; original frozen inputs and every unchanged path checked")
