@@ -26,6 +26,10 @@ const datasets:Dataset[]=Array.from({length:61},(_,index)=>{
 
 beforeEach(()=>{
   mock.request.mockReset().mockImplementation(async(_method,path)=>{
+    if(path==='/catalog/tree?purpose=query'){
+      const tree:components['schemas']['TreeOut']={spaces:[{key:'raw',label:'raw',kind:'lake',datasets:datasets.map(d=>({id:d.id,name:d.name,label:d.label,kind:d.kind,queryable:false,api_only:d.api_only}))}]};
+      return tree;
+    }
     const params=new URLSearchParams(path.split('?')[1]);
     const rows=params.get('sort')==='-updated_at'?datasets:[...datasets].sort((a,b)=>a.full_name.localeCompare(b.full_name));
     const offset=Number(params.get('offset')),limit=Number(params.get('limit'));
@@ -35,7 +39,8 @@ beforeEach(()=>{
 });
 afterEach(()=>{
   cleanup();
-  expect(mock.request.mock.calls.every(([method,path])=>method==='GET'&&path.startsWith('/datasets?'))).toBe(true);
+  expect(mock.request.mock.calls.every(([method,path])=>method==='GET'&&(path.startsWith('/datasets?')||path==='/catalog/tree?purpose=query'))).toBe(true);
+  expect(mock.request.mock.calls.filter(([,path])=>path==='/catalog/tree?purpose=query')).toHaveLength(1);
   vi.unstubAllGlobals();
 });
 
