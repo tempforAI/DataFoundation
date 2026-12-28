@@ -1,0 +1,125 @@
+name: Public DataFoundation contract neutrality static check
+'on':
+  push:
+    branches:
+      - codex/public-cohort5-neutrality-static
+    paths:
+      - .github/workflows/public-cohort5-neutrality-static.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  neutrality-static:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false && github.ref == 'refs/heads/codex/public-cohort5-neutrality-static'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact workflow commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check exact parent and unchanged public source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD | cut -d' ' -f2-)" = "94e07597fbc262b54f77ee865b68e77c4bfc519d"
+          test "$(git rev-parse HEAD^:)" = "ece68d7ddfba860a09da32c6e3c6cd262ef160ea"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t.github/workflows/public-cohort5-neutrality-static.yml')"
+          test "$(git ls-tree -r --name-only HEAD^ | wc -l)" -eq 1296
+          test "$(git ls-tree -r --name-only HEAD | wc -l)" -eq 1297
+          test "$(git ls-tree HEAD .github/workflows/public-cohort5-neutrality-static.yml | cut -d' ' -f1)" = 100644
+          test "$(git rev-parse HEAD:contract-tests)" = 0387e911c92d0dbc0e0af812b0e255ab424568f1
+          test -z "$(git status --porcelain --untracked-files=all)"
+          while read -r hash path; do
+            test "$(git rev-parse "HEAD:$path")" = "$hash"
+            test "$(git hash-object "$path")" = "$hash"
+          done <<'PINS'
+          8a529b5e5bf1fbaed1643d54bc925be6c199f71b scripts/check_contract_neutrality.py
+          32ca50eacc69756200c9e7a9a7126d055ed4a137 scripts/contract-neutrality-words.txt
+          9937e1bba2546df544a69a681e57e2559f0e4b46 docs/16-分离度验收标准.md
+          PINS
+          echo 'Exact C5 source and three fixed pins verified.'
+      - name: Set up Python 3.12
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Run original public contract neutrality check
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -I - <<'PY'
+          import hashlib
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import sys
+          import tempfile
+
+          def verify():
+              assert sys.version_info[:2] == (3, 12)
+              rows = subprocess.check_output(
+                  ["git", "ls-files", "--stage", "-z", "--", "contract-tests/"]
+              ).split(b"\0")
+              count = 0
+              for row in rows:
+                  if not row:
+                      continue
+                  meta, raw_path = row.split(b"\t", 1)
+                  mode, expected, stage = meta.split()
+                  path = pathlib.Path(os.fsdecode(raw_path))
+                  if mode != b"100644" or stage != b"0" or path.is_symlink() or not path.is_file():
+                      raise ValueError("scope verification")
+                  data = path.read_bytes()
+                  prefix = f"blob {len(data)}\0".encode("ascii")
+                  if hashlib.sha1(prefix + data).hexdigest().encode("ascii") != expected:
+                      raise ValueError("scope verification")
+                  count += 1
+              if count != 150:
+                  raise ValueError("scope verification")
+              return count
+
+          try:
+              count = verify()
+          except Exception:
+              print("Neutrality: scope verification failed.", flush=True)
+              raise SystemExit(1) from None
+          print(f"Verified tracked contract files={count}", flush=True)
+          try:
+              with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+                  result = subprocess.run(
+                      [sys.executable, "-I", "-B", "scripts/check_contract_neutrality.py"],
+                      stdout=out, stderr=err, timeout=120, check=False,
+                  )
+                  out.seek(0)
+                  lines = out.read().splitlines()
+                  err.seek(0, 2)
+                  summary = re.fullmatch(
+                      rb"neutrality: (0|[1-9][0-9]*) hit\(s\)", lines[-1] if lines else b"",
+                  )
+                  if summary is None or err.tell() != 0:
+                      print(f"Neutrality: rc={result.returncode}; hit_count=unconfirmed", flush=True)
+                      raise SystemExit(1)
+                  hits = int(summary.group(1))
+                  print(f"Neutrality: rc={result.returncode}; hits={hits}", flush=True)
+                  if result.returncode != 0 or hits != 0 or len(lines) != 1:
+                      raise SystemExit(1)
+          except Exception:
+              print("Neutrality: execution or summary verification failed.", flush=True)
+              raise SystemExit(1) from None
+          PY
+      - name: Confirm no source or worktree changes
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git diff --quiet HEAD --
+          echo 'Tracked source and worktree unchanged.'
