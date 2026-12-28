@@ -1,6 +1,7 @@
 """Reserved initial dashboard planning; no data execution, persistence or subscription.
 
-Only absolute DATE ranges, one simple metric per card, and time-range filters.
+Only absolute DATE ranges, one simple metric per card, time-range filters,
+and a bounded AND of categorical string equalities.
 Each request is compiled against the *current* actor and catalog; saved structure
 is not a permission. Unsupported query, chart and filter semantics fail closed.
 """
@@ -18,7 +19,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from datafoundation.gateway.rewrite import CatalogEntry
 from datafoundation.policy.decision import Grant, PolicyPrincipal
-from datafoundation.semantic.simple_compile import CompiledSimple, SimpleQuery, compile_simple
+from datafoundation.semantic.simple_compile import (
+    CompiledSimple,
+    SimpleEquality,
+    SimpleOrder,
+    SimpleQuery,
+    compile_simple,
+)
 from datafoundation.semantic.simple_document import (
     CheckedSimpleDocument,
     DocInvalid,
@@ -61,13 +68,27 @@ class Layout(_Shape):
     h: int = Field(ge=1, le=1000)
 
 
+class CategoricalEquality(_Shape):
+    left: str = Field(min_length=3, max_length=129)
+    op: Literal["eq"]
+    value: str = Field(min_length=1, max_length=1000, repr=False)
+
+
+EqualityGroup = Annotated[list[CategoricalEquality], Field(min_length=1, max_length=10)]
+
+
+class Order(_Shape):
+    by: str = Field(min_length=1, max_length=129)
+    dir: Literal["asc", "desc"]
+
+
 class Query(_Shape):
     metrics: list[str] = Field(min_length=1, max_length=1)
     group_by: list[str] = Field(default_factory=list, max_length=4)
     time_range: DateRange
-    where: list[object] = Field(default_factory=list, max_length=0)
+    where: list[EqualityGroup] = Field(default_factory=list, max_length=1, repr=False)
     compare: None = None
-    order: list[object] = Field(default_factory=list, max_length=0)
+    order: list[Order] = Field(default_factory=list, max_length=3)
     limit: int = Field(default=1000, ge=1, le=5000)
 
 
@@ -140,6 +161,7 @@ def _parse(raw: object) -> Dashboard:
         if (
             not _KEY.fullmatch(query.metrics[0])
             or any(not _DIMENSION.fullmatch(d) for d in query.group_by)
+            or any(not _DIMENSION.fullmatch(term.left) for group in query.where for term in group)
             or len(set(query.group_by)) != len(query.group_by)
             or any(k not in keys for k in w.use_filters)
         ):
@@ -209,7 +231,19 @@ def _compile(
                     raise DocInvalid("unknown_dimension")
             compiled = compile_simple(
                 semantic,
-                SimpleQuery(query.metrics[0], tuple(query.group_by), start, end, query.limit),
+                SimpleQuery(
+                    query.metrics[0],
+                    tuple(query.group_by),
+                    start,
+                    end,
+                    query.limit,
+                    order=tuple(SimpleOrder(item.by, item.dir) for item in query.order),
+                    where=tuple(
+                        SimpleEquality(term.left, term.value)
+                        for group in query.where
+                        for term in group
+                    ),
+                ),
                 catalog=catalog,
                 actor=actor,
                 grants=grants,
