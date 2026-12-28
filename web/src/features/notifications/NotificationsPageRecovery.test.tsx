@@ -244,7 +244,7 @@ it('freezes an existing selection and all old mark controls during a same-path m
   fireEvent.click(checkbox(first.id));
   expect(screen.getByRole('button', { name: SELECTED_READ })).toHaveProperty('disabled', false);
   listReply = () => pending.promise;
-  fireEvent.click(screen.getByRole('button', { name: /^刷新$/ }));
+  fireEvent.click(screen.getByRole('button', { name: '刷 新' }));
   await waitFor(() => expect(pageCalls()).toHaveLength(2));
   expectFrozen(); clickFrozenWrites(); expect(writes()).toHaveLength(0);
   await act(async () => { pending.resolve(readPage(LIST_QUERY + '0')); });
@@ -277,7 +277,7 @@ it('does not recover an offset from a failed same-path refresh', async () => {
   mount('/notifications?unread=true&offset=30&tab=feed');
   await screen.findByText('合成通知 31', { exact: true });
   listReply = () => Promise.reject(new Error('Ordinary synthetic refresh unavailable'));
-  fireEvent.click(screen.getByRole('button', { name: /^刷新$/ }));
+  fireEvent.click(screen.getByRole('button', { name: '刷 新' }));
   await screen.findByRole('alert');
   expect(locationParams()).toEqual({ unread: 'true', offset: '30', tab: 'feed' });
   expect(pageCalls()).toHaveLength(2);
@@ -339,7 +339,7 @@ it.each(['user', 'tenant'] as const)('does not apply the old refresh or selectio
     if (!held) { held = true; return pending.promise; }
     return readPage(path);
   };
-  fireEvent.click(screen.getByRole('button', { name: /^刷新$/ }));
+  fireEvent.click(screen.getByRole('button', { name: '刷 新' }));
   await waitFor(() => expect(pageCalls()).toHaveLength(2));
   const original = member();
   me = subject === 'user' ? { ...original, user: { ...original.user, id: OTHER_USER } } :
@@ -419,7 +419,7 @@ it.each([
   await screen.findByText('本页通知信息未能核对，请刷新后再试。', { exact: true });
   expectFrozen(); clickFrozenWrites();
   expect(locationParams()).toEqual({ unread: 'true', offset: '30', tab: 'feed' });
-  expect(screen.getByRole('button', { name: /^刷新$/ })).toHaveProperty('disabled', false);
+  expect(screen.getByRole('button', { name: '刷 新' })).toHaveProperty('disabled', false);
   expect(pageCalls().map(([, path]) => path)).toEqual([LIST_QUERY + '30']);
   expect(writes()).toHaveLength(0);
 });

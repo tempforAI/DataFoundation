@@ -37,26 +37,31 @@ jobs:
           assert git("rev-parse","HEAD").decode().strip()==head and git("rev-parse",base+"^{tree}").decode().strip()=="5b556fe0584eafdfb3d6c963c49897a6da7ae1fd"
           old=entries(base); assert len(old)==1356 and page in old and not {test,flow}&set(old)
           assert all(old[path]==tuple(record) for path,record in fixed.items())
-          reviewed={"web/src/features/notifications/Notifications.tsx":["100644","21fe020867c70b5579b2db5124f4706958ea359b",7833]}; expected_test=["100644","6f0d251c34d5d134d3290a829e2ec11cb6d15929",23500]; touched=set(reviewed)
-          assert page in touched and (touched&set(old))=={page}
+          reviewed_page=["100644","21fe020867c70b5579b2db5124f4706958ea359b",7833]; final_test=["100644","5aa0152f8c26b8e30690903448522f9c3bc7e9ce",23496]
+          h1="01afcf3d1db8a3a4ca458fe6e377bcdd7e5e7f1e"; h2="041330ffd61b0995fec239446be62f6ef58b3665"; h3="73b31dfc217ef44b040485f3a2c06b55327ad710"
+          inventory={h1:(["100644","0a07ca55bb2fbd52c8436b31d721c2a2f953dcbd",23544],"e21c9e8f57d47d3d192764bcd09455a9fe11cc3b",old[page]),h2:(["100644","6f0d251c34d5d134d3290a829e2ec11cb6d15929",23500],"455c731ea8022ebb754967b990e2328f1ffddd74",old[page]),h3:(["100644","6f0d251c34d5d134d3290a829e2ec11cb6d15929",23500],"455c731ea8022ebb754967b990e2328f1ffddd74",tuple(reviewed_page))}
           history=git("rev-list","--first-parent",base+".."+head).decode().splitlines()
-          initial="01afcf3d1db8a3a4ca458fe6e377bcdd7e5e7f1e"; initial_test=["100644","0a07ca55bb2fbd52c8436b31d721c2a2f953dcbd",23544]
-          assert 2<=len(history)<=6 and history[0]==head and history[-1]==initial
-          before="getByRole('button', { name: '刷新', exact: true })".encode(); after="getByRole('button', { name: /^刷新$/ })".encode()
-          first_source=git("show",initial+":"+test)
-          assert first_source.count(before)==4 and first_source.replace(before,after)==git("show",head+":"+test)
+          assert len(history) in (4,5) and history[0]==head and history[-3:]==[h3,h2,h1]
+          first=git("show",h1+":"+test); prior=git("show",h2+":"+test)
+          a="getByRole('button', { name: '刷新', exact: true })".encode(); b="getByRole('button', { name: /^刷新$/ })".encode(); c="getByRole('button', { name: '刷 新' })".encode()
+          assert first.count(a)==4 and first.replace(a,b)==prior and prior.count(b)==4
+          assert prior==git("show",h3+":"+test) and prior.replace(b,c)==git("show",head+":"+test)
           for index,ref in enumerate(history):
               parent=git("show","-s","--format=%P",ref).decode().split()
               assert parent==[history[index+1] if index+1<len(history) else base]
               current=entries(ref)
-              assert all(current.get(path)==record for path,record in old.items() if path not in touched)
-              assert not set(old)-set(current) and current[test]==tuple(initial_test if ref==initial else expected_test) and current[flow][0]=="100644"
-              if current[page]==old[page]:
-                  assert set(current)-set(old)=={test,flow}
+              assert set(current)==set(old)|{test,flow} and all(current[p]==v for p,v in old.items() if p!=page)
+              assert current[test][0]==current[flow][0]=="100644"
+              if ref in inventory:
+                  test_pin,flow_pin,product_pin=inventory[ref]
+                  assert current[test]==tuple(test_pin) and current[flow][1]==flow_pin and current[page]==product_pin
               else:
-                  assert set(current)-set(old)=={test,flow}|(touched-set(old))
-                  if ref==head: assert all(current.get(path)==tuple(record) for path,record in reviewed.items())
-              if parent==[base]: assert current[page]==old[page]
+                  assert current[test]==tuple(final_test)
+                  if parent==[h3]:
+                      assert current[page]==old[page]
+                  else:
+                      assert ref==head and index==0 and len(history)==5 and current[page]==tuple(reviewed_page)
+                      previous=entries(parent[0]); assert current[flow]==previous[flow] and current[test]==previous[test]
           print("Frozen public base files:",len(old),"; current files:",len(entries(head)),"; only notification rendering and its ordinary read states may change.")
           PY
       - name: Set up the established Node version
