@@ -1,0 +1,224 @@
+name: Public file preview logical types
+'on':
+  push:
+    branches:
+      - codex/public-file-logical-types-v2-b7cc53c
+    paths:
+      - .github/workflows/public-file-logical-types.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  PYTHONDONTWRITEBYTECODE: '1'
+  SOURCE_BASE: 'b7cc53cfde0108d8d5a725e9155ead566bc769ae'
+  SOURCE_BASE_TREE: '1696419649aa40ec6001d3bd12f27d03d8803972'
+  PREVIEW_WORKFLOW: '.github/workflows/public-file-logical-types.yml'
+  PREVIEW_SOURCES: |
+    fa63b4c9584be3d27661023006d3f79185fe021d server/datafoundation/connect/files/task.py
+    b7f3dfb69c2b6196a9be82b0124f84316384fe7c server/tests/connect/test_file_task_unit.py
+    7174bafb73bd710d1bcae5c58b105e7467c07f43 web/src/features/sources/FileVersion.tsx
+    ed8c327d26ad599561b0582408771442a94c84ad web/src/features/sources/FileVersion.test.tsx
+  PREVIEW_FIXED: |
+    88f28e911a23ba0a81f7a3a71ce106f8c9236939 server/datafoundation/connect/files/preflight.py
+    69bef5bd47347685d3220bd2186855b85526ff0a server/datafoundation/connect/files/snapshot.py
+    77bfa598e6fec1d74206017c5de3519210c93c60 server/datafoundation/connect/files/routes.py
+    66a67cefcf47d0879aa079c68cee2467c367efb6 server/datafoundation/connect/files/service.py
+    c594a5fc434d0bc973d761f6dd65d560c3d09801 server/datafoundation/engine/factory.py
+    4dc522adcba641a2ecc3ae7f7867258094affb7e server/pyproject.toml
+    8f9d43149dc7c471e772897b6435081ac193b255 server/requirements-dev.lock
+    8715f1d6a98e44898f924381a493d9bb86cc045a server/requirements.lock
+    3491daf33bcb7a95e40188d18619396c44b94d63 server/tests/conftest.py
+    8c5f0f840f91eac285d5eb8f7c3662f410354b74 web/package.json
+    0f653ffe0b91994b6090f4a6482cf3ad01eeb583 web/package-lock.json
+    57c88ffd67f3791f60134ff6662070e00659eec3 web/src/api/schema.d.ts
+    e2ade31d6d7e852cc5ba38cb4b26512a78ae6147 web/src/api/openapi.json
+    82ba5441f056ef18ea227c740737714feb1da9b0 web/src/api/client.ts
+    e306ba394cc3f174f4a45c43c47f596ec4e908ce web/src/features/sources/types.ts
+    ebd62f391146f27ba41bd1b5f6650130c4da6964 web/src/shared/useRequest.ts
+    03a666686cb0335b8311edf1b53503b9c5c3dafa web/vite.config.ts
+    4ded14860402274adf58defb1a7c376a3cd49c7f web/eslint.config.js
+jobs:
+  python-preview:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-file-logical-types-v2-b7cc53c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out only this public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact reviewed public source
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$SOURCE_BASE"
+          test "$(git rev-parse "$SOURCE_BASE^{tree}")" = "$SOURCE_BASE_TREE"
+          expected="$( { printf '%s\n' "$PREVIEW_WORKFLOW"; printf '%s\n' "$PREVIEW_SOURCES" | awk 'NF == 2 { print $2 }'; } | LC_ALL=C sort)"
+          test "$(git diff --name-only --no-renames "$SOURCE_BASE" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git ls-tree -r --name-only "$SOURCE_BASE" | wc -l)" -eq 1278
+          test "$(git ls-tree -r --name-only HEAD | wc -l)" -eq 1280
+          test "$(git ls-tree -r --name-only HEAD -- .github/workflows | LC_ALL=C sort)" = "$(printf '%s\n' '.github/workflows/public-integrated-cohort1.yml' "$PREVIEW_WORKFLOW" | LC_ALL=C sort)"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$PREVIEW_SOURCES"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$PREVIEW_FIXED"
+          git diff --quiet HEAD --
+          printf 'Verified exact public file preview candidate %s (4 source/test paths, no private material)\n' "$GITHUB_SHA"
+      - name: Set up supported Python
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install hash-locked public dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python --version
+          python -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+      - name: Original Ruff format check
+        run: server/.venv/bin/ruff format --check server scripts
+      - name: Original Ruff lint check
+        run: server/.venv/bin/ruff check server scripts
+      - name: Original configured mypy check
+        working-directory: server
+        run: .venv/bin/mypy
+      - name: Run three reviewed ordinary file nodes
+        working-directory: server
+        env:
+          DF_TEST_GATE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv/bin/python -c 'import duckdb; assert duckdb.__version__ == "2.0.1"; print("DuckDB", duckdb.__version__)'
+          .venv/bin/python -m pytest -q -x -p no:cacheprovider --junitxml="$RUNNER_TEMP/file-preview.xml" \
+            tests/connect/test_file_task_unit.py::test_land_recorded_metadata_and_real_parquet \
+            tests/connect/test_file_task_unit.py::test_land_observed_decimal_precision_and_metadata \
+            tests/connect/test_file_task_unit.py::test_preview_recorded_xlsx_logical_types
+          .venv/bin/python - "$RUNNER_TEMP/file-preview.xml" <<'PY'
+          import sys
+          from collections import Counter
+          from xml.etree import ElementTree as ET
+          expected = Counter([
+              ("tests.connect.test_file_task_unit", "test_land_recorded_metadata_and_real_parquet"),
+              ("tests.connect.test_file_task_unit", "test_land_observed_decimal_precision_and_metadata"),
+              ("tests.connect.test_file_task_unit", "test_preview_recorded_xlsx_logical_types"),
+          ])
+          root = ET.parse(sys.argv[1]).getroot()
+          cases = root.findall(".//testcase")
+          assert len(cases) == 3
+          assert Counter((c.attrib["classname"], c.attrib["name"]) for c in cases) == expected
+          assert all(len(list(c)) == 0 for c in cases), "Failure, error, skip or unexpected metadata"
+          suites = root.findall(".//testsuite")
+          assert len(suites) == 1 and int(suites[0].attrib["tests"]) == 3
+          assert all(int(suites[0].attrib[field]) == 0 for field in ("failures", "errors", "skipped"))
+          print("File preview ordinary selected: 3 passed, 0 failure/error/skip; full suite not run.")
+          print("CSV native Parquet and recorded metadata are tested; XLSX uses supplied native row projection.")
+          PY
+      - name: Verify tracked source and locks are unchanged
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
+  web-preview:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-file-logical-types-v2-b7cc53c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out only this public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact reviewed public source
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$SOURCE_BASE"
+          test "$(git rev-parse "$SOURCE_BASE^{tree}")" = "$SOURCE_BASE_TREE"
+          expected="$( { printf '%s\n' "$PREVIEW_WORKFLOW"; printf '%s\n' "$PREVIEW_SOURCES" | awk 'NF == 2 { print $2 }'; } | LC_ALL=C sort)"
+          test "$(git diff --name-only --no-renames "$SOURCE_BASE" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git ls-tree -r --name-only "$SOURCE_BASE" | wc -l)" -eq 1278
+          test "$(git ls-tree -r --name-only HEAD | wc -l)" -eq 1280
+          test "$(git ls-tree -r --name-only HEAD -- .github/workflows | LC_ALL=C sort)" = "$(printf '%s\n' '.github/workflows/public-integrated-cohort1.yml' "$PREVIEW_WORKFLOW" | LC_ALL=C sort)"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$PREVIEW_SOURCES"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$PREVIEW_FIXED"
+          git diff --quiet HEAD --
+          printf 'Verified exact public file preview candidate %s (4 source/test paths, no private material)\n' "$GITHUB_SHA"
+      - name: Set up pinned Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install locked public Web dependencies
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          npm ci --no-audit --no-fund
+      - name: Typecheck Web
+        working-directory: web
+        run: npm run typecheck
+      - name: ESLint and static architecture check
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/eslint . --max-warnings 0
+          npm run arch-check
+      - name: Production build without deployment
+        working-directory: web
+        run: npm run build
+      - name: Run one ordinary file preview read fixture
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test -- src/features/sources/FileVersion.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/file-preview-web.json"
+          node --input-type=commonjs - "$RUNNER_TEMP/file-preview-web.json" <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const r = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          assert.equal(r.numTotalTests, 1);
+          assert.equal(r.numPassedTests, 1);
+          assert.equal(r.numFailedTests, 0);
+          assert.equal(r.numPendingTests, 0);
+          assert.equal(r.numTodoTests ?? 0, 0);
+          assert.equal(r.testResults.length, 1);
+          const f = r.testResults[0];
+          assert.equal(path.relative(process.cwd(), f.name), 'src/features/sources/FileVersion.test.tsx');
+          assert.equal(f.assertionResults.length, 1);
+          assert.equal(f.assertionResults[0].title, 'shows returned logical types and keeps legacy file preview metadata without guessing precision');
+          assert.equal(f.assertionResults[0].status, 'passed');
+          console.log('File preview ordinary Web: 1 passed, 0 failed, 0 skipped; other Web tests not run.');
+          NODE
+      - name: Verify tracked source and locks are unchanged
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --

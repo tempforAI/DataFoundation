@@ -50,7 +50,12 @@ export function FileVersion(): ReactElement {
         const columns=Array.isArray(sheet.columns)?sheet.columns:[];
         return <List.Item><Space direction="vertical" style={{width:'100%'}}>
           <Space><Typography.Text strong>{name}</Typography.Text>{sheet.hidden===true&&<Tag>隐藏工作表</Tag>}{typeof sheet.rows==='number'&&<Tag>{sheet.rows} 行</Tag>}</Space>
-          <Space wrap>{columns.flatMap((col:unknown)=>typeof col==='object'&&col!==null&&'name' in col&&typeof col.name==='string'?[<Tag key={col.name}>{col.name}</Tag>]:[])}</Space>
+          <Space wrap>{columns.flatMap((col:unknown)=>{
+            if(typeof col!=='object'||col===null||!('name' in col)||typeof col.name!=='string')return [];
+            const logicalType='logical_type' in col&&typeof col.logical_type==='string'&&col.logical_type
+              ?col.logical_type:'type' in col&&typeof col.type==='string'?col.type:'';
+            return [<Tag key={col.name}>{col.name}{logicalType&&' · '+logicalType}</Tag>];
+          })}</Space>
           {manages&&file.status==='ready'&&available&&<Space><Checkbox checked={Object.hasOwn(choices,name)} onChange={e=>setChoices(old=>{return e.target.checked?{...old,[name]:''}:Object.fromEntries(Object.entries(old).filter(([key])=>key!==name));})}>选择落地</Checkbox>
           {Object.hasOwn(choices,name)&&<Input aria-label={'逻辑表名 '+name} value={choices[name]} placeholder="逻辑表名（例如 orders）" onChange={e=>setChoices(old=>({...old,[name]:e.target.value}))}/>}</Space>}
         </Space></List.Item>;
