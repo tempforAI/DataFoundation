@@ -1,0 +1,106 @@
+name: Public task elapsed display checks
+'on':
+  push:
+    branches:
+      - codex/public-product-task-elapsed-v1-ffbc390b
+    paths:
+      - .github/workflows/public-task-elapsed.yml
+      - web/src/features/tasks/Tasks.tsx
+      - web/src/features/tasks/ElapsedJob.tsx
+      - web/src/features/tasks/TaskElapsed.test.tsx
+permissions:
+  contents: read
+jobs:
+  normal-task-elapsed:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-product-task-elapsed-v1-ffbc390b'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+    steps:
+      - name: Check out this public change only
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact public base, change and locked inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "ffbc390b016f93f75401c5804e1954cca677e1ce"
+          diff -u <(printf '%s\n' '.github/workflows/public-task-elapsed.yml' 'web/src/features/tasks/TaskElapsed.test.tsx' 'web/src/features/tasks/Tasks.tsx' 'web/src/features/tasks/ElapsedJob.tsx' | LC_ALL=C sort) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^:web/src/features/tasks/Tasks.tsx)" = "c84d8b81cf20c980986af5da55278f753c75d915"
+          test "$(git rev-parse HEAD:web/src/features/tasks/Tasks.tsx)" = "fe76483eb27839b0a6dec0ccbd937693e1dcc0cd"
+          test "$(git rev-parse HEAD:web/src/features/tasks/ElapsedJob.tsx)" = "b7eac46e69ba041b4d0806347c8edd250ac3b7c4"
+          test "$(git rev-parse HEAD:web/src/features/tasks/TaskElapsed.test.tsx)" = "3a86b4dfc2af75e245a06a6a5b5d56c0cf5cee70"
+          test "$(git rev-parse HEAD:.github/workflows/public-task-tracking.yml)" = "99b3a8732d40e28cf776e70cfe52cdc088e4314d"
+          test "$(git rev-parse HEAD:web/src/features/tasks/useTrackedJob.ts)" = "a2c71affc6df1ff6484dd4dcecd0abf3d6092c38"
+          test "$(git rev-parse HEAD:web/src/features/tasks/TaskTracking.test.tsx)" = "5777277316decd2d2ccab5cd9186bd02a4dfbf9f"
+          test "$(git rev-parse HEAD:web/src/features/tasks/Tasks.test.tsx)" = "d638480375065d828dd7acc9b604b4d0071f19cb"
+          test "$(git rev-parse HEAD:web/src/api/client.ts)" = "82ba5441f056ef18ea227c740737714feb1da9b0"
+          test "$(git rev-parse HEAD:web/package.json)" = "8c5f0f840f91eac285d5eb8f7c3662f410354b74"
+          test "$(git rev-parse HEAD:web/package-lock.json)" = "0f653ffe0b91994b6090f4a6482cf3ad01eeb583"
+          test "$(git rev-parse HEAD:web/vite.config.ts)" = "03a666686cb0335b8311edf1b53503b9c5c3dafa"
+      - name: Set up locked-toolchain Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install public locked dependencies
+        shell: bash
+        working-directory: web
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+      - name: Check TypeScript, ESLint, static architecture and build
+        shell: bash
+        working-directory: web
+        run: |
+          set -euo pipefail
+          npm run typecheck
+          ./node_modules/.bin/eslint . --max-warnings 0
+          npm run arch-check
+          npm run build
+      - name: Run reviewed ordinary task display and tracking tests
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test -- src/features/tasks/TaskElapsed.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/elapsed.json"
+          npm test -- src/features/tasks/TaskTracking.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/tracking.json"
+          npm test -- src/features/tasks/Tasks.test.tsx --testNamePattern '^\s*uses own jobs and only actual cancelable task then reports confirmed cancellation\s*$' --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/existing.json"
+          node - "$RUNNER_TEMP/elapsed.json" "$RUNNER_TEMP/tracking.json" "$RUNNER_TEMP/existing.json" <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const specs = [
+            ['src/features/tasks/TaskElapsed.test.tsx', [
+              'shows real elapsed running time and switches to the returned progress or terminal status',
+              'pauses only the elapsed timer while hidden and releases it on unmount',
+              'does not invent an elapsed duration before an available real start time',
+            ], 0],
+            ['src/features/tasks/TaskTracking.test.tsx', [
+              'tracks the opened job until its returned terminal status and progress are shown',
+              'pauses the open tracker while hidden and backs off at thirty seconds and five minutes',
+              'allows only one pending read and releases the active request on hide or unmount',
+            ], 0],
+            ['src/features/tasks/Tasks.test.tsx', ['uses own jobs and only actual cancelable task then reports confirmed cancellation'], 1],
+          ];
+          for (const [i, file] of process.argv.slice(2).entries()) {
+            const r = JSON.parse(fs.readFileSync(file, 'utf8'));
+            const [name, titles, pending] = specs[i];
+            assert.equal(r.testResults.length, 1);
+            const result = r.testResults[0];
+            assert.equal(path.relative(process.cwd(), result.name), name);
+            assert.equal(r.numPassedTests, titles.length);
+            assert.equal(r.numFailedTests, 0);
+            assert.equal(r.numTotalTests, titles.length + pending);
+            assert.equal(r.numPendingTests, pending);
+            assert.deepEqual(result.assertionResults.filter(x => x.status === 'passed').map(x => x.title).sort(), titles.slice().sort());
+          }
+          console.log('Passed 7 named ordinary checks; 1 existing case in selected files not run.');
+          NODE
+      - name: Verify tracked Web source and locks remain unchanged
+        if: always()
+        shell: bash
+        run: git diff --quiet HEAD --
