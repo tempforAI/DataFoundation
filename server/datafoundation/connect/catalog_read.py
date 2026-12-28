@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from sqlglot import exp
 
 from datafoundation.config import Settings
+from datafoundation.connect.catalog_keywords import keyword_scores
 from datafoundation.connect.catalog_retire_guard import can_retire
 from datafoundation.connect.direct_generation import binding_identity
 from datafoundation.connect.repository import SourceConflict
@@ -601,18 +602,16 @@ class CatalogRead:
             items = []
             if "dataset" in kinds:
                 for _, _, _, v in await self._datasets(tx, snapshot, principal):
-                    score = _score(q, v.full_name, v.label, v.description)
-                    if score > 0:
-                        items.append(
-                            SearchItem(
-                                kind="dataset",
-                                id=v.id,
-                                name=v.full_name,
-                                label=v.label,
-                                description=v.description,
-                                score=score,
-                            )
+                    items.append(
+                        SearchItem(
+                            kind="dataset",
+                            id=v.id,
+                            name=v.full_name,
+                            label=v.label,
+                            description=v.description,
+                            score=0.0,
                         )
+                    )
             if "action" in kinds:
                 now = await tx.fetchval("SELECT clock_timestamp()")
                 actions = await tx.fetch(
@@ -625,17 +624,19 @@ class CatalogRead:
                         snapshot.principal, "action", str(a["id"]), "discover", snapshot.grants, now
                     ):
                         continue
-                    score = _score(q, a["key"], a["name"], a["description"])
-                    if score > 0:
-                        items.append(
-                            SearchItem(
-                                kind="action",
-                                id=a["id"],
-                                name=a["key"],
-                                label=a["name"],
-                                description=a["description"],
-                                score=score,
-                            )
+                    items.append(
+                        SearchItem(
+                            kind="action",
+                            id=a["id"],
+                            name=a["key"],
+                            label=a["name"],
+                            description=a["description"],
+                            score=0.0,
                         )
+                    )
+            scores = keyword_scores(q, [(item.name, item.label, item.description) for item in items])
+            for item, score in zip(items, scores, strict=True):
+                item.score = score
+            items = [item for item in items if item.score > 0]
             items.sort(key=lambda item: (-item.score, item.kind, item.name, str(item.id)))
             return SearchOut(items=items[:limit], total=len(items))
