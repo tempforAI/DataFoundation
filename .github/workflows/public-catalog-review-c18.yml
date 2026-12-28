@@ -20,7 +20,7 @@ jobs:
       - name: Check out the public candidate and its parents
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Check the complete tree, original routes and the unchanged legacy view
         shell: bash
@@ -49,20 +49,30 @@ jobs:
           webtest,httptest,flow="web/src/features/catalog/DatasetSuggestionReview.test.tsx","server/tests/ai/test_catalog_review_http.py",".github/workflows/public-catalog-review-c18.yml"
           frozen={"web/src/features/catalog/Dataset.tsx":["100644","5e0026319faee010fd2cafaa1b1e2beb137f0a87",10617],"web/src/features/catalog/Suggestions.tsx":["100644","231c8e1ca588bb65117623ce273e55e260e3aa40",3626],"web/src/api/client.ts":["100644","82ba5441f056ef18ea227c740737714feb1da9b0",6903],"web/src/app/router.tsx":["100644","89adc7413e48a2f0badd85eccbe7b91eadbc17a3",6404],"server/datafoundation/ai/catalog_routes.py":["100644","ad79412e42e70507c82911bb58ea11c94e8c1d2a",5174],"server/datafoundation/ai/catalog_service.py":["100644","e59d8db688b665e7128035b6906667466d26c2f1",30714],"web/src/api/schema.d.ts":["100644","583fd42747241181700f011757bd69c85ec22a62",227896],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255",99129],"web/package-lock.json":["100644","0f653ffe0b91994b6090f4a6482cf3ad01eeb583",175214]}
           for path,record in frozen.items(): assert list(old[path])==record
-          reviewed={"web/src/features/catalog/Dataset.tsx":["3450c8dc6994289b69032e214cc99e193c2712f9",10657],"web/src/features/catalog/Suggestions.tsx":["e78c9b8ca0ec62df8c383e8b8e525ede32468b0f",8124],"web/src/features/catalog/DatasetSuggestionReview.tsx":["ba21d228da312e3f640908ecc7a4de441f6b8bfb",12800],"server/tests/ai/test_catalog_review_http.py":["a5ebd25a26dfd2496375350a6008c38a442c3a7a",11381],"web/src/features/catalog/DatasetSuggestionReview.test.tsx":["1c8660f584e4cd74b436d867b83431a9c5832287",26412]}
+          reviewed={"web/src/features/catalog/Dataset.tsx":["3450c8dc6994289b69032e214cc99e193c2712f9",10657],"web/src/features/catalog/Suggestions.tsx":["e78c9b8ca0ec62df8c383e8b8e525ede32468b0f",8124],"web/src/features/catalog/DatasetSuggestionReview.tsx":["ba21d228da312e3f640908ecc7a4de441f6b8bfb",12800],"web/src/features/catalog/DatasetSuggestionReview.test.tsx":["872925c1e10cc249058a0b8cd9ec56b671fe1b78",26407],"server/tests/ai/test_catalog_review_http.py":["a5ebd25a26dfd2496375350a6008c38a442c3a7a",11381]}
           for path in (webtest,httptest): assert now[path]==("100644",*reviewed[path])
           assert now[flow][0]=="100644"
           prior=parents(head); assert len(prior)==1
           changed={p for p in old if old[p]!=now[p]}
-          if prior==[base]:
+          first="059cf81560dead7a94fc69844f652fec2fcec1b0"; assert parents(first)==[base]
+          initial=read(first)
+          assert len(initial)==1340 and set(initial)-set(old)=={webtest,httptest,flow}
+          assert all(initial.get(p)==v for p,v in old.items()) and initial[httptest]==now[httptest]
+          assert initial[webtest]==("100644","1c8660f584e4cd74b436d867b83431a9c5832287",26412) and initial[flow][1]=="055c69247b64ba54ff48391e045a71457265f4b6"
+          previous=git("show",first+":"+webtest).decode()
+          old_annotation="function writes(): [string, string, RequestOptions?][] {"
+          new_annotation="function writes(): typeof fake.request.mock.calls {"
+          assert previous.count(old_annotation)==1 and previous.replace(old_annotation,new_annotation,1)==Path(webtest).read_text()
+          if prior==[first]:
               assert not changed and set(now)-set(old)=={webtest,httptest,flow} and len(now)==1340
-              print("Unchanged public product; independent browser-component and in-process HTTP tests only.")
+              assert {p for p in now if now[p]!=initial[p]}=={webtest,flow}
+              print("Unmodified C17 product again. Only a test helper's return type and its workflow guards changed.")
           else:
-              assert parents(prior[0])==[base] and changed=={dataset,scope}
+              assert parents(prior[0])==[first] and changed=={dataset,scope}
               assert set(now)-set(old)=={webtest,httptest,flow,component} and len(now)==1341
-              first=read(prior[0])
-              assert set(first)-set(old)=={webtest,httptest,flow} and all(first.get(p)==v for p,v in old.items())
-              assert all(first[p]==now[p] for p in (webtest,httptest,flow))
+              corrected_baseline=read(prior[0])
+              assert set(corrected_baseline)==set(initial) and all(corrected_baseline.get(p)==v for p,v in old.items())
+              assert all(corrected_baseline[p]==now[p] for p in (webtest,httptest,flow))
               for path in (dataset,scope,component): assert now[path]==("100644",*reviewed[path])
               original=git("show",base+":"+scope).decode()
               legacy=original[original.index("export function Suggestions()"):].replace("export function Suggestions()","function GlobalSuggestions()",1)
@@ -83,6 +93,7 @@ jobs:
       - name: Check out the same public commit
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
+          fetch-depth: 4
           persist-credentials: false
       - name: Set up the established Node version
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
@@ -93,6 +104,19 @@ jobs:
         id: install
         working-directory: web
         run: npm ci --no-audit --no-fund
+      - name: Prove the test-helper annotation has identical emitted JavaScript
+        working-directory: web
+        shell: bash
+        run: |
+          node --input-type=commonjs <<'JS'
+          const fs=require('node:fs'),cp=require('node:child_process'),assert=require('node:assert/strict'),ts=require('typescript');
+          const name='src/features/catalog/DatasetSuggestionReview.test.tsx';
+          const raw=cp.execFileSync('git',['show','059cf81560dead7a94fc69844f652fec2fcec1b0:web/'+name],{encoding:'utf8'});
+          const current=fs.readFileSync(name,'utf8'),options={fileName:name,compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}};
+          assert.notEqual(raw,current);
+          assert.equal(ts.transpileModule(raw,options).outputText,ts.transpileModule(current,options).outputText);
+          console.log('Initial and type-corrected review tests have identical emitted JavaScript and identical assertions.');
+          JS
       - name: Typecheck the application and tests
         working-directory: web
         run: npm run typecheck

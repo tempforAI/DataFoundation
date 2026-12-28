@@ -94,7 +94,7 @@ function applied(id: string, op: 'accept' | 'reject', value?: unknown): Suggesti
   }
   return { ...item, dataset: { ...item.dataset } };
 }
-function writes(): [string, string, RequestOptions?][] {
+function writes(): typeof fake.request.mock.calls {
   return fake.request.mock.calls.filter(([method]) => method !== 'GET');
 }
 function suggestionReads(): string[] {
