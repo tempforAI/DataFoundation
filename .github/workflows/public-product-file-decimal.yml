@@ -1,0 +1,123 @@
+name: Public DataFoundation file decimal inference
+'on':
+  push:
+    branches:
+      - codex/public-product-file-decimal-v3-3e2870e
+    paths:
+      - .github/workflows/public-product-file-decimal.yml
+permissions:
+  contents: read
+jobs:
+  decimal:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-product-file-decimal-v3-3e2870e'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out only this public commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact public source and limited change set
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=3e2870e4569312579b2dabb0accdfb55a3a0dd29
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $base"
+          test "$(git rev-parse "$base^{tree}")" = d8c3b6c6fe5a1e1eb353d21a39f81ea88fa2e3cf
+          git rev-parse HEAD 'HEAD^{tree}'
+          expected=$(printf '%s\n' \
+            .github/workflows/public-product-file-decimal.yml \
+            server/datafoundation/connect/files/preflight.py \
+            server/datafoundation/connect/files/snapshot.py \
+            server/datafoundation/connect/files/task.py \
+            server/tests/connect/test_file_task_unit.py)
+          test "$(git diff --name-only "$base" HEAD)" = "$expected"
+          check_blob() {
+            local path=$1 before=$2 after=$3
+            test "$(git rev-parse "$base:$path")" = "$before"
+            test "$(git rev-parse "HEAD:$path")" = "$after"
+            test "$(git ls-tree "$base" -- "$path" | cut -d' ' -f1)" = 100644
+            test "$(git ls-tree HEAD -- "$path" | cut -d' ' -f1)" = 100644
+          }
+          check_blob server/datafoundation/connect/files/preflight.py c6393bf05045d34c699bad8a69f59ab0909cda60 88f28e911a23ba0a81f7a3a71ce106f8c9236939
+          check_blob server/datafoundation/connect/files/snapshot.py 15d3451987113067cf587522c4c617481604b1ef 69bef5bd47347685d3220bd2186855b85526ff0a
+          check_blob server/datafoundation/connect/files/task.py 7c93b323b8e0461bad0a254a45cb69e1402fb85b ee0812d3c52e6d6b62349d39b13fc28a2b5b029b
+          check_blob server/tests/connect/test_file_task_unit.py 491ff851d8fdd1c27b66862f14ad5b80f23c2c48 507d1425407e1f8efea9af756766a9e697e32083
+          test "$(git ls-tree HEAD -- .github/workflows/public-product-file-decimal.yml | cut -d' ' -f1)" = 100644
+          if git cat-file -e "$base:.github/workflows/public-product-file-decimal.yml" 2>/dev/null; then exit 1; fi
+          expected_refs=$(printf '%s\n' \
+            server/datafoundation/connect/files/snapshot.py \
+            server/datafoundation/connect/files/task.py \
+            server/datafoundation/pipeline/sync_definition.py)
+          actual_refs=$(git grep -l -w -e Landed -e _SAFE_TYPES "$base" -- server | sed 's/^[^:]*://' | LC_ALL=C sort)
+          test "$actual_refs" = "$expected_refs"
+          test "$(git rev-parse "$base:server/datafoundation/pipeline/sync_definition.py")" = ff89e5c4e94e1256da7b8a47b2f236b6e7941768
+          test "$(git rev-parse HEAD:server/datafoundation/pipeline/sync_definition.py)" = ff89e5c4e94e1256da7b8a47b2f236b6e7941768
+          test "$(git rev-parse HEAD:server/pyproject.toml)" = 4dc522adcba641a2ecc3ae7f7867258094affb7e
+          test "$(git rev-parse HEAD:server/requirements-dev.lock)" = 8f9d43149dc7c471e772897b6435081ac193b255
+          test "$(git rev-parse HEAD:server/requirements.lock)" = 8715f1d6a98e44898f924381a493d9bb86cc045a
+          test "$(git rev-parse HEAD:server/tests/conftest.py)" = 3491daf33bcb7a95e40188d18619396c44b94d63
+          git diff --quiet HEAD --
+      - name: Set up the repository-supported Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install hash-locked public Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python --version
+          python -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+      - name: Original Ruff format check
+        run: server/.venv/bin/ruff format --check server scripts
+      - name: Original Ruff lint check
+        run: server/.venv/bin/ruff check server scripts
+      - name: Original configured mypy check
+        working-directory: server
+        run: .venv/bin/mypy
+      - name: Run the two reviewed ordinary owned synthetic file cases
+        working-directory: server
+        env:
+          DF_TEST_GATE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m pytest -q -x --junitxml="$RUNNER_TEMP/file-decimal-results.xml" \
+            tests/connect/test_file_task_unit.py::test_land_recorded_metadata_and_real_parquet \
+            tests/connect/test_file_task_unit.py::test_land_observed_decimal_precision_and_metadata
+          .venv/bin/python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          expected = {
+              ("tests.connect.test_file_task_unit", "test_land_recorded_metadata_and_real_parquet"),
+              ("tests.connect.test_file_task_unit", "test_land_observed_decimal_precision_and_metadata"),
+          }
+          root = ET.parse(Path(os.environ["RUNNER_TEMP"]) / "file-decimal-results.xml").getroot()
+          cases = root.findall(".//testcase")
+          assert len(cases) == 2, "Expected exactly two selected cases"
+          assert {(case.attrib["classname"], case.attrib["name"]) for case in cases} == expected
+          assert all(len(list(case)) == 0 for case in cases), "Failure, error, skip or unexpected metadata"
+          suites = root.findall(".//testsuite")
+          assert len(suites) == 1
+          assert int(suites[0].attrib["tests"]) == 2
+          assert all(int(suites[0].attrib[field]) == 0 for field in ("failures", "errors", "skipped"))
+          print("Verified selected ordinary cases: 2 passed, 0 failed/error/skipped; full suite not run.")
+          PY
+      - name: Verify tracked source and lock files did not change
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
