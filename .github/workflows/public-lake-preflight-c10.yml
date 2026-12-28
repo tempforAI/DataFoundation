@@ -1,0 +1,500 @@
+name: C10 frozen lake dependency preflight
+on:
+  push:
+    branches: ['codex/public-lake-preflight-f76c58c']
+    paths: ['.github/workflows/public-lake-preflight-c10.yml']
+permissions:
+  contents: read
+
+jobs:
+  offline-extension-preflight:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      TZ: UTC
+      PYTHONDONTWRITEBYTECODE: '1'
+      DOCKER_BUILDKIT: '1'
+      BASE: 'f76c58ca93f2aa73bad853a63cc5843935d56695'
+      BASE_TREE: '36ee4e4caafd091d6ff8316dbbec521315f86d04'
+    steps:
+      - name: Check out the isolated public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify sole C10 parent and all unchanged source inputs
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list -n1 --parents HEAD)" = "$GITHUB_SHA $BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$BASE_TREE"
+          test "$(git ls-tree -r --name-only "$BASE" | wc -l)" -eq 1318
+          test "$(git ls-tree -r --name-only HEAD | wc -l)" -eq 1319
+          test -z "$(git status --porcelain)"
+          python3 - <<'PY'
+          import os
+          import subprocess
+
+          base = os.environ["BASE"]
+          flow = ".github/workflows/public-lake-preflight-c10.yml"
+          raw = subprocess.check_output(
+              ["git", "diff", "--no-renames", "--name-status", "-z", base, "HEAD"]
+          )
+          assert raw.split(b"\0") == [b"A", flow.encode(), b""], raw
+          pins = {
+              ".dockerignore": ("100644", "4aee97c0922317d236b45cb07cb5d7fa4658143b"),
+              "deploy/Dockerfile": ("100644", "1d6e289968bfe82df3a28aca8cd9f11b9c87ac12"),
+              "deploy/duckdb-extensions.lock": ("100644", "152efcfa262555ef63fbb436a1f5a6bdee71d71e"),
+              "deploy/duckdb-extensions.linux_arm64.lock": ("100644", "402c3b8506fef8a5a9175b1f55148aaee8416ce7"),
+              "deploy/install-extensions.py": ("100755", "31e259e2022901f3a013a01721d1d5fca1c6fc7b"),
+              "deploy/docker-compose.test-deps.yml": ("100644", "104a71cf83914169d9f401ae27a2e97dff4c9d1a"),
+              "server/requirements.lock": ("100644", "8715f1d6a98e44898f924381a493d9bb86cc045a"),
+              "server/datafoundation/engine/factory.py": ("100644", "c594a5fc434d0bc973d761f6dd65d560c3d09801"),
+              "scripts/license-exceptions.json": ("100644", "e68ca7dc1ce9562a3b893e83f9fdd67f586c841f"),
+          }
+          for path, (mode, sha) in pins.items():
+              actual = subprocess.check_output(
+                  ["git", "-c", "core.quotepath=false", "ls-tree", "HEAD", "--", path],
+                  text=True,
+              ).strip()
+              assert actual == f"{mode} blob {sha}\t{path}", path
+          print("Sole C10 parent; 1318 original files unchanged; only this workflow added.")
+          print("Development-only dependency preparation; no release or license decision.")
+          PY
+      - name: Prepare frozen dependencies and probe only in hardened offline containers
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from __future__ import annotations
+
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import re
+          import shutil
+          import signal
+          import subprocess
+          import tempfile
+          import time
+
+          GIB = 1024 ** 3
+          ROOT = pathlib.Path.cwd().resolve(strict=True)
+          TEMP = pathlib.Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+          if not (
+              os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+              and os.environ.get("RUNNER_OS") == "Linux"
+              and os.environ.get("RUNNER_ARCH") == "X64"
+          ):
+              raise SystemExit("HOLD: requires the standard GitHub-hosted Linux x64 runner.")
+          work = pathlib.Path(tempfile.mkdtemp(prefix="df-lake-preflight-", dir=TEMP))
+          work.chmod(0o755)
+          owner = (
+              os.environ["GITHUB_RUN_ID"] + "-"
+              + os.environ["GITHUB_RUN_ATTEMPT"] + "-" + work.name.rsplit("-", 1)[-1]
+          )
+          assert re.fullmatch(r"[a-zA-Z0-9_-]+", owner)
+          label = "org.datafoundation.ci.owner"
+          tag = "df-lake-preflight:" + owner.lower()
+          names = ["df-lake-native-" + owner.lower(), "df-pg-version-" + owner.lower()]
+          pg_image = (
+              "pgvector/pgvector:pg16@sha256:"
+              "e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30"
+          )
+          docker_root = None
+          image_id = None
+          phase = "host-capacity"
+          cleaned = False
+
+          class Hold(RuntimeError):
+              pass
+
+          def small(args: list[str]) -> str:
+              return subprocess.check_output(
+                  args, text=True, stderr=subprocess.STDOUT, timeout=30
+              )
+
+          def cgroup_paths() -> list[pathlib.Path]:
+              root = pathlib.Path("/sys/fs/cgroup")
+              lines = pathlib.Path("/proc/self/cgroup").read_text().splitlines()
+              unified = [line.split(":", 2)[2] for line in lines if line.startswith("0::")]
+              mounts = []
+              for row in pathlib.Path("/proc/self/mountinfo").read_text().splitlines():
+                  before, sep, after = row.partition(" - ")
+                  fields = before.split()
+                  if sep and len(fields) >= 6 and fields[4] == str(root):
+                      mounts.append((fields[3], after.split()[0]))
+              if len(unified) != 1 or mounts != [("/", "cgroup2")]:
+                  raise Hold("cannot identify a complete unified cgroup mount")
+              controllers = set((root / "cgroup.controllers").read_text().split())
+              if not {"cpu", "memory"} <= controllers:
+                  raise Hold("required unified controllers are unavailable")
+              relative = pathlib.PurePosixPath(unified[0])
+              if not relative.is_absolute() or ".." in relative.parts:
+                  raise Hold("invalid process cgroup path")
+              here = root.joinpath(*relative.parts[1:])
+              if here.resolve(strict=True) != here or not here.is_dir():
+                  raise Hold("cannot locate the process cgroup in the measured hierarchy")
+              result = [here, *[p for p in here.parents if p == root or root in p.parents]]
+              if root not in result:
+                  raise Hold("cannot identify the current cgroup capacity")
+              return result
+
+          def capacity() -> dict[str, int]:
+              mem = {}
+              for line in pathlib.Path("/proc/meminfo").read_text().splitlines():
+                  key, rest = line.split(":", 1)
+                  if key in {"MemTotal", "MemAvailable"}:
+                      mem[key] = int(rest.strip().split()[0]) * 1024
+              total = mem["MemTotal"]
+              available = mem["MemAvailable"]
+              cpus = len(os.sched_getaffinity(0))
+              for path in cgroup_paths():
+                  memory_limit, cpu_limit = path / "memory.max", path / "cpu.max"
+                  # Both knobs are defined on non-root cgroups. The real global
+                  # hierarchy root can lack both; host MemTotal/MemAvailable and
+                  # the process affinity already bound it. Read any present cap.
+                  if path == pathlib.Path("/sys/fs/cgroup") and not (
+                      memory_limit.exists() or cpu_limit.exists()
+                  ):
+                      continue
+                  if not memory_limit.is_file() or not cpu_limit.is_file():
+                      raise Hold("cannot establish both limits for a bounded hierarchy level")
+                  maximum = memory_limit.read_text().strip()
+                  if maximum != "max":
+                      maximum_int = int(maximum)
+                      used = int((path / "memory.current").read_text())
+                      total = min(total, maximum_int)
+                      available = min(available, max(0, maximum_int - used))
+                  quota, period = cpu_limit.read_text().split()
+                  if quota != "max":
+                      cpus = min(cpus, int(quota) // int(period))
+              disks = [shutil.disk_usage(TEMP).free]
+              if docker_root is not None:
+                  # If the actual Docker data-root filesystem cannot be measured,
+                  # fail closed instead of assuming the checkout's filesystem.
+                  disks.append(shutil.disk_usage(docker_root).free)
+              return {
+                  "effective_cpus": cpus,
+                  "effective_memory_bytes": total,
+                  "available_memory_bytes": available,
+                  "minimum_free_disk_bytes": min(disks),
+              }
+
+          def budget(initial: bool = False) -> dict[str, int]:
+              value = capacity()
+              if value["effective_cpus"] < 4 or value["effective_memory_bytes"] < 12 * GIB:
+                  raise Hold("runner effective CPU or memory capacity is below the budget")
+              need_mem, need_disk = (8 * GIB, 16 * GIB) if initial else (2 * GIB, 4 * GIB)
+              if (
+                  value["available_memory_bytes"] < need_mem
+                  or value["minimum_free_disk_bytes"] < need_disk
+              ):
+                  raise Hold("runner available memory or disk is below the guarded budget")
+              return value
+
+          def run(args: list[str], seconds: int, capture: bool = False) -> str:
+              log = work / ("command-" + str(time.monotonic_ns()) + ".log")
+              handle = log.open("w+", encoding="utf8") if capture else None
+              process = subprocess.Popen(
+                  args,
+                  stdout=handle if capture else None,
+                  stderr=subprocess.STDOUT if capture else None,
+                  start_new_session=True,
+              )
+              started = time.monotonic()
+              try:
+                  while process.poll() is None:
+                      if time.monotonic() - started > seconds:
+                          raise Hold("bounded command time exceeded")
+                      budget()
+                      time.sleep(2)
+                  if process.returncode != 0:
+                      if handle:
+                          handle.seek(0)
+                          print(handle.read(), flush=True)
+                      raise Hold("dependency/preflight command exited " + str(process.returncode))
+                  if handle:
+                      handle.seek(0)
+                      return handle.read()
+                  return ""
+              finally:
+                  if process.poll() is None:
+                      os.killpg(process.pid, signal.SIGTERM)
+                      try:
+                          process.wait(timeout=15)
+                      except subprocess.TimeoutExpired:
+                          os.killpg(process.pid, signal.SIGKILL)
+                          process.wait(timeout=15)
+                  if handle:
+                      handle.close()
+
+          def inspect(kind: str, value: str) -> dict:
+              rows = json.loads(small(["docker", kind, "inspect", value]))
+              if len(rows) != 1:
+                  raise Hold("unexpected Docker inspection result")
+              return rows[0]
+
+          def check_container(name: str, memory: int, nano_cpus: int, pids: int) -> None:
+              value = inspect("container", name)
+              host = value["HostConfig"]
+              assert value["Config"]["User"] == "65534:65534"
+              assert value["Config"].get("Labels", {}).get(label) == owner
+              assert not host["Privileged"] and host["ReadonlyRootfs"]
+              assert host["NetworkMode"] == "none"
+              assert host["Memory"] == memory and host["MemorySwap"] == memory
+              assert host["NanoCpus"] == nano_cpus and host["PidsLimit"] == pids
+              assert "ALL" in host["CapDrop"]
+              assert any(s.startswith("no-new-privileges") for s in host["SecurityOpt"])
+              assert value["State"]["ExitCode"] == 0 and not value["State"]["OOMKilled"]
+              assert all(m["Type"] != "volume" for m in value["Mounts"])
+              assert all(not m["RW"] for m in value["Mounts"] if m["Type"] == "bind")
+
+          failure = None
+          result = None
+          try:
+              first = budget(initial=True)
+              info = json.loads(small(["docker", "info", "--format", "{{json .}}"]))
+              if not (
+                  info["OSType"] == "linux"
+                  and info["Architecture"] in {"x86_64", "amd64"}
+                  and str(info["CgroupVersion"]) == "2"
+                  and info["CgroupDriver"] in {"systemd", "cgroupfs"}
+              ):
+                  raise Hold("Docker Linux x64 enforced cgroup v2 support is unavailable")
+              docker_root = pathlib.Path(info["DockerRootDir"])
+              first = budget(initial=True)
+              print("Initial capacity: " + json.dumps(first, sort_keys=True), flush=True)
+
+              phase = "original-development-build"
+              # Original source, original base digests, original hash-locked pip
+              # requirements and original official extension SHA checks.
+              # DF_DEV_ONLY=1 is the existing development-only contract. No image
+              # is published and no pending license approval is changed.
+              run([
+                  "docker", "build", "--platform", "linux/amd64",
+                  "--file", "deploy/Dockerfile", "--target", "duckdb-ext",
+                  "--build-arg", "DF_DEV_ONLY=1", "--build-arg", "TARGETARCH=amd64",
+                  "--label", label + "=" + owner,
+                  "--tag", tag, "--iidfile", str(work / "image-id"), ".",
+              ], 1000)
+              image_id = (work / "image-id").read_text().strip()
+              if not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
+                  raise Hold("builder did not return an exact image identity")
+              built = inspect("image", image_id)
+              assert built["Id"] == image_id
+              assert built["Os"] == "linux" and built["Architecture"] == "amd64"
+              assert built["Config"].get("Labels", {}).get(label) == owner
+              assert not built["Config"].get("Volumes")
+              assert built["Size"] < 6 * GIB
+              budget()
+
+              phase = "frozen-pg-image-preparation"
+              run(["docker", "pull", "--platform", "linux/amd64", pg_image], 300)
+              pg = inspect("image", pg_image)
+              digest = pg_image.split("@", 1)[1]
+              assert any(s.endswith("@" + digest) for s in pg["RepoDigests"])
+              assert pg["Os"] == "linux" and pg["Architecture"] == "amd64"
+              assert set(pg["Config"].get("Volumes", {})) == {"/var/lib/postgresql/data"}
+
+              probe = work / "probe.py"
+              probe.write_text(r'''
+          from __future__ import annotations
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import platform
+          import tempfile
+          from uuid import UUID
+
+          import duckdb
+          from datafoundation.engine.factory import SnapshotSpec, open_locked_snapshot
+
+          assert os.getuid() == os.geteuid() == os.getgid() == os.getegid() == 65534
+          status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines() if ":" in line)
+          assert status["NoNewPrivs"].strip() == "1" and int(status["CapEff"].strip(), 16) == 0
+          assert any(line.split()[1] == "/" and "ro" in line.split()[3].split(",") for line in Path("/proc/mounts").read_text().splitlines())
+          assert sorted(p.name for p in Path("/sys/class/net").iterdir()) == ["lo"]
+          cgroup = Path("/sys/fs/cgroup")
+          assert (cgroup / "cgroup.controllers").is_file()
+          assert int((cgroup / "memory.max").read_text()) == 1024 ** 3
+          quota, period = (cgroup / "cpu.max").read_text().split()
+          assert int(quota) == 2 * int(period)
+          assert int((cgroup / "pids.max").read_text()) == 64
+          assert duckdb.__version__ == "2.0.1" and platform.machine() == "x86_64"
+
+          directory = Path("/opt/df/duckdb_extensions")
+          lock = directory / "duckdb-extensions.lock"
+          assert lock.read_bytes() == Path("/reviewed-extension-lock").read_bytes()
+          entries = {}
+          for line in lock.read_text().splitlines():
+              if line.strip() and not line.startswith("#"):
+                  name, version, digest, license_name = line.split()
+                  assert name not in entries
+                  entries[name] = (version, digest)
+          assert set(entries) == {"ducklake", "excel", "httpfs", "mysql_scanner", "postgres_scanner"}
+          native = directory / "v2.0.1/linux_amd64"
+          assert {p.name for p in native.iterdir()} == {n + ".duckdb_extension" for n in entries}
+          for name, (_, digest) in entries.items():
+              binary = native / (name + ".duckdb_extension")
+              assert not binary.is_symlink()
+              with binary.open("rb") as stream:
+                  assert hashlib.file_digest(stream, "sha256").hexdigest() == digest
+          with tempfile.TemporaryDirectory(prefix="native-probe-", dir="/tmp") as temporary:
+              data = Path(temporary)
+              tenant = UUID(int=71)
+              (data / "files" / str(tenant)).mkdir(parents=True)
+              spec = SnapshotSpec(data, directory, tenant, preload=("ducklake", "postgres"))
+              con = open_locked_snapshot(spec)
+              try:
+                  assert con.execute("SELECT 1").fetchone() == (1,)
+                  loaded = dict(con.execute("SELECT extension_name, extension_version FROM duckdb_extensions() WHERE loaded").fetchall())
+                  for name in ("ducklake", "postgres_scanner"):
+                      assert loaded[name] == entries[name][0]
+                  assert con.execute("SELECT current_setting('enable_external_access')").fetchone() == (False,)
+                  assert con.execute("SELECT current_setting('lock_configuration')").fetchone() == (True,)
+              finally:
+                  con.close()
+          print(json.dumps({
+              "probe": "original-locked-snapshot-only",
+              "duckdb_abi": duckdb.__version__,
+              "platform": platform.machine(),
+              "all_five_binary_hashes": "match-original-lock",
+              "loaded": {n: loaded[n] for n in ("ducklake", "postgres_scanner")},
+              "uid": os.geteuid(), "cgroup_memory_bytes": 1024 ** 3,
+              "cgroup_cpus": 2, "pids_limit": 64,
+              "network": "none", "read_only_root": True,
+              "lake_attached": False, "database_connected": False,
+          }, sort_keys=True))
+          '''.lstrip(), encoding="utf8")
+              probe.chmod(0o444)
+              for path in (ROOT / "server", ROOT / "deploy/duckdb-extensions.lock", probe):
+                  if "," in str(path):
+                      raise Hold("unsupported bind path")
+              hardening = [
+                  "--network", "none", "--read-only", "--user", "65534:65534",
+                  "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+                  "--label", label + "=" + owner,
+                  "--ulimit", "nofile=1024:1024",
+                  "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777",
+              ]
+              phase = "offline-native-load"
+              native_output = run([
+                  "docker", "run", "--name", names[0], *hardening,
+                  "--memory", "1g", "--memory-swap", "1g",
+                  "--cpus", "2", "--pids-limit", "64",
+                  "--env", "PYTHONDONTWRITEBYTECODE=1", "--env", "HOME=/tmp",
+                  "--env", "PYTHONPATH=/source/server", "--workdir", "/tmp",
+                  "--mount", "type=bind,src=" + str(ROOT / "server") + ",dst=/source/server,readonly",
+                  "--mount", "type=bind,src=" + str(ROOT / "deploy/duckdb-extensions.lock") + ",dst=/reviewed-extension-lock,readonly",
+                  "--mount", "type=bind,src=" + str(probe) + ",dst=/probe.py,readonly",
+                  "--entrypoint", "/opt/venv/bin/python", image_id, "/probe.py",
+              ], 90, capture=True)
+              native_result = json.loads(native_output)
+              assert native_result["lake_attached"] is False
+              assert native_result["database_connected"] is False
+              check_container(names[0], GIB, 2_000_000_000, 64)
+              print(native_output, flush=True)
+
+              phase = "offline-pg-version"
+              # Override the image's declared PGDATA volume with read-only
+              # tmpfs, so even an anonymous data volume is not created.
+              pg_output = run([
+                  "docker", "run", "--name", names[1], *hardening,
+                  "--memory", "256m", "--memory-swap", "256m",
+                  "--cpus", "0.5", "--pids-limit", "32",
+                  "--tmpfs", "/var/lib/postgresql/data:ro,nosuid,nodev,noexec,size=1m",
+                  "--entrypoint", "postgres", pg_image, "--version",
+              ], 30, capture=True).strip()
+              if not re.fullmatch(r"postgres \(PostgreSQL\) 16\.[^\r\n]+", pg_output):
+                  raise Hold("frozen image did not report the required PostgreSQL 16 binary")
+              check_container(names[1], 256 * 1024 ** 2, 500_000_000, 32)
+              print(pg_output, flush=True)
+              result = {
+                  "result": "preflight-pass-only",
+                  "final_capacity": budget(),
+                  "development_image_bytes": built["Size"],
+                  "postgres_image_digest": digest,
+                  "postgres_binary_version": pg_output,
+                  "extension_probe": native_result,
+                  "database_service_started": False,
+                  "fixture_generated_or_loaded": False,
+                  "whole_lake_acceptance": False,
+              }
+          except Exception as error:
+              failure = error
+          finally:
+              cleanup_errors = []
+              for name in names:
+                  try:
+                      raw = subprocess.run(
+                          ["docker", "container", "inspect", name],
+                          text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20,
+                      )
+                      if raw.returncode == 0:
+                          item = json.loads(raw.stdout)[0]
+                          if item["Config"].get("Labels", {}).get(label) != owner:
+                              raise Hold("cleanup refused an unowned container")
+                          subprocess.run(
+                              ["docker", "container", "rm", "-f", "-v", name],
+                              check=True, stdout=subprocess.DEVNULL, timeout=30,
+                          )
+                      remaining_names = small(["docker", "container", "ls", "-a", "--format", "{{.Names}}"]).splitlines()
+                      if name in remaining_names:
+                          raise Hold("owned container remained or its removal could not be verified")
+                  except Exception as error:
+                      cleanup_errors.append(type(error).__name__ + ": " + str(error))
+              try:
+                  raw = subprocess.run(
+                      ["docker", "image", "inspect", tag],
+                      text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20,
+                  )
+                  if raw.returncode == 0:
+                      item = json.loads(raw.stdout)[0]
+                      if item["Config"].get("Labels", {}).get(label) != owner:
+                          raise Hold("cleanup refused an unowned image")
+                      subprocess.run(
+                          ["docker", "image", "rm", "--no-prune", tag],
+                          check=True, stdout=subprocess.DEVNULL, timeout=30,
+                      )
+                  remaining_tags = small(["docker", "image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]).splitlines()
+                  if tag in remaining_tags:
+                      raise Hold("owned image tag remained or its removal could not be verified")
+              except Exception as error:
+                  cleanup_errors.append(type(error).__name__ + ": " + str(error))
+              try:
+                  if work.parent != TEMP or not work.name.startswith("df-lake-preflight-"):
+                      raise Hold("cleanup refused a non-owned temporary directory")
+                  shutil.rmtree(work)
+                  if work.exists():
+                      raise Hold("owned temporary directory remained")
+              except Exception as error:
+                  cleanup_errors.append(type(error).__name__ + ": " + str(error))
+              cleaned = not cleanup_errors
+              print(json.dumps({
+                  "owned_containers_image_tag_and_scratch_removed": cleaned,
+                  "global_prune": False,
+                  "base_images_or_shared_cache_deleted": False,
+                  "cleanup_errors": cleanup_errors,
+              }, sort_keys=True), flush=True)
+              if cleanup_errors and failure is None:
+                  failure = Hold("owned preflight cleanup failed")
+          if failure is not None:
+              raise SystemExit("HOLD: " + phase + ": " + type(failure).__name__ + ": " + str(failure))
+          assert result is not None and cleaned
+          print(json.dumps(result, sort_keys=True), flush=True)
+          print("Dependency/ABI/resource preflight only; not --load lake, not G1-19 loading, not full acceptance.")
+          PY
+      - name: Verify the original repository remained unchanged
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code HEAD --
+          test -z "$(git status --porcelain)"
