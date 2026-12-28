@@ -1,7 +1,7 @@
 """Reserved initial dashboard planning; no data execution, persistence or subscription.
 
 Only absolute DATE ranges, one simple metric per card, time-range filters,
-and a bounded AND of categorical string equalities.
+and a bounded AND of categorical string equalities and membership.
 Each request is compiled against the *current* actor and catalog; saved structure
 is not a permission. Unsupported query, chart and filter semantics fail closed.
 """
@@ -22,6 +22,7 @@ from datafoundation.policy.decision import Grant, PolicyPrincipal
 from datafoundation.semantic.simple_compile import (
     CompiledSimple,
     SimpleEquality,
+    SimpleMembership,
     SimpleOrder,
     SimpleQuery,
     compile_simple,
@@ -74,7 +75,19 @@ class CategoricalEquality(_Shape):
     value: str = Field(min_length=1, max_length=1000, repr=False)
 
 
-EqualityGroup = Annotated[list[CategoricalEquality], Field(min_length=1, max_length=10)]
+CategoryValue = Annotated[str, Field(min_length=1, max_length=1000)]
+
+
+class CategoricalMembership(_Shape):
+    left: str = Field(min_length=3, max_length=129)
+    op: Literal["in"]
+    value: list[CategoryValue] = Field(min_length=1, max_length=1000, repr=False)
+
+
+CategoricalCondition = Annotated[
+    CategoricalEquality | CategoricalMembership, Field(discriminator="op")
+]
+EqualityGroup = Annotated[list[CategoricalCondition], Field(min_length=1, max_length=10)]
 
 
 class Order(_Shape):
@@ -240,6 +253,8 @@ def _compile(
                     order=tuple(SimpleOrder(item.by, item.dir) for item in query.order),
                     where=tuple(
                         SimpleEquality(term.left, term.value)
+                        if isinstance(term, CategoricalEquality)
+                        else SimpleMembership(term.left, tuple(term.value))
                         for group in query.where
                         for term in group
                     ),
