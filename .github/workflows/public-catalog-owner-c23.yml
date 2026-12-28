@@ -1,0 +1,130 @@
+name: Verify the visible owner handoff and catalog filtering
+'on':
+  push:
+    branches: ['codex/public-catalog-owner-c23-49cecfa']
+permissions:
+  contents: read
+jobs:
+  web:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Check out the candidate and its public parents
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - name: Check every original file and the exact reviewed owner-filter scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import os,subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          def entries(ref):
+              result={}
+              for row in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if row:
+                      meta,path=row.split(b"\t",1); mode,kind,sha,size=meta.decode().split()
+                      assert kind=="blob" and mode in {"100644","100755"}
+                      result[path.decode()]=(mode,sha,int(size))
+              return result
+          base="49cecfa5fe2f153e2f7520ae649920f3fcceef3f"; head=os.environ["GITHUB_SHA"]
+          page1="web/src/features/catalog/Catalog.tsx"; page2="web/src/features/catalog/Dataset.tsx"
+          test="web/src/features/catalog/CatalogOwner.test.tsx"; flow=".github/workflows/public-catalog-owner-c23.yml"; fixed={"web/src/features/catalog/Catalog.test.tsx":["100644","3b61d4f2d79d8581523c813fa05fdb0416ddc24a",4818],"web/src/features/catalog/CatalogSort.test.tsx":["100644","3f414b758ec1b01783944049368536edb52c926c",6490],"web/src/features/catalog/CatalogSpace.test.tsx":["100644","32f0d7e91aa873e8d1de5ae8188071ff10a9fd8d",7403],"web/src/features/catalog/CatalogEmptyFilters.test.tsx":["100644","4e59150ebac110e9e0aa3dcfe9d6fd7078d46292",7554],"web/src/features/catalog/CatalogQuality.test.tsx":["100644","5321611802a1b6430a364e5c35d2563e6aae88ba",10339],"web/src/features/catalog/DatasetOverview.test.tsx":["100644","ed53fd151a19a09c42313e6241e48e2d2cda64b5",8311],"web/src/features/catalog/CatalogSqlDraft.test.tsx":["100644","b6d0322944fd9a4085b69667dd399586177a4dd3",14405],"web/src/features/catalog/Dataset.tsx":["100644","f5defe5fb4c3ea1179f5f19958f12e426f0cee15",12039],"web/src/features/catalog/Catalog.tsx":["100644","706abcc58100e1fd70553f718cabe3842f5fbd52",8815],"web/src/features/tasks/workModel.ts":["100644","64bf98f138c5d77e110490402d2dfba58be04c1f",2062],"web/src/shared/useRequest.ts":["100644","ebd62f391146f27ba41bd1b5f6650130c4da6964",1121],"web/src/api/client.ts":["100644","82ba5441f056ef18ea227c740737714feb1da9b0",6903],"web/package-lock.json":["100644","0f653ffe0b91994b6090f4a6482cf3ad01eeb583",175214],"server/datafoundation/connect/catalog_read.py":["100644","cf6cdc8ff337c2b64c5bb7b2fc863a81c17acfb5",24466],"server/datafoundation/connect/catalog_routes.py":["100644","6aa9147a568afce1823c545f54bf390441b413f1",3898]}
+          assert git("rev-parse","HEAD").decode().strip()==head and git("rev-parse",base+"^{tree}").decode().strip()=="d069d6e10684cb950bc99c02beb8a088a81fe48f"
+          old=entries(base); assert len(old)==1354 and {page1,page2}<=set(old) and not {test,flow}&set(old)
+          assert all(old[path]==tuple(record) for path,record in fixed.items())
+          reviewed={"web/src/features/catalog/Catalog.tsx":["100644","5d6cb8f7840dce7c2f607b2c78e9f623e7a9b446",10885],"web/src/features/catalog/Dataset.tsx":["100644","8b6f5a3e8087555853871beae4102628d4b03e50",12617]}; expected_test=["100644","e871b74fb2fc55940c17a371ec9e877e58cfa51d",22622]; touched=set(reviewed)
+          assert {page1,page2}<=touched and (touched&set(old))=={page1,page2}
+          history=git("rev-list","--first-parent",base+".."+head).decode().splitlines()
+          assert 1<=len(history)<=6 and history[0]==head
+          for index,ref in enumerate(history):
+              parent=git("show","-s","--format=%P",ref).decode().split()
+              assert parent==[history[index+1] if index+1<len(history) else base]
+              current=entries(ref)
+              assert all(current.get(path)==record for path,record in old.items() if path not in touched)
+              assert not set(old)-set(current) and current[test]==tuple(expected_test) and current[flow][0]=="100644"
+              if current[page1]==old[page1] and current[page2]==old[page2]:
+                  assert set(current)-set(old)=={test,flow}
+              else:
+                  assert set(current)-set(old)=={test,flow}|(touched-set(old))
+                  if ref==head: assert all(current.get(path)==tuple(record) for path,record in reviewed.items())
+              if parent==[base]: assert current[page1]==old[page1] and current[page2]==old[page2]
+          print("Frozen public base files:",len(old),"; current files:",len(entries(head)),"; no backend, lock, transport, database or permission changes.")
+          PY
+      - name: Set up the established Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install the unchanged locked frontend dependencies
+        id: install
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck the application and tests
+        working-directory: web
+        run: npm run typecheck
+      - name: Lint the application and check the original architecture boundaries
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run lint
+      - name: Build the normal frontend without deploying
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run build
+      - name: Exercise the real catalog routes with synthetic read-only data
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          set -u
+          failed=0
+          run_group() {
+            group="$1"; shift
+            timeout 240s npm test -- "$@" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/df-c23-$group.json" || failed=1
+          }
+          run_group owner src/features/catalog/CatalogOwner.test.tsx
+          run_group catalog src/features/catalog/Catalog.test.tsx src/features/catalog/CatalogSort.test.tsx src/features/catalog/CatalogSpace.test.tsx src/features/catalog/CatalogEmptyFilters.test.tsx src/features/catalog/CatalogQuality.test.tsx
+          run_group detail src/features/catalog/DatasetOverview.test.tsx
+          run_group drafts src/features/catalog/CatalogSqlDraft.test.tsx
+          exit "$failed"
+      - name: Check every selected test name and actual result without turning skips into passes
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const expected={"src/features/catalog/Catalog.test.tsx":["shows returned catalog descriptions freshness and drift on the same paged GET"],"src/features/catalog/CatalogSort.test.tsx":["restores the server sort from the URL and keeps returned order through paging and history","resets only the offset when changing sort and preserves the default request when restored"],"src/features/catalog/CatalogSpace.test.tsx":["restores the visible space from the URL and changes server pages without losing other filters","keeps the all-spaces option with an empty visible tree and honest empty dataset result"],"src/features/catalog/CatalogEmptyFilters.test.tsx":["clears all empty-result filters in one navigation while retaining sort page size and other URL values","does not offer clearing for the successful empty unfiltered catalog","waits for a successful response before offering clearing","does not offer clearing when the filtered request fails","does not confuse an empty out-of-range page with zero matches","does not offer clearing when the filtered page contains returned datasets","offers clearing for a successful zero-match q=missing filter","offers clearing for a successful zero-match kind=lake filter","offers clearing for a successful zero-match space=raw filter"],"src/features/catalog/CatalogQuality.test.tsx":["keeps the original tier-one request and hides quality even when a shared URL contains a quality choice","restores the quality URL and preserves the server-filtered page total through paging and history","resets only the offset for a new quality choice and removes the optional API field when all qualities are selected","does not send an unsupported quality query value or treat it as an active filter","shows only the returned quality metadata at tier 2 without requiring pipeline management or lake access","shows only the returned quality metadata at tier 3 without requiring pipeline management or lake access","clears empty quality_status=failed together with existing filters and restores it on back navigation","clears empty q=missing&kind=lake&space=raw&quality_status=unknown together with existing filters and restores it on back navigation"],"src/features/catalog/DatasetOverview.test.tsx":["shows only current returned logical key and required-filter names in their declared order","describes a visibility-projected key as returned metadata rather than a proven complete key","keeps empty projected lists explicitly unreturned instead of claiming no keys or restrictions","shows a large-table notice from the returned flag even when the row estimate is absent","does not infer a large-table notice from the displayed estimate when the returned flag is false","uses only the new detail response after normal navigation to another dataset"],"src/features/catalog/CatalogSqlDraft.test.tsx":["creates only the fixed visible-dataset draft on a real click and never auto-runs it","quotes both valid logical identifier parts for an ordinary reserved-word name","preserves two unsaved editors, their order and active tab across catalog navigation and back/forward without replay","does not consume SSO text while browsing and restores every old editor before appending a clicked dataset","keeps an initialized ten-tab workspace unchanged and stays in the catalog when there is no room","restores ten SSO editors only after entering the console and shows the limit without replacing any of them","does not persist the in-memory workspace when the actual App instance is remounted","preserves the original bare Console restore and edit path without a workspace provider","destroys old editor memory when the actual session tenant scope changes","destroys old editor memory when the actual session user scope changes","destroys old editor memory when the actual session feature scope changes","does not offer an SQL draft for an unsupported returned feature row or session","does not offer an SQL draft for an unsupported returned query row or session","does not offer an SQL draft for an unsupported returned api-only row or session","does not offer an SQL draft for an unsupported returned identifier row or session","does not offer an SQL draft for an unsupported returned full-name row or session"],"src/features/catalog/CatalogOwner.test.tsx":["uses the real app detail route to open only the returned owner scope and can clear and return to it","opens a returned row owner while retaining ordinary filters and resetting only the offset","uses the actual current member id for only-mine rather than a displayed owner or session name","restores a valid shared owner page and history while using the server filtered total","clears only the owner choice and page offset while keeping the other shared URL values","includes owner in clear-all for a genuinely empty filtered result and restores all choices on back","does not conflate two returned owners with the same name when opening a catalog row","does not invent a name for an empty returned owner name but can follow its valid returned id","does not offer a person scope from a returned owner without a valid id","keeps a missing owner detail explicitly unreturned without fabricating a person link","does not use a mismatching detail response as the source of an owner navigation action","shows a valid owner filter without looking up or guessing a matching member name","preserves the original no-owner default request exactly","preserves the original no-owner composite request bytes and URL state","uses a newly returned current member id only when the person explicitly chooses only-mine again","refuses an empty owner deep link instead of silently requesting the global list","refuses an malformed owner deep link instead of silently requesting the global list","refuses an duplicate owner deep link instead of silently requesting the global list","refuses an different duplicate owner deep link instead of silently requesting the global list","does not guess only-mine when the current user id is absent","does not guess only-mine when the current tenant id is absent"]};
+          const seen=new Set(),issues=[];let passed=0,failed=0,notRun=0;
+          for(const group of ['owner','catalog','detail','drafts']){
+            const report=path.join(process.env.RUNNER_TEMP,'df-c23-'+group+'.json');
+            if(!fs.existsSync(report)){issues.push(group+': missing result');continue;}
+            const result=JSON.parse(fs.readFileSync(report,'utf8'));if(!result.success)issues.push(group+': suite failed');
+            for(const file of result.testResults){
+              const name=path.relative(process.cwd(),file.name);assert.ok(Object.hasOwn(expected,name)&&!seen.has(name));seen.add(name);
+              const titles=[];let fp=0,ff=0,fu=0;
+              for(const a of file.assertionResults){
+                titles.push(a.title);
+                if(a.status==='passed'){fp++;passed++;}else if(a.status==='failed'){ff++;failed++;issues.push(name+': '+a.title);}
+                else{fu++;notRun++;issues.push(name+': '+a.status+': '+a.title);}
+              }
+              console.log(name,JSON.stringify({passed:fp,failed:ff,notRun:fu}));
+              assert.deepEqual(titles.sort(),[...expected[name]].sort(),name+': complete case names');
+            }
+          }
+          console.log(JSON.stringify({files:seen.size,passed,failed,notRun,issues}));
+          assert.equal(seen.size,8);assert.equal(passed,65);assert.equal(failed,0);assert.equal(notRun,0);assert.deepEqual(issues,[]);
+          JS
+      - name: Recheck the original lock and all tracked code
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object web/package-lock.json)" = "0f653ffe0b91994b6090f4a6482cf3ad01eeb583"
+          git diff --exit-code
+          git diff --cached --exit-code
