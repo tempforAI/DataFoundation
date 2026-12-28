@@ -1,0 +1,133 @@
+name: Public catalog server sort ordinary checks
+'on':
+  push:
+    branches:
+      - codex/public-catalog-sort-cohort1-v1
+    paths:
+      - .github/workflows/public-catalog-sort.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  PUBLIC_BASE: 'b7cc53cfde0108d8d5a725e9155ead566bc769ae'
+  PUBLIC_BASE_TREE: '1696419649aa40ec6001d3bd12f27d03d8803972'
+  PUBLIC_WORKFLOW: '.github/workflows/public-catalog-sort.yml'
+  PUBLIC_SOURCES: |
+    b406fccc5a1da940729be09081e105b0eacb1876 web/src/features/catalog/Catalog.tsx
+    5060b62cba1138781dd3dad8528c6e26809bb02f web/src/features/catalog/CatalogSort.test.tsx
+  PUBLIC_FIXED: |
+    5e62d0ead4bdb13d5610d7c7fac84bab530700a3 web/src/features/catalog/Catalog.test.tsx
+    0f653ffe0b91994b6090f4a6482cf3ad01eeb583 web/package-lock.json
+    8c5f0f840f91eac285d5eb8f7c3662f410354b74 web/package.json
+    82ba5441f056ef18ea227c740737714feb1da9b0 web/src/api/client.ts
+    ebd62f391146f27ba41bd1b5f6650130c4da6964 web/src/shared/useRequest.ts
+    03a666686cb0335b8311edf1b53503b9c5c3dafa web/vite.config.ts
+    6aa9147a568afce1823c545f54bf390441b413f1 server/datafoundation/connect/catalog_routes.py
+    52b15114fc3dd7639776c990d2f63e58387a11fe server/datafoundation/connect/catalog_read.py
+jobs:
+  ordinary-catalog-sort:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-catalog-sort-cohort1-v1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out only this public branch commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact public source and lock preimages
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$PUBLIC_BASE"
+          test "$(git rev-parse "$PUBLIC_BASE^{tree}")" = "$PUBLIC_BASE_TREE"
+          expected="$( { printf '%s\n' "$PUBLIC_WORKFLOW"; printf '%s\n' "$PUBLIC_SOURCES" | awk 'NF == 2 { print $2 }'; } | LC_ALL=C sort)"
+          test "$(git diff --name-only --no-renames "$PUBLIC_BASE" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git ls-tree -r --name-only "$PUBLIC_BASE" | wc -l)" -eq 1278
+          test "$(git ls-tree -r --name-only HEAD | wc -l)" -eq 1280
+          test "$(git rev-parse "$PUBLIC_BASE:web/src/features/catalog/Catalog.tsx")" = b97a459836339a26d4bea7903299b54dd141a266
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$PUBLIC_SOURCES"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+            test "$(git rev-parse "$PUBLIC_BASE:$file")" = "$sha"
+          done <<< "$PUBLIC_FIXED"
+          git diff --quiet HEAD --
+          printf 'Verified public catalog sort commit %s; only one product path, one ordinary test and workflow differ.\n' "$GITHUB_SHA"
+      - name: Set up pinned Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install locked public Web dependencies
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          npm ci --no-audit --no-fund
+      - name: Typecheck Web
+        working-directory: web
+        run: npm run typecheck
+      - name: Original ESLint check
+        working-directory: web
+        run: ./node_modules/.bin/eslint . --max-warnings 0
+      - name: Original static architecture check
+        working-directory: web
+        run: npm run arch-check
+      - name: Production build without deployment
+        working-directory: web
+        run: npm run build
+      - name: Run only three reviewed ordinary catalog cases
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test -- src/features/catalog/Catalog.test.tsx src/features/catalog/CatalogSort.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/catalog-sort.json"
+          node --input-type=commonjs - "$RUNNER_TEMP/catalog-sort.json" <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const report = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          const expected = new Map([
+            ['src/features/catalog/Catalog.test.tsx', [
+              'shows returned catalog descriptions freshness and drift on the same paged GET',
+            ]],
+            ['src/features/catalog/CatalogSort.test.tsx', [
+              'restores the server sort from the URL and keeps returned order through paging and history',
+              'resets only the offset when changing sort and preserves the default request when restored',
+            ]],
+          ]);
+          assert.equal(report.success, true);
+          assert.equal(report.numTotalTests, 3);
+          assert.equal(report.numPassedTests, 3);
+          assert.equal(report.numFailedTests, 0);
+          assert.equal(report.numPendingTests, 0);
+          assert.equal(report.numTodoTests ?? 0, 0);
+          assert.equal(report.testResults.length, 2);
+          for (const file of report.testResults) {
+            const filename = path.relative(process.cwd(), file.name);
+            const names = expected.get(filename);
+            assert.ok(names, 'Unexpected or duplicate report file');
+            expected.delete(filename);
+            assert.equal(file.assertionResults.length, names.length);
+            assert.ok(file.assertionResults.every(test => test.status === 'passed'));
+            assert.deepEqual(file.assertionResults.map(test => test.title).sort(), names.slice().sort());
+          }
+          assert.equal(expected.size, 0);
+          console.log('Catalog ordinary selected: 3 passed, 0 failure, 0 selected skip; full Web suite not run.');
+          NODE
+      - name: Verify tracked source and locks did not change
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --

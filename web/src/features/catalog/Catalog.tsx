@@ -29,10 +29,12 @@ export function Catalog():ReactElement{
   const {me}=useSession();
   const [params,setParams]=useSearchParams();
   const q=params.get('q')??'',kind=params.get('kind')??'';
+  const sort=params.get('sort')==='-updated_at'?'-updated_at':'full_name';
   const limit=[20,50,100].includes(Number(params.get('limit')))?Number(params.get('limit')):20;
   const offset=Math.max(0,Number(params.get('offset'))||0);
   const query=new URLSearchParams({limit:String(limit),offset:String(offset)});
   if(q)query.set('q',q);if(kind)query.set('kind',kind);
+  if(sort!=='full_name')query.set('sort',sort);
   const result=useRequest<DatasetList>('/datasets?'+query.toString());
   function filter(k:string,v:string):void{const next=new URLSearchParams(params);if(v)next.set(k,v);else next.delete(k); next.delete('offset');setParams(next);}
   return <Space direction="vertical" size={16} style={{width:'100%'}}>
@@ -40,7 +42,8 @@ export function Catalog():ReactElement{
       {me.features.includes('df.dataset.manage')&&<Link to="/catalog/suggestions"><Button>编目建议</Button></Link>}</Space>
     <Typography.Paragraph type="secondary">只列当前有权发现的数据集；隐藏字段和无权数据集不出现。</Typography.Paragraph>
     <Space><Input.Search key={q} defaultValue={q} aria-label="搜索数据集" placeholder="名称、标签或说明" onSearch={v=>filter('q',v)} allowClear/>
-      <Select aria-label="数据集类型" value={kind} onChange={v=>filter('kind',v)} style={{width:180}} options={[{value:'',label:'全部类型'},...Object.entries(KINDS).map(([value,label])=>({value,label}))]}/></Space>
+      <Select aria-label="数据集类型" value={kind} onChange={v=>filter('kind',v)} style={{width:180}} options={[{value:'',label:'全部类型'},...Object.entries(KINDS).map(([value,label])=>({value,label}))]}/>
+      <Select aria-label="数据集排序" value={sort} onChange={v=>filter('sort',v==='full_name'?'':v)} style={{width:170}} options={[{value:'full_name',label:'逻辑名升序'},{value:'-updated_at',label:'最近更新'}]}/></Space>
     {result.error!==null&&<RequestError error={result.error} retry={result.retry}/>}
     <Table<Dataset> dataSource={result.data?.items??[]} loading={result.busy} rowKey="id" locale={{emptyText:<Empty description={q||kind?'没有符合条件的数据集':'还没有可访问的数据集'}/>}}
       pagination={{current:Math.floor(offset/limit)+1,pageSize:limit,total:result.data?.total??0,showSizeChanger:true,pageSizeOptions:[20,50,100],onChange:(page,size)=>{const next=new URLSearchParams(params);next.set('limit',String(size));next.set('offset',String((page-1)*size));setParams(next);}}}
