@@ -38,15 +38,19 @@ jobs:
           assert set(products)=={"web/src/features/sources/FileVersion.tsx"} and set(products)<=set(old)
           assert flow not in old and not set(tests)&set(old) and len(tests)>=1
           assert all(old[p]==tuple(value) for p,value in fixed.items())
+          first="d80cbe5c69b55496a1271546c2910ce74fc8540f"; typed_test=["100644","9df03c6016002ee8d7c6b53fadf432767fa602af",24277]; test="web/src/features/sources/FileVersion.landingReceipt.test.tsx"
           history=git("rev-list","--first-parent",base+".."+head).decode().splitlines()
-          assert len(history) in (1,2) and history[0]==head
+          assert len(history) in (2,3) and history[0]==head and history[-1]==first
           for index,ref in enumerate(history):
               parents=git("show","-s","--format=%P",ref).decode().split(); assert parents==[history[index+1] if index+1<len(history) else base]
-              now=entries(ref); assert set(now)==(set(old)|{flow}|set(tests)) and now[flow][0]=="100644"
-              assert all(now[p]==tuple(val) for p,val in tests.items())
-              assert all(now[p]==v for p,v in old.items() if parents==[base] or p not in products)
-              if parents!=[base]:
+              now=entries(ref); baseline=ref in {first,history[-2]}
+              assert set(now)==(set(old)|{flow,test}) and now[flow][0]=="100644" and now[test]==tuple(tests[test] if ref==first else typed_test)
+              assert all(now[p]==v for p,v in old.items() if baseline or p not in products)
+              if ref==first: assert now[flow]==tuple(["100644","86dab3e8aedff228095ab2b41d8910eca8abdf77",26643])
+              if not baseline:
                   assert all(now[p]==tuple(v) for p,v in products.items()) and now[flow]==entries(parents[0])[flow]
+          before=git("show",first+":"+test); marker="let versions: Record<string, FileResponse>;".encode()
+          assert before.count(marker)==1 and git("show",history[-2]+":"+test)==before.replace(marker,"let versions: Record<string, FileResponse> & Record<typeof VERSION | typeof OTHER_VERSION, FileResponse>;".encode())
           print("Frozen public C26:",len(old),"files; candidate:",len(entries(head)),"; original APIs, permissions and dependencies are unchanged.")
           PY
       - name: Set up the established Node version
@@ -58,6 +62,15 @@ jobs:
         id: install
         working-directory: web
         run: npm ci --no-audit --no-fund
+      - name: Verify that the corrected synthetic fixture types produce identical test JavaScript
+        working-directory: web
+        run: |
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),cp=require('node:child_process'),ts=require('typescript');
+          const test="web/src/features/sources/FileVersion.landingReceipt.test.tsx",name=test.slice(4),before=cp.execFileSync('git',['show',"d80cbe5c69b55496a1271546c2910ce74fc8540f"+':'+test],{encoding:'utf8'}),now=fs.readFileSync(name,'utf8');
+          const emit=src=>ts.transpileModule(src,{fileName:name,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+          assert.equal(emit(before),emit(now));console.log('The type-only fixture change emits byte-identical test JavaScript.');
+          JS
       - name: Typecheck the application and tests
         working-directory: web
         run: npm run typecheck

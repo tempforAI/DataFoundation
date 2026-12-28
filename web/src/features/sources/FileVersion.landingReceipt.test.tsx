@@ -98,7 +98,7 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 let me: Me;
-let versions: Record<string, FileResponse>;
+let versions: Record<string, FileResponse> & Record<typeof VERSION | typeof OTHER_VERSION, FileResponse>;
 let currentTask: Job;
 let receipt: unknown;
 let postError: unknown;
