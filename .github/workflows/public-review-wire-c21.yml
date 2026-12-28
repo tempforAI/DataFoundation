@@ -1,0 +1,176 @@
+name: Verify the fixed synthetic catalog review across client and handler
+'on':
+  push:
+    branches: ['codex/public-review-wire-c21-656c2cd']
+permissions:
+  contents: read
+jobs:
+  review:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      TZ: UTC
+    steps:
+      - name: Check out the public C20 candidate and its direct history
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - name: Verify all C20 source and the fixed positive-contract harness
+        id: tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import os,subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          def entries(ref):
+              result={}
+              for row in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if row:
+                      meta,path=row.split(b"\t",1); mode,kind,sha,size=meta.decode().split()
+                      assert kind=="blob" and mode in {"100644","100755"}
+                      result[path.decode()]=(mode,sha,int(size))
+              return result
+          base="656c2cdbeb27072781fa18e2231bfbbe1dfe9337"; head=os.environ["GITHUB_SHA"]; flow=".github/workflows/public-review-wire-c21.yml"
+          assert git("rev-parse","HEAD").decode().strip()==head
+          assert git("rev-parse",base+"^{tree}").decode().strip()=="c08f4b347d13a58207a09a75b79b3ade7f97737e"
+          old=entries(base); assert len(old)==1346
+          pinned={"server/tests/support/apptest.py":["100644","17f421690b0d35f54554678d47b1cc15c2316e97",3355],"server/tests/ai/test_catalog_review_http.py":["100644","a5ebd25a26dfd2496375350a6008c38a442c3a7a",11381],"server/datafoundation/api/routes.py":["100644","03ee20815ecafff956a1d419d702424964e0bf2b",7136],"server/datafoundation/ai/catalog_routes.py":["100644","ad79412e42e70507c82911bb58ea11c94e8c1d2a",5174],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255",99129],"web/src/features/catalog/Suggestions.tsx":["100644","e78c9b8ca0ec62df8c383e8b8e525ede32468b0f",8124],"web/src/features/catalog/DatasetSuggestionReview.tsx":["100644","a846b1d75e2123129fe1b973c87078e591a5a8b1",13160],"web/src/api/client.ts":["100644","82ba5441f056ef18ea227c740737714feb1da9b0",6903],"web/package.json":["100644","8c5f0f840f91eac285d5eb8f7c3662f410354b74",1516],"web/package-lock.json":["100644","0f653ffe0b91994b6090f4a6482cf3ad01eeb583",175214],"web/vite.config.ts":["100644","03a666686cb0335b8311edf1b53503b9c5c3dafa",632]}
+          harness={"server/tests/support/catalog_review_pipe.py":["100644","4c5dd5fcc8b2eb5ca83d5cbc361a5ab680fc0d69",9634],"web/scripts/contracts/catalog-review.vitest.ts":["100644","341b77edd429af340acfdaae227096acd84093fc",623],"web/scripts/contracts/catalog-review.integration.tsx":["100644","aedd6fa725f0115c96346d8cc5436f68a0f501b1",17263]}
+          for path,record in pinned.items(): assert old[path]==tuple(record)
+          paths=set(harness)|{flow}
+          assert not set(old)&paths
+          ancestors=[x.decode() for x in git("rev-list","--first-parent",base+".."+head).splitlines()]
+          assert 1<=len(ancestors)<=6 and ancestors[0]==head
+          for i,ref in enumerate(ancestors):
+              immediate=git("show","-s","--format=%P",ref).decode().strip().split()
+              assert immediate==[ancestors[i+1] if i+1<len(ancestors) else base], "Expected a single declared public parent"
+              current=entries(ref); assert set(current)==set(old)|paths
+              assert all(current[p]==v for p,v in old.items()),"A C20 input changed"
+              assert all(current[p][0]=="100644" and current[p][2]>0 for p in paths)
+              if i==0:
+                  assert all(current[p]==tuple(rec) for p,rec in harness.items())
+          print("Frozen C20 entries:",len(old),"; test-only additions (including CI):",len(paths),"; checked candidate commits:",len(ancestors))
+          PY
+      - name: Set up the original Python version
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Set up the original Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install both unchanged public locks on the same standard runner
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-review-c21-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"; touch "$own/.owned-by-this-job"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+          (cd web && npm ci --no-audit --no-fund)
+      - name: Typecheck the application and test sources
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        working-directory: web
+        run: npm run typecheck
+      - name: Run the original web lint and architecture checks
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        working-directory: web
+        run: npm run lint
+      - name: Make the normal production web bundle without deployment
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        working-directory: web
+        run: npm run build
+      - name: Run original Python formatting, lint and configured types
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! "$OWN/venv/bin/ruff" format --check --no-cache server scripts; then
+            "$OWN/venv/bin/ruff" format --diff --no-cache server/tests/support/catalog_review_pipe.py || true
+            exit 1
+          fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy")
+      - name: Re-exercise six existing registered HTTP handler cases on synthetic in-memory records
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          set +e
+          timeout 120s "$OWN/venv/bin/pytest" -q --tb=line --show-capture=no --basetemp="$OWN/pytest" --junitxml="$OWN/http.xml" tests/ai/test_catalog_review_http.py
+          rc=$?
+          set -e
+          "$OWN/venv/bin/python" - "$rc" <<'PY'
+          import os,sys,xml.etree.ElementTree as ET
+          from pathlib import Path
+          loc=Path(os.environ["OWN"],"http.xml"); assert loc.is_file()
+          cases=ET.parse(loc).findall(".//testcase")
+          statuses={k:sum(c.find(k) is not None for c in cases) for k in ("failure","error","skipped")}
+          names=[c.attrib["name"] for c in cases]
+          print("Original provider cases:",len(names),"nonpasses:",statuses,"exit:",sys.argv[1])
+          assert len(set(names))==len(cases)==6 and not any(statuses.values()) and int(sys.argv[1])==0
+          PY
+      - name: Run the unchanged 23 review and pagination cases using the ordinary frontend configuration
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          set -euo pipefail
+          set +e
+          timeout 180s npm test -- src/features/catalog/DatasetSuggestionReview.test.tsx src/features/catalog/SuggestionsPaging.test.tsx --reporter=default --reporter=json --outputFile="$OWN/old-web.json"
+          rc=$?
+          set -e
+          node - "$rc" <<'JS'
+          const assert=require('node:assert/strict'), fs=require('node:fs'), path=require('node:path');
+          const report=JSON.parse(fs.readFileSync(path.join(process.env.OWN,'old-web.json'),'utf8'));
+          const expected={"src/features/catalog/DatasetSuggestionReview.test.tsx":21,"src/features/catalog/SuggestionsPaging.test.tsx":2};
+          assert.equal(report.testResults.length,Object.keys(expected).length);
+          const seen=new Set(); let passed=0,failed=0,unrun=0;
+          for (const f of report.testResults) {
+            const rel=path.relative(process.cwd(),f.name).split(path.sep).join('/');
+            assert.ok(Object.hasOwn(expected,rel) && !seen.has(rel)); seen.add(rel);
+            assert.equal(f.assertionResults.length,expected[rel]); assert.equal(new Set(f.assertionResults.map(t=>t.title)).size,expected[rel]);
+            for(const t of f.assertionResults){if(t.status==='passed')passed++; else if(t.status==='failed')failed++; else unrun++;}
+          }
+          console.log('Original isolated web cases:',{passed,failed,unrun}); assert.equal(passed,23); assert.equal(failed+unrun,0); assert.equal(Number(process.argv[2]),0);
+          JS
+      - name: Exercise one actual in-memory cross-layer review without a server or external target
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          set -euo pipefail
+          export PATH="$OWN/venv/bin:$PATH"
+          set +e
+          timeout 150s ./node_modules/.bin/vitest run --config scripts/contracts/catalog-review.vitest.ts --reporter=default --reporter=json --outputFile="$OWN/interop.json"
+          rc=$?
+          set -e
+          node - "$rc" <<'JS'
+          const assert=require('node:assert/strict'), fs=require('node:fs'), path=require('node:path');
+          const report=JSON.parse(fs.readFileSync(path.join(process.env.OWN,'interop.json'),'utf8'));
+          assert.equal(report.testResults.length,1);
+          const file=report.testResults[0], rel=path.relative(process.cwd(),file.name).split(path.sep).join('/');
+          assert.equal(rel,'scripts/contracts/catalog-review.integration.tsx'); assert.equal(file.assertionResults.length,1);
+          const one=file.assertionResults[0]; console.log('One coupled synthetic client/provider case:',one.status);
+          assert.equal(one.title,"carries one human-selected partial review through the original client and fixed in-memory HTTP handlers"); assert.equal(one.status,'passed'); assert.equal(Number(process.argv[2]),0);
+          JS
+      - name: Verify tracked inputs stayed unchanged and clean only this job's private outputs
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-review-c21-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [ -f "$own/.owned-by-this-job" ]; then test -d "$own" && test ! -L "$own"; rm -rf -- "$own"; fi
+          test ! -e "$own"
+          git diff --exit-code
+          git diff --cached --exit-code
