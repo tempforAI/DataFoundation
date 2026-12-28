@@ -1,0 +1,212 @@
+name: Check maintenance loader configuration before any local fixture target writes
+'on':
+  push:
+    branches: ['codex/public-fixture-preflight-c16-4ba2b7c']
+    paths:
+      - .github/workflows/public-fixture-preflight-c16.yml
+      - server/tests/fixtures/maintenance/loaders.py
+      - server/tests/fixtures/test_maintenance_load_preflight.py
+permissions:
+  contents: read
+jobs:
+  fixture-preflight:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CI: 'true'
+      TZ: UTC
+      PYTHONDONTWRITEBYTECODE: '1'
+      BASE: '4ba2b7c7eecd642a563a83e9b73938f78e7865f0'
+      BASE_TREE: '0c28924d9701c5b90d9d7cf14791f7ec985dd68a'
+    steps:
+      - name: Check out the reviewed public baseline or correction
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Guard all source paths, ancestry and unchanged test inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, subprocess
+          def git(*args):
+              return subprocess.check_output(["git",*args])
+          def read(ref):
+              result={}
+              for entry in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if entry:
+                      meta,path=entry.split(b"\t",1)
+                      mode,typ,sha,size=meta.decode().split()
+                      assert typ=="blob"
+                      result[path.decode()]=(mode,sha,int(size))
+              return result
+          def parents(ref):
+              return git("show","-s","--format=%P",ref).decode().strip().split()
+          base,head=os.environ["BASE"],os.environ["GITHUB_SHA"]
+          assert git("rev-parse","HEAD").decode().strip()==head
+          assert git("rev-parse",base+"^{tree}").decode().strip()==os.environ["BASE_TREE"]
+          old,now=read(base),read(head)
+          src,test,flow="server/tests/fixtures/maintenance/loaders.py","server/tests/fixtures/test_maintenance_load_preflight.py",".github/workflows/public-fixture-preflight-c16.yml"
+          assert len(old)==1332 and len(now)==1334
+          assert not set(old)-set(now) and set(now)-set(old)=={test,flow}
+          assert old[src]==("100644","78ddcc49f66830852b21453881697b2280f36c2c",18043)
+          assert old["server/tests/fixtures/maintenance/generate.py"][:2]==("100755","b2e9481c405db81d6f4bdfc796ada9362a1d8771")
+          assert old["server/tests/fixtures/maintenance/output_guard.py"][:2]==("100644","9c3d86c4ac1f394ec20a322a94eeb7d907cecc15")
+          assert old["server/requirements-dev.lock"][1]=="8f9d43149dc7c471e772897b6435081ac193b255"
+          assert now[test]==("100644","612e53bac1621dbbfe5a8d7b7c362b390f4cdb76",4660) and now[flow][0]=="100644"
+          changed={x for x in old if old[x]!=now[x]}
+          prior=parents(head)
+          assert len(prior)==1
+          if prior==[base]:
+              assert not changed
+              line="unmodified public loader"
+          else:
+              assert parents(prior[0])==[base] and changed=={src}
+              baseline=read(prior[0])
+              assert set(baseline)==set(now) and all(baseline[x]==old[x] for x in old)
+              assert baseline[test]==now[test] and baseline[flow]==now[flow]
+              assert now[src]==("100644","78261da005678176ff664b19f6c9b393f9948352",18305)
+              line="same-source tested correction"
+          for x in (src,test,flow):
+              assert git("hash-object","--",x).decode().strip()==now[x][1]
+          print(line+": old generator, output guard, frozen expected files and locks unchanged; no external data input.")
+          PY
+      - name: Check runner budget and reserve private temporary working directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          python3 - <<'PY'
+          import os, pathlib, shutil
+          root=pathlib.Path("/sys/fs/cgroup")
+          paths=[l.split(":",2)[2] for l in pathlib.Path("/proc/self/cgroup").read_text().splitlines() if l.startswith("0::")]
+          mounts=[l.partition(" - ") for l in pathlib.Path("/proc/self/mountinfo").read_text().splitlines() if l.partition(" - ")[0].split()[4]==str(root)]
+          assert len(paths)==len(mounts)==1 and mounts[0][0].split()[3]=="/" and mounts[0][2].split()[0]=="cgroup2"
+          rel=pathlib.PurePosixPath(paths[0]); assert rel.is_absolute() and ".." not in rel.parts
+          here=root.joinpath(*rel.parts[1:]); assert here.resolve(strict=True)==here and here.is_dir()
+          memory={k:int(v.split()[0])*1024 for line in pathlib.Path("/proc/meminfo").read_text().splitlines() for k,v in [line.split(":",1)] if k in {"MemTotal","MemAvailable"}}
+          total,avail,cpu=memory["MemTotal"],memory["MemAvailable"],len(os.sched_getaffinity(0))
+          for node in [here,*[p for p in here.parents if p==root or root in p.parents]]:
+              mf,cf=node/"memory.max",node/"cpu.max"
+              if node==root and not mf.exists() and not cf.exists(): continue
+              assert mf.is_file() and cf.is_file()
+              m=mf.read_text().strip()
+              if m!="max":
+                  cap=int(m); total=min(total,cap); avail=min(avail,cap-int((node/"memory.current").read_text()))
+              q,period=cf.read_text().split()
+              if q!="max": cpu=min(cpu,int(q)//int(period))
+          free=shutil.disk_usage(os.environ["RUNNER_TEMP"]).free
+          print("capacity CPU, effective RAM, available RAM, free temp bytes:",cpu,total,avail,free)
+          assert cpu>=4 and total>=12*2**30 and avail>=8*2**30 and free>=10*2**30, "HOLD: below reviewed test budget"
+          PY
+          own="$RUNNER_TEMP/df-fixture-preflight-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"
+          mkdir -m 700 "$own"
+          touch "$own/.this-job-created"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+      - name: Set up Python 3.12
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install unchanged hash-locked development wheels
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$OWN/venv"
+          "$OWN/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$OWN/venv/bin/python" -m pip check
+          "$OWN/venv/bin/python" -c "import duckdb; assert duckdb.__version__=='2.0.1'"
+      - name: Check formatting, lint and repository-configured Python types
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! "$OWN/venv/bin/ruff" format --check --no-cache server scripts; then
+            "$OWN/venv/bin/ruff" format --diff --no-cache server/tests/fixtures/maintenance/loaders.py server/tests/fixtures/test_maintenance_load_preflight.py || true
+            exit 1
+          fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts
+          ( cd server; "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy" )
+      - name: Exercise the normal public CLI with only a job-owned local stub
+        if: "!cancelled() && steps.deps.outcome == 'success'"
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          unset DF_TEST_SRC_PG16_URL DF_TEST_SRC_MYSQL_URL DF_TEST_SRC_MSSQL_URL
+          "$OWN/venv/bin/python" - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          root=Path(os.environ["OWN"])
+          assert all(k not in os.environ for k in ("DF_TEST_SRC_PG16_URL","DF_TEST_SRC_MYSQL_URL","DF_TEST_SRC_MSSQL_URL"))
+          exe=str(root/"venv/bin/python")
+          cli="tests/fixtures/maintenance/generate.py"
+          ok=root/"positive"
+          baseline=subprocess.run([exe,cli,"--profile","s10k","--out",str(ok),"--verify","--load","stub"],capture_output=True,text=True,timeout=40)
+          assert baseline.returncode==0 and "校验和与 expected 一致" in baseline.stdout
+          local=ok/"stub/extend-t1.json"
+          assert local.is_file() and len(json.loads(local.read_text())["extend"])==1
+          rejected=root/"missing-config"
+          attempt=subprocess.run([exe,cli,"--profile","s10k","--out",str(rejected),"--verify","--load","stub,pg"],capture_output=True,text=True,timeout=40)
+          assert attempt.returncode!=0 and "没有 pg 连接串(变量 DF_TEST_SRC_PG16_URL)" in attempt.stderr
+          assert "校验和与 expected 一致" in attempt.stdout and (rejected/"manifest.json").is_file()
+          leftover=(rejected/"stub").exists()
+          print("Positive verified local stub created; missing configuration returned nonzero; earlier target output exists:",leftover,flush=True)
+          assert not leftover,"configuration failure must not create an earlier target's local stub"
+          PY
+      - name: Run all new preflight tests and unchanged fixture regressions
+        if: "!cancelled() && steps.deps.outcome == 'success'"
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          unset DF_TEST_SRC_PG16_URL DF_TEST_SRC_MYSQL_URL DF_TEST_SRC_MSSQL_URL
+          test "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -ge 4194304
+          test "$(df -Pk "$OWN" | awk 'END{print $4}')" -ge 6291456
+          originals=tests/fixtures/test_maintenance_generator.py
+          set +e
+          timeout 420s "$OWN/venv/bin/pytest" -q --tb=line --show-capture=no --basetemp="$OWN/pytest" --junitxml="$OWN/cli.xml" \
+            tests/fixtures/test_maintenance_load_preflight.py tests/fixtures/test_maintenance_output_guard.py \
+            tests/fixtures/test_maintenance_verify_before_load.py "$originals::test_verify_reports_drift" \
+            "$originals::test_cli_refuses_expected_for_other_seed" "$originals::test_two_generations_identical_and_match_expected" \
+            "$originals::test_large_profiles_match_expected"
+          rc=$?
+          set -e
+          "$OWN/venv/bin/python" - "$rc" <<'PY'
+          import os,sys,xml.etree.ElementTree as ET
+          from pathlib import Path
+          rc=int(sys.argv[1])
+          path=Path(os.environ["OWN"],"cli.xml")
+          if not path.exists():
+              assert rc!=0
+              raise SystemExit("test report not produced")
+          nodes=ET.parse(path).getroot().findall(".//testcase")
+          tests=[(n.get("classname",""),n.get("name","")) for n in nodes]
+          counts={k:sum(n.find(k) is not None for n in nodes) for k in ("failure","error","skipped")}
+          failures=[n.get("name","") for n in nodes if n.find("failure") is not None or n.find("error") is not None]
+          print("Observed cases:",len(nodes),"nonpasses:",counts,"failed IDs:",failures,"pytest exit:",rc)
+          assert len(nodes)==len(set(tests))==42
+          assert sum(c.endswith("test_maintenance_load_preflight") for c,n in tests)==10
+          assert sum(c.endswith("test_maintenance_output_guard") for c,n in tests)==22
+          assert sum(c.endswith("test_maintenance_verify_before_load") for c,n in tests)==4
+          assert sum(c.endswith("test_maintenance_generator") for c,n in tests)==6
+          assert counts["skipped"]==0
+          if rc==0:
+              assert not any(counts.values())
+          PY
+          exit "$rc"
+      - name: Check unchanged tracked source and remove only this job's synthetic output
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-fixture-preflight-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [ -f "$own/.this-job-created" ]; then
+            test -d "$own" && test ! -L "$own"
+            rm -rf -- "$own"
+          fi
+          test ! -e "$own"
+          git diff --exit-code
+          git diff --cached --exit-code
