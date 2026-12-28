@@ -39,7 +39,7 @@ jobs:
           old=entries(base); assert len(old)==1350 and page in old
           assert not set(old)&({flow,test}|set(core))
           for path,record in fixed.items(): assert old[path]==tuple(record)
-          expected_test=["100644","1620417e4b9f3eb20ade7aa3567128033132246a",31159]
+          expected_test=["100644","63dc12f6de84237eaeb15807044e0d812e2c21e7",31112]
           reviewed={"web/src/features/sources/FileVersion.tsx":["100644","0575bc3cc7333116ddccfea4f0de6b01bb29503a",15936],"web/src/features/sources/CsvReparseDialog.tsx":["100644","21036f4e4c7b6587e7a726cb90762b307f3eee20",3652],"web/src/features/sources/csvReparse.ts":["100644","a9e75e7607ea0a01514bfaab29357beb59424338",3207]}
           assert set(reviewed)=={page}|set(core)
           tree=entries(head); assert tree[test]==tuple(expected_test) and tree[flow][0]=="100644"
@@ -50,7 +50,11 @@ jobs:
               assert prior==[history[index+1] if index+1<len(history) else base]
               current=entries(ref); assert all(current.get(path)==rec for path,rec in old.items() if path!=page)
               assert not set(old)-set(current)
-              assert current[test]==tuple(expected_test) and current[flow][0]=="100644"
+              if ref=="631273cc2c7d91b215080a5962ffabed86a5ab9e":
+                  assert prior==[base] and current[test]==("100644","1620417e4b9f3eb20ade7aa3567128033132246a",31159)
+                  assert current[flow]==("100644","6e2d6adf847df157700bec1270f1b5493755490f",17939)
+              else:
+                  assert current[test]==tuple(expected_test) and current[flow][0]=="100644"
               if current[page]==old[page]:
                   assert set(current)-set(old)=={test,flow}
               else:

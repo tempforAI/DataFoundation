@@ -27,7 +27,6 @@ const SOURCE = '00000000-0000-4000-8000-000000000703';
 const JOB = '00000000-0000-4000-8000-000000000704';
 const OLD_JOB = '00000000-0000-4000-8000-000000000705';
 const REPARSE = '/file-versions/' + VERSION + '/reparse';
-const FILE_PATH = '/file-versions/' + VERSION;
 function member(): Me {
   return {
     user: { id: '00000000-0000-4000-8000-000000000710', name: '合成成员', email: 'reparse@example.invalid', identity: 'member' },
