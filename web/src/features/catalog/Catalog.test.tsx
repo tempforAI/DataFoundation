@@ -48,10 +48,16 @@ function datasetRow(name:string):ReturnType<typeof within>{
 
 it('shows returned catalog descriptions freshness and drift on the same paged GET',async()=>{
   const response:components['schemas']['DatasetList']={items:[direct,stored,noLoaded],total:23};
-  mock.request.mockResolvedValue(response);
+  const tree:components['schemas']['TreeOut']={spaces:[
+    {key:'raw',label:'raw',kind:'lake',datasets:[stored,noLoaded].map(d=>({id:d.id,name:d.name,label:d.label,kind:d.kind,queryable:false,api_only:d.api_only}))},
+    {key:'crm',label:'合成数据源',kind:'source',datasets:[{id:direct.id,name:direct.name,label:direct.label,kind:direct.kind,queryable:false,api_only:direct.api_only}]},
+  ]};
+  mock.request.mockImplementation(async(_method:string,path:string)=>path==='/catalog/tree?purpose=query'?tree:response);
   render(<MemoryRouter initialEntries={['/catalog?q=orders&limit=20&offset=20']}><Catalog/></MemoryRouter>);
   await screen.findByText('raw.orders');
-  expect(mock.request).toHaveBeenCalledTimes(1);
+  expect(mock.request).toHaveBeenCalledTimes(2);
+  expect(mock.request.mock.calls.filter(([,path])=>path.startsWith('/datasets?'))).toHaveLength(1);
+  expect(mock.request).toHaveBeenCalledWith('GET','/catalog/tree?purpose=query',expect.objectContaining({signal:expect.anything()}));
   expect(mock.request).toHaveBeenCalledWith('GET','/datasets?limit=20&offset=20&q=orders',expect.objectContaining({signal:expect.anything()}));
 
   const file=datasetRow('raw.orders');
