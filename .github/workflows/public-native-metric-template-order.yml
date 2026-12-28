@@ -1,0 +1,207 @@
+name: Public fixed metric template ordering ordinary checks
+'on':
+  push:
+    branches:
+      - codex/public-native-metric-template-order-v2-94e0759
+    paths:
+      - .github/workflows/public-native-metric-template-order.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  PYTHONDONTWRITEBYTECODE: '1'
+  TEMPLATE_BASE: '94e07597fbc262b54f77ee865b68e77c4bfc519d'
+  TEMPLATE_BASE_TREE: 'ece68d7ddfba860a09da32c6e3c6cd262ef160ea'
+  TEMPLATE_WORKFLOW: '.github/workflows/public-native-metric-template-order.yml'
+  TEMPLATE_SOURCES: |
+    ceeb07842e4ef2d7e90d1f35dba4eab8e506bbd1 server/datafoundation/openapi/simple_metric_template.py
+    f7214fbd089b7195310e9a2376f25e9ab76d5143 server/tests/openapi/test_metric_template_order.py
+  TEMPLATE_FIXED: |
+    ede435d2c314a70c4811e42ac1ac3661529bd959 .github/workflows/public-integrated-cohort1.yml
+    2ddcbaa9b06843df924fbb92ec2cd0dfb7433142 .github/workflows/public-integrated-cohort2.yml
+    9e55abc5bd220f22895ed270647990d72054724f .github/workflows/public-integrated-cohort3.yml
+    a25cc6150a9aa64e7699d64fae1556f80f62189c .github/workflows/public-integrated-cohort4.yml
+    cd87bb2b2533b220b7a0c20c5ab75b81df5eaa08 .github/workflows/public-integrated-cohort5.yml
+    f0c47acf15ad135403b84146998c1b315be47950 docs/07-SQL网关与数据权限.md
+    43d1e34479d8072c2b764fe6c7bd84c2f71cdeaa docs/09-指标与语义层.md
+    f9f9ac17a93cb0be6554ea657d05010c9a6a1725 docs/12-数据基座接口契约.md
+    c594a5fc434d0bc973d761f6dd65d560c3d09801 server/datafoundation/engine/factory.py
+    5e7a61eb40510260d67444c15b8f9caf7b58ae7c server/datafoundation/gateway/lineage.py
+    edd85bd064b525068cbcda30476cb95590ff24d7 server/datafoundation/gateway/rewrite.py
+    e458efa1c45ba773a934a32ed5bd875018020089 server/datafoundation/gateway/syntax.py
+    4cded82cfa3c3f9390aafdd98e6278d423072f9c server/datafoundation/policy/decision.py
+    62ef98a15637c8992555f8382815b725d1d15457 server/datafoundation/semantic/simple_compile.py
+    4f3e2ecb63a13a020863b720ecb24c0e9ad73c88 server/datafoundation/semantic/simple_document.py
+    4dc522adcba641a2ecc3ae7f7867258094affb7e server/pyproject.toml
+    8f9d43149dc7c471e772897b6435081ac193b255 server/requirements-dev.lock
+    8715f1d6a98e44898f924381a493d9bb86cc045a server/requirements.lock
+    3491daf33bcb7a95e40188d18619396c44b94d63 server/tests/conftest.py
+    580197f4fddb0fca03419370098689d3463883b7 server/tests/dashboards/test_native_topn_order.py
+    443dd17e7c69277fb061ecc024d98d5c2069176e server/tests/dashboards/test_simple_plan.py
+    5aca46761354b453c4f1bbe8e223021a72d316ad server/tests/openapi/test_simple_metric_template.py
+    c9e64bc8e363b62e9028611843fba5963e278c44 server/tests/semantic/test_simple_document.py
+jobs:
+  fixed-template-order:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false && github.ref == 'refs/heads/codex/public-native-metric-template-order-v2-94e0759'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out only this public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact public source and lock preimages
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$TEMPLATE_BASE"
+          test "$(git rev-parse "$TEMPLATE_BASE^{tree}")" = "$TEMPLATE_BASE_TREE"
+          test "$(git rev-list --parents -n1 HEAD | awk '{print NF}')" -eq 2
+          expected="$( { printf '%s\n' "$TEMPLATE_WORKFLOW"; printf '%s\n' "$TEMPLATE_SOURCES" | awk 'NF == 2 { print $2 }'; } | LC_ALL=C sort)"
+          test "$(git diff --name-only --no-renames "$TEMPLATE_BASE" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git -c core.quotepath=false ls-tree -r --name-only "$TEMPLATE_BASE" | wc -l)" -eq 1296
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD | wc -l)" -eq 1298
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD -- .github/workflows | LC_ALL=C sort)" = "$(printf '%s\n' '.github/workflows/public-integrated-cohort1.yml' '.github/workflows/public-integrated-cohort2.yml' '.github/workflows/public-integrated-cohort3.yml' '.github/workflows/public-integrated-cohort4.yml' '.github/workflows/public-integrated-cohort5.yml' "$TEMPLATE_WORKFLOW" | LC_ALL=C sort)"
+          test "$(git rev-parse "$TEMPLATE_BASE:server/datafoundation/openapi/simple_metric_template.py")" = 41365fcc0448626a8022bc4af0dd613ed27a647e
+          test -z "$(git -c core.quotepath=false ls-tree "$TEMPLATE_BASE" -- server/tests/openapi/test_metric_template_order.py "$TEMPLATE_WORKFLOW")"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$TEMPLATE_SOURCES"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+            test "$(git rev-parse "$TEMPLATE_BASE:$file")" = "$sha"
+          done <<< "$TEMPLATE_FIXED"
+          git diff --quiet HEAD --
+          printf 'Verified public fixed metric template ordering candidate %s; one product file, one ordinary test and one workflow differ.\n' "$GITHUB_SHA"
+      - name: Set up supported Python
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install hash-locked public Python wheels only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python --version
+          python -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+          server/.venv/bin/python -c 'import duckdb; from importlib.metadata import version; assert duckdb.__version__ == "2.0.1"; assert version("sqlglot") == "30.40.0"; print("DuckDB", duckdb.__version__, "SQLGlot", version("sqlglot"))'
+      - name: Original Ruff format check
+        run: server/.venv/bin/ruff format --check server scripts
+      - name: Original Ruff lint check
+        run: server/.venv/bin/ruff check server scripts
+      - name: Original configured mypy check
+        working-directory: server
+        run: .venv/bin/mypy
+      - name: Strict typing of the two changed Python sources
+        working-directory: server
+        run: .venv/bin/mypy --strict datafoundation/openapi/simple_metric_template.py tests/openapi/test_metric_template_order.py
+      - name: Verify original no-order typed query and compiled plans
+        shell: bash
+        run: |
+          set -euo pipefail
+          python="$GITHUB_WORKSPACE/server/.venv/bin/python"
+          tmp="$(mktemp -d "$RUNNER_TEMP/metric-template-default.XXXXXX")"
+          trap 'rm -rf -- "$tmp"' EXIT
+          mkdir "$tmp/base"
+          git archive --format=tar "$TEMPLATE_BASE" server | tar -xf - -C "$tmp/base"
+          cat > "$tmp/default.py" <<'PY'
+          import hashlib
+          import json
+          from dataclasses import asdict, replace
+          from datetime import date
+
+          from datafoundation.openapi.simple_metric_template import bind_metric_template, parse_metric_template
+          from datafoundation.semantic.simple_compile import SimpleQuery, compile_simple
+          from tests.dashboards.test_simple_plan import ACTOR, _semantic
+          from tests.openapi.test_simple_metric_template import _definition, _parameters
+          from tests.semantic.test_simple_document import CATALOG, NOW
+
+          template = parse_metric_template(_definition(), _parameters(), page_size_max=50)
+          bound = bind_metric_template(
+              template, {"first": "2026-01-01", "last": "2026-01-31"}, limit=50
+          )
+          expected = SimpleQuery(
+              "sales", ("orders.line",), date(2026, 1, 1), date(2026, 2, 1), 50
+          )
+          assert bound == expected and bound.order == ()
+          catalog = {"raw.orders": replace(CATALOG["raw.orders"], physical=("memory", "main", "orders"))}
+          compiled = compile_simple(
+              _semantic(), bound, catalog=catalog, actor=ACTOR, grants=(), now=NOW
+          )
+          assert compiled.columns == ("orders__line", "sales")
+          for label, value in (
+              ("bound", json.dumps(asdict(bound), default=str, sort_keys=True, separators=(",", ":"))),
+              ("logical", compiled.logical_sql),
+              ("rewritten", compiled.rewritten.sql),
+          ):
+              print(label + " " + hashlib.sha256(value.encode("utf-8")).hexdigest())
+          PY
+          (cd "$tmp/base/server" && PYTHONPATH="$tmp/base/server" "$python" "$tmp/default.py") > "$tmp/base.txt"
+          (cd "$GITHUB_WORKSPACE/server" && PYTHONPATH="$GITHUB_WORKSPACE/server" "$python" "$tmp/default.py") > "$tmp/current.txt"
+          cmp "$tmp/base.txt" "$tmp/current.txt"
+          "$python" - "$tmp/current.txt" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          lines = Path(sys.argv[1]).read_text().splitlines()
+          assert [line.split(" ", 1)[0] for line in lines] == ["bound", "logical", "rewritten"]
+          assert all(re.fullmatch(r"(bound|logical|rewritten) [0-9a-f]{64}", line) for line in lines)
+          print("Original no-order typed query and both SQL hashes are unchanged.")
+          print("\n".join(lines))
+          PY
+          rm -rf -- "$tmp"
+          trap - EXIT
+          test ! -e "$tmp"
+      - name: Run five reviewed ordinary template and metric nodes
+        working-directory: server
+        env:
+          DF_TEST_GATE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m pytest -q -x -s -p no:cacheprovider --basetemp="$RUNNER_TEMP/native-metric-template-order-pytest" --junitxml="$RUNNER_TEMP/native-metric-template-order.xml" \
+            tests/openapi/test_metric_template_order.py::test_fixed_template_order_binds_only_the_predeclared_projected_fields \
+            tests/openapi/test_metric_template_order.py::test_fixed_template_order_uses_the_current_member_gateway_and_native_sentinel \
+            tests/openapi/test_simple_metric_template.py::test_exact_typed_dates_and_inclusive_contract \
+            tests/dashboards/test_native_topn_order.py::test_default_grouped_metric_orders_by_value_and_keeps_null_last \
+            tests/dashboards/test_native_topn_order.py::test_explicit_metric_and_dimension_order_precedes_the_topn_sentinel
+          .venv/bin/python - "$RUNNER_TEMP/native-metric-template-order.xml" <<'PY'
+          import sys
+          from collections import Counter
+          from xml.etree import ElementTree as ET
+
+          expected = Counter([
+              ("tests.openapi.test_metric_template_order", "test_fixed_template_order_binds_only_the_predeclared_projected_fields"),
+              ("tests.openapi.test_metric_template_order", "test_fixed_template_order_uses_the_current_member_gateway_and_native_sentinel"),
+              ("tests.openapi.test_simple_metric_template", "test_exact_typed_dates_and_inclusive_contract"),
+              ("tests.dashboards.test_native_topn_order", "test_default_grouped_metric_orders_by_value_and_keeps_null_last"),
+              ("tests.dashboards.test_native_topn_order", "test_explicit_metric_and_dimension_order_precedes_the_topn_sentinel"),
+          ])
+          root = ET.parse(sys.argv[1]).getroot()
+          cases = root.findall(".//testcase")
+          assert len(cases) == 5
+          assert Counter((c.attrib["classname"], c.attrib["name"]) for c in cases) == expected
+          assert all(len(list(c)) == 0 for c in cases), "Failure, error, skip or unexpected metadata"
+          suites = root.findall(".//testsuite")
+          assert len(suites) == 1 and int(suites[0].attrib["tests"]) == 5
+          assert all(int(suites[0].attrib[field]) == 0 for field in ("failures", "errors", "skipped"))
+          print("Fixed metric template ordering ordinary selected: 5 passed, 0 failure/error/skip; full suite not run.")
+          print("Only current legal synthetic member compilation and fixed private in-memory data were used; no app authority or API execution.")
+          PY
+      - name: Verify tracked source and locks did not change
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
