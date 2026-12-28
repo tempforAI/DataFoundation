@@ -21,7 +21,7 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           python3 - <<'PY'
-          import os,subprocess
+          import ast,os,subprocess
           def git(*args): return subprocess.check_output(["git",*args])
           def entries(ref):
               values={}
@@ -39,13 +39,16 @@ jobs:
           fixed={"server/datafoundation/connect/files/routes.py":["100644","77bfa598e6fec1d74206017c5de3519210c93c60",9824],"server/datafoundation/connect/files/service.py":["100644","66a67cefcf47d0879aa079c68cee2467c367efb6",15089],"server/datafoundation/connect/files/task.py":["100644","fa63b4c9584be3d27661023006d3f79185fe021d",18030],"server/datafoundation/connect/files/preflight.py":["100644","88f28e911a23ba0a81f7a3a71ce106f8c9236939",11800],"server/datafoundation/connect/files/snapshot.py":["100644","69bef5bd47347685d3220bd2186855b85526ff0a",14219],"server/datafoundation/engine/factory.py":["100644","c594a5fc434d0bc973d761f6dd65d560c3d09801",11292],"server/datafoundation/engine/worker.py":["100644","989bcaf5b94acc10bf45916575613fcd890ab14f",4215],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255",99129],"server/pyproject.toml":["100644","4dc522adcba641a2ecc3ae7f7867258094affb7e",5488],"server/tests/conftest.py":["100644","3491daf33bcb7a95e40188d18619396c44b94d63",9063],"server/tests/connect/test_file_task_unit.py":["100644","b7f3dfb69c2b6196a9be82b0124f84316384fe7c",14195]}
           assert all(old[path]==tuple(value) for path,value in fixed.items())
           hist=git("rev-list","--first-parent",base+".."+head).decode().splitlines()
-          assert 1<=len(hist)<=3 and hist[0]==head
+          assert hist==[head,"ddff06f3fa3a8f84078b79fc3659fe011a5ba83a"] and head!="ddff06f3fa3a8f84078b79fc3659fe011a5ba83a"
           for n,ref in enumerate(hist):
               assert git("show","-s","--format=%P",ref).decode().split()==[hist[n+1] if n+1<len(hist) else base]
               new=entries(ref); assert len(new)==1364 and set(new)-set(old)=={test,flow}
               assert all(new[k]==v for k,v in old.items())
               assert new[test][0]==new[flow][0]=="100644"
-          assert entries(head)[test]==("100644","704cf1b73bb1defd2700a6cf97d3822eccc16de9",5813)
+          assert entries(hist[1])[test]==("100644","704cf1b73bb1defd2700a6cf97d3822eccc16de9",5813) and entries(hist[1])[flow]==("100644","791ee546b6f5a72d5a404ed17545a7265b082db7",7086)
+          assert entries(head)[test]==("100644","085bad906604220cc46cf2b41f91776c2c45b62e",5758)
+          assert ast.dump(ast.parse(git("show",hist[1]+":"+test).decode()))==ast.dump(ast.parse(git("show",head+":"+test).decode()))
+          print("Only the formatter's two changes; both test ASTs are identical.")
           print("1362 unchanged original files; one ordinary test module and one workflow; no product changes.")
           PY
       - name: Set up the existing Python version

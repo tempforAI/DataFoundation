@@ -36,12 +36,7 @@ def test_confirmed_csv_options_preserve_physical_values(tmp_path: Path) -> None:
         directory.mkdir(parents=True)
 
     # Entirely fictional, bounded input; the first two lines are not records.
-    data = (
-        "测试说明\n"
-        "仅作合成\n"
-        "001;茶;2026年12月24日\n"
-        "002;米;2026年12月25日\n"
-    ).encode("gb18030")
+    data = ("测试说明\n仅作合成\n001;茶;2026年12月24日\n002;米;2026年12月25日\n").encode("gb18030")
     assert 0 < len(data) <= 256
     digest = hashlib.sha256(data).hexdigest()
     original = incoming / f"{version}.upload"
@@ -125,8 +120,7 @@ def test_confirmed_csv_options_preserve_physical_values(tmp_path: Path) -> None:
         2,
     )
     assert [
-        (column.name, column.logical_type, column.engine_type)
-        for column in output.column_specs
+        (column.name, column.logical_type, column.engine_type) for column in output.column_specs
     ] == [
         ("col_1", "string", "VARCHAR"),
         ("col_2", "string", "VARCHAR"),
