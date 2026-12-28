@@ -1,0 +1,108 @@
+name: Public DataFoundation contract static checks
+'on':
+  push:
+    branches:
+      - codex/public-cohort5-contract-static
+    paths:
+      - .github/workflows/public-cohort5-contract-static.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  contract-static:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false && github.ref == 'refs/heads/codex/public-cohort5-contract-static'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact workflow commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check exact parent and unchanged public source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD | cut -d' ' -f2-)" = "94e07597fbc262b54f77ee865b68e77c4bfc519d"
+          test "$(git rev-parse HEAD^:)" = "ece68d7ddfba860a09da32c6e3c6cd262ef160ea"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t.github/workflows/public-cohort5-contract-static.yml')"
+          test "$(git ls-tree -r --name-only HEAD^ | wc -l)" -eq 1296
+          test "$(git ls-tree -r --name-only HEAD | wc -l)" -eq 1297
+          test "$(git ls-tree HEAD .github/workflows/public-cohort5-contract-static.yml | cut -d' ' -f1)" = 100644
+          test -z "$(git status --porcelain --untracked-files=all)"
+          while read -r hash path; do
+            test "$(git rev-parse "HEAD:$path")" = "$hash"
+            test "$(git hash-object "$path")" = "$hash"
+          done <<'PINS'
+          47e06d0c53abca46ac8701b6656995db1e319d27 contract-tests/tools/validate.py
+          bd9142a88a3f0a9e18909522c997d0f48c85336e contract-tests/tools/matcher.py
+          45308f8ba3795effbce37d4d2487f7d0b910572f contract-tests/MANIFEST.sha256
+          7c906065a8a5db4f6dbfcf563a8ca5ecb58acae9 contract-tests/cases.json
+          6d7de6e6abef13b18021a3591debc53ac00616d4 contract-tests/VERSION
+          4dc522adcba641a2ecc3ae7f7867258094affb7e server/pyproject.toml
+          PINS
+          echo 'Exact C5 source and 6 fixed pins verified.'
+      - name: Set up Python 3.12
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Validate static public contract metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -I - <<'PY'
+          import json
+          import pathlib
+          import re
+          import subprocess
+          import sys
+          import tempfile
+
+          assert sys.version_info[:2] == (3, 12)
+          print("Python", ".".join(map(str, sys.version_info[:3])), flush=True)
+          root = pathlib.Path("contract-tests")
+          count = len((root / "MANIFEST.sha256").read_text(encoding="utf-8").splitlines())
+          cases = len(json.loads((root / "cases.json").read_text(encoding="utf-8"))["cases"])
+          if (count, cases) != (149, 141):
+              print("Contract file or case count mismatch.", flush=True)
+              raise SystemExit(1)
+          print(f"Manifest rows={count}; case metadata rows={cases}", flush=True)
+          for mode in ("manifest", "lint"):
+              with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+                  result = subprocess.run(
+                      [sys.executable, "-I", "-B", str(root / "tools" / "validate.py"), mode],
+                      stdout=out, stderr=err, check=False,
+                  )
+                  out.seek(0)
+                  lines = out.read().splitlines()
+                  err.seek(0, 2)
+                  summary = re.fullmatch(
+                      rb"(manifest|lint): ([0-9]+) problem\(s\)",
+                      lines[-1] if lines else b"",
+                  )
+                  if (
+                      summary is None
+                      or summary.group(1).decode("ascii") != mode
+                      or err.tell() != 0
+                  ):
+                      print(f"{mode}: rc={result.returncode}; problem_count=unconfirmed", flush=True)
+                      raise SystemExit(1)
+                  problems = int(summary.group(2))
+                  print(f"{mode}: rc={result.returncode}; problems={problems}", flush=True)
+                  if result.returncode != 0 or problems != 0 or len(lines) != 1:
+                      raise SystemExit(1)
+          PY
+      - name: Confirm no source or worktree changes
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git diff --quiet HEAD --
+          echo 'Tracked source and worktree unchanged.'
