@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
@@ -82,6 +82,7 @@ def compile_simple(
     actor: PolicyPrincipal,
     grants: tuple[Grant, ...],
     now: datetime,
+    grain: Literal["day", "month"] | None = None,
 ) -> CompiledSimple:
     if (
         type(checked) is not CheckedSimpleDocument
@@ -109,6 +110,7 @@ def compile_simple(
         or len(query.where) > 10
         or type(query.max_rows) is not int
         or not 1 <= query.max_rows <= (200 if actor.channel == "agent" else 10_000)
+        or (grain is not None and (type(grain) is not str or grain not in {"day", "month"}))
     ):
         raise DocInvalid("metric_query_invalid")
     total_chars = 0
@@ -242,6 +244,32 @@ def compile_simple(
         raise DocInvalid("semantic_source_drift")
     if time_col.engine_type != "DATE":
         raise DocInvalid("metric_type_unsupported")
+    if grain is not None:
+        time_dimension = dims[time]
+        if (
+            time_dimension.hidden
+            or time_dimension.time is None
+            or time_dimension.time.granularity != "day"
+            or time_dimension.time.stored_as != "local"
+            or len(query.dimensions) > 4
+            or query.order
+        ):
+            raise DocInvalid("metric_query_invalid")
+        for ref in query.dimensions:
+            dimension = dims[ref.split(".")[-1]]
+            if (
+                dimension.hidden
+                or dimension.type != "categorical"
+                or cols[dimension.column].engine_type != "VARCHAR"
+            ):
+                raise DocInvalid("unknown_dimension")
+        if grain == "day":
+            buckets = (query.end - query.start).days
+        else:
+            last = query.end - timedelta(days=1)
+            buckets = 12 * (last.year - query.start.year) + last.month - query.start.month + 1
+        if buckets > 1000:
+            raise DocInvalid("too_many_buckets")
 
     def literal(day: date) -> exp.Cast:
         return exp.Cast(this=exp.Literal.string(day.isoformat()), to=exp.DataType.build("DATE"))
@@ -329,6 +357,18 @@ def compile_simple(
     output_names.append(metric.key)
     projections.append(exp.Alias(this=agg, alias=exp.to_identifier(metric.key, quoted=True)))
     time_expr = exp.column(time_col.name, quoted=True)
+    bucket: exp.Expression | None = None
+    if grain is not None:
+        if "metric_time" in output_names:
+            raise DocInvalid("metric_query_invalid")
+        bucket = exp.DateTrunc(
+            this=time_expr.copy(), unit=exp.Literal.string("DAY" if grain == "day" else "MONTH")
+        )
+        output_names.insert(0, "metric_time")
+        projections.insert(
+            0, exp.Alias(this=bucket.copy(), alias=exp.to_identifier("metric_time", quoted=True))
+        )
+        groups.insert(0, bucket.copy())
 
     logical = (
         exp.select(*projections)
@@ -356,6 +396,9 @@ def compile_simple(
     if groups:
         logical = logical.group_by(*groups)
     ordering = query.order or ((SimpleOrder(metric.key, "desc"),) if groups else ())
+    if bucket is not None:
+        logical = logical.order_by(exp.Ordered(this=bucket.copy(), desc=False, nulls_first=False))
+        ordering = ()
     if any(item.by not in order_aliases for item in ordering):
         raise DocInvalid("metric_query_invalid")
     if ordering:
