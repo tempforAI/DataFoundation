@@ -1,0 +1,142 @@
+name: Verify complete file-version landing mappings
+'on':
+  push:
+    branches: ['codex/public-file-mapping-c20-f5ce07c']
+    paths:
+      - .github/workflows/public-file-mapping-c20.yml
+      - web/src/features/sources/FileVersion.tsx
+      - web/src/features/sources/fileLanding.ts
+      - web/src/features/sources/FileVersion.landing.test.tsx
+permissions:
+  contents: read
+jobs:
+  web:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Check out the public candidate and its parents
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify every C19 tree entry and the original file and source contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import os,subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          def read(ref):
+              out={}
+              for entry in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if entry:
+                      meta,path=entry.split(b"\t",1)
+                      mode,typ,sha,size=meta.decode().split()
+                      assert typ=="blob" and mode in {"100644","100755"}
+                      out[path.decode()]=(mode,sha,int(size))
+              return out
+          def parents(ref): return git("show","-s","--format=%P",ref).decode().strip().split()
+          base="f5ce07c4bd8253ebddddd52d9de8fee15a68e33d"; head=os.environ["GITHUB_SHA"]
+          assert git("rev-parse","HEAD").decode().strip()==head
+          assert git("rev-parse",base+"^{tree}").decode().strip()=="c6f7080dec567c3472f1cbb2ac4170435f7f3add"
+          old,now=read(base),read(head)
+          page,helper,test,flow="web/src/features/sources/FileVersion.tsx","web/src/features/sources/fileLanding.ts","web/src/features/sources/FileVersion.landing.test.tsx",".github/workflows/public-file-mapping-c20.yml"
+          fixed={"web/src/features/sources/FileVersion.tsx":["100644","55f8d7d6a02bc4b44af2be21e76ff5143194368a",5158],"web/src/features/sources/FileVersion.test.tsx":["100644","ed8c327d26ad599561b0582408771442a94c84ad",4013],"web/src/features/sources/FileVersion.metadata.test.tsx":["100644","2d6dc64380313c77ba8f8e6f590d54bf750ff718",5921],"web/src/features/sources/SourceDetail.test.tsx":["100644","d2e56a693e1f548d929f3953b76384915f65f0d8",2610],"web/src/features/sources/SourceDetail.tsx":["100644","cb98a704ee260e3c2c05aa47417cb8bda26d1b4c",6238],"web/src/shared/useRequest.ts":["100644","ebd62f391146f27ba41bd1b5f6650130c4da6964",1121],"web/src/api/client.ts":["100644","82ba5441f056ef18ea227c740737714feb1da9b0",6903],"web/src/app/router.tsx":["100644","89adc7413e48a2f0badd85eccbe7b91eadbc17a3",6404],"web/src/api/schema.d.ts":["100644","583fd42747241181700f011757bd69c85ec22a62",227896],"server/datafoundation/connect/files/routes.py":["100644","77bfa598e6fec1d74206017c5de3519210c93c60",9824],"server/datafoundation/connect/files/service.py":["100644","66a67cefcf47d0879aa079c68cee2467c367efb6",15089],"server/datafoundation/connect/files/task.py":["100644","fa63b4c9584be3d27661023006d3f79185fe021d",18030],"web/package-lock.json":["100644","0f653ffe0b91994b6090f4a6482cf3ad01eeb583",175214],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255",99129]}
+          for path,rec in fixed.items(): assert list(old[path])==rec
+          assert len(old)==1343 and not set(old)-set(now)
+          assert now[test]==("100644","a706ea548da6001dba0c58a8b8cb27974cfc9e8a",25630) and now[flow][0]=="100644"
+          assert git("hash-object","--",test).decode().strip()==now[test][1]
+          prior=parents(head); assert len(prior)==1
+          changed={p for p in old if old[p]!=now[p]}
+          if prior==[base]:
+              assert not changed and len(now)==1345 and set(now)-set(old)=={test,flow}
+              print("Unmodified C19 product. Only the new file-mapping tests and their workflow were added.")
+          else:
+              assert parents(prior[0])==[base] and changed=={page}
+              assert len(now)==1346 and set(now)-set(old)=={test,flow,helper}
+              baseline=read(prior[0])
+              assert len(baseline)==1345 and set(baseline)-set(old)=={test,flow}
+              assert all(baseline.get(p)==v for p,v in old.items())
+              assert all(baseline[p]==now[p] for p in (test,flow))
+              reviewed={"web/src/features/sources/FileVersion.tsx":["030e92539157ac8fc611a0e38cb7e3d19cdffa18",9737],"web/src/features/sources/fileLanding.ts":["2f4ca87aa4241c6651bb2d83af7848b28253889e",2902]}
+              for path,rec in reviewed.items():
+                  assert now[path]==("100644",*rec)
+                  assert git("hash-object","--",path).decode().strip()==now[path][1]
+              print("Only the file-version page and its mapping validator changed. Original API, file service, read-only previews and lockfiles remain byte-identical.")
+          PY
+      - name: Set up the established Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install the unchanged locked frontend dependencies
+        id: install
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck the application and tests
+        working-directory: web
+        run: npm run typecheck
+      - name: Lint the application and check the original architecture boundaries
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run lint
+      - name: Build the normal frontend without deploying
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run build
+      - name: Exercise the normal file route with synthetic API responses and unchanged preview regressions
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          set -u
+          failed=0
+          run_group() {
+            group="$1"; shift
+            npm test -- "$@" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/df-c20-$group.json" || failed=1
+          }
+          run_group mapping src/features/sources/FileVersion.landing.test.tsx
+          run_group previews src/features/sources/FileVersion.test.tsx src/features/sources/FileVersion.metadata.test.tsx
+          run_group source src/features/sources/SourceDetail.test.tsx
+          exit "$failed"
+      - name: Check all forty test names, genuine results and absence of skipped tests
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const expected={"src/features/sources/FileVersion.test.tsx":["shows returned logical types and keeps legacy file preview metadata without guessing precision"],"src/features/sources/FileVersion.metadata.test.tsx":["shows the returned CSV encoding and sheet dimensions on the file-version route without landing","shows XLSX sheet dimensions including zero columns and retains the hidden-sheet label","does not invent CSV encoding or column totals when metadata was not returned"],"src/features/sources/SourceDetail.test.tsx":["shows distinct lifecycle, connectivity and discovery, but no write controls to discover-only user","only exposes real write controls after effective server manage is present"],"src/features/sources/FileVersion.landing.test.tsx":["previews every chosen mapping through the production route and submits once only after explicit confirmation","does not silently omit a checked sheet whose logical name is still empty","refuses two selected sheets mapped to the same logical name","refuses twenty-one selected mappings instead of truncating the visible selection","cancels a complete preview without sending a landing request","previews the newly edited complete selection rather than replaying a cancelled mapping","closes and freezes an old confirmation during a same-path delayed metadata refresh","refuses the entire old selection when a selected sheet disappears in the refreshed metadata","keeps submission frozen after a failed refresh instead of restoring an old confirmation","does not carry a selection to another file version or replay it on return","does not enable landing when the returned file identity does not match the route","keeps an unparsed returned sheet read-only without inventing selectable column metadata","does not describe a rejected occupied target as overwrite success or automatically retry it","ignores a previous version acceptance after navigation without submitting the new version","confirms exactly the returned single CSV mapping without putting raw in the request","keeps contradictory parse metadata read-only rather than inferring a parsed sheet","keeps an untrackable acceptance from being treated as a completed job or submitted again","keeps the returned sheet selected but refuses the invalid target name with uppercase","keeps the returned sheet selected but refuses the invalid target name with punctuation","keeps the returned sheet selected but refuses the invalid target name with reserved prefix","keeps the returned sheet selected but refuses the invalid target name with over 63 characters","keeps the returned sheet selected but refuses the invalid target name with surrounding spaces","clears the pending selection after the current user changes","clears the pending selection after the current tenant changes","does not enable landing when tier 2, while preserving the returned read-only preview","does not enable landing when tier 3, while preserving the returned read-only preview","does not enable landing when worker unavailable, while preserving the returned read-only preview","does not enable landing when source-management feature absent, while preserving the returned read-only preview","does not enable landing when returned source not manageable, while preserving the returned read-only preview","does not enable landing when source response belongs to another source, while preserving the returned read-only preview","does not enable landing when file not ready, while preserving the returned read-only preview","does not enable landing when original file removed, while preserving the returned read-only preview","does not enable landing when tenant identity absent, while preserving the returned read-only preview","does not enable landing when user identity absent, while preserving the returned read-only preview"]};
+          const seen=new Set(),issues=[];let passed=0,failed=0,notRun=0;
+          for(const group of ['mapping','previews','source']){
+            const f=path.join(process.env.RUNNER_TEMP,'df-c20-'+group+'.json');
+            if(!fs.existsSync(f)){issues.push(group+': missing result');continue;}
+            const result=JSON.parse(fs.readFileSync(f,'utf8'));
+            if(!result.success)issues.push(group+': suite failed');
+            for(const file of result.testResults){
+              const name=path.relative(process.cwd(),file.name);
+              assert.ok(Object.hasOwn(expected,name)&&!seen.has(name),name);seen.add(name);
+              const titles=[];
+              for(const a of file.assertionResults){
+                titles.push(a.title);
+                if(a.status==='passed')passed++;
+                else if(a.status==='failed'){failed++;issues.push(name+': '+a.title);}
+                else {notRun++;issues.push(name+': '+a.status+': '+a.title);}
+              }
+              assert.deepEqual(titles.sort(),[...expected[name]].sort(),name+': full case names');
+            }
+          }
+          console.log(JSON.stringify({files:seen.size,passed,failed,notRun,issues}));
+          assert.equal(seen.size,4);assert.equal(passed,40);assert.equal(failed,0);assert.equal(notRun,0);assert.deepEqual(issues,[]);
+          JS
+      - name: Recheck the original lock and all tracked code
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object web/package-lock.json)" = "0f653ffe0b91994b6090f4a6482cf3ad01eeb583"
+          git diff --exit-code
+          git diff --cached --exit-code
