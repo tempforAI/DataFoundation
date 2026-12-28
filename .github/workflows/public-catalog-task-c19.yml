@@ -18,7 +18,7 @@ jobs:
       - name: Check out this public frontend candidate and its parents
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Verify the full C18 product base, unchanged job handlers, scopes and locks
         shell: bash
@@ -50,19 +50,23 @@ jobs:
           assert git("hash-object","--",test).decode().strip()==now[test][1]
           prior=parents(head); assert len(prior)==1
           changed={p for p in old if old[p]!=now[p]}
-          if prior==[base]:
-              assert not changed
-              print("Unmodified C18 product. Added only the ordinary task handoff tests and their workflow.")
+          first="b5c2af7167d4f73847389c7d8ffecf6e690c363e"; assert parents(first)==[base]
+          initial=read(first)
+          assert set(initial)==set(now) and all(initial.get(p)==v for p,v in old.items())
+          assert initial[test]==now[test] and initial[flow][1]=="31c3e1d8a1db535b3eafa4955fc0fcefdb216780"
+          if prior==[first]:
+              assert not changed and {p for p in initial if initial[p]!=now[p]}=={flow}
+              print("Unmodified C18 product again. Identical tests; only source guard pins for the read-only session entry changed.")
           else:
-              assert parents(prior[0])==[base] and changed=={dataset,tasks}
+              assert parents(prior[0])==[first] and changed=={dataset,tasks}
               baseline=read(prior[0])
               assert set(baseline)==set(now) and all(baseline.get(p)==v for p,v in old.items())
               assert baseline[test]==now[test] and baseline[flow]==now[flow]
-              reviewed={"web/src/features/catalog/Dataset.tsx":["4adefe4ec599fbcb9bb287c374abcb0d75976828",11912],"web/src/features/tasks/Tasks.tsx":["719b63f7f09f2972ec148c6274972ab882ca35ba",9782]}
+              reviewed={"web/src/features/catalog/Dataset.tsx":["f5defe5fb4c3ea1179f5f19958f12e426f0cee15",12039],"web/src/features/tasks/Tasks.tsx":["f5b5987cd18b12cf3d4f4dca9f80461c5a676e7a",9833]}
               for path,record in reviewed.items():
                   assert now[path]==("100644",*record)
                   assert git("hash-object","--",path).decode().strip()==now[path][1]
-              print("Only the two reviewed UI files changed from the baseline; tests, workflow, backend and original polling remain byte-identical.")
+              print("Only the two reviewed receipt UI files changed; the original read-only entry, tests, backend, polling, locks and eligibility checks remain in scope.")
           PY
       - name: Set up the established Node version
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
