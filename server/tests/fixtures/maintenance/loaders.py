@@ -74,21 +74,27 @@ def load_all(
         raise LoadError(f"{profile} 档不装 {', '.join(bad)}(17 §6.2 各档装载去处)")
     with open(os.path.join(out_dir, "manifest.json"), encoding="utf-8") as fh:
         manifest = json.load(fh)
-    result: dict[str, Any] = {}
+    # Check only existing static prerequisites before any requested loader can write.
+    configured_dsns: dict[str, str] = {}
     for target in targets:
         if target == "stub":
-            result["stub"] = load_stub(profile, out_dir, tenant, stub_url)
             continue
         if target == "lake":
             raise LoadError("湖仓装载需要 DuckLake 扩展,由 P1-07 的扩展锁提供;本环境未提供")
         dsn = (dsns or {}).get(target) or os.environ.get(DSN_ENV[target], "")
         if not dsn:
             raise LoadError(f"没有 {target} 连接串(变量 {DSN_ENV[target]})")
+        configured_dsns[target] = dsn
+    result: dict[str, Any] = {}
+    for target in targets:
+        if target == "stub":
+            result["stub"] = load_stub(profile, out_dir, tenant, stub_url)
+            continue
         limit = ROW_LIMITS.get((profile, target))
         tables = list(iter_tables(out_dir, manifest, limit))
         ns = namespace(profile, tenant)
         loader = {"pg": load_pg, "mysql": load_mysql, "mssql": load_mssql}[target]
-        result[target] = loader(dsn, ns, tables)
+        result[target] = loader(configured_dsns[target], ns, tables)
     return result
 
 
