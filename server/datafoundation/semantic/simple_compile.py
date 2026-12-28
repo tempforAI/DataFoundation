@@ -2,8 +2,9 @@
 
 Trusted checked document and actual current catalog/actor only. No joins,
 ratio/derived/time offsets, restricted metric grants, or query execution.
-Only a bounded AND of string equalities and membership on checked categorical
-columns is supported; the existing gateway still applies real row/column policies.
+Only a bounded AND of checked categorical string equalities and membership,
+and absolute ranges on a checked secondary DATE column, is supported.
+The existing gateway still applies real row/column policies.
 """
 
 from __future__ import annotations
@@ -41,6 +42,13 @@ class SimpleMembership:
 
 
 @dataclass(frozen=True)
+class SimpleDateWindow:
+    left: str
+    start: date
+    end: date
+
+
+@dataclass(frozen=True)
 class SimpleOrder:
     by: str
     dir: Literal["asc", "desc"]
@@ -54,7 +62,9 @@ class SimpleQuery:
     end: date
     max_rows: int = 1000
     order: tuple[SimpleOrder, ...] = ()
-    where: tuple[SimpleEquality | SimpleMembership, ...] = field(default=(), repr=False)
+    where: tuple[SimpleEquality | SimpleMembership | SimpleDateWindow, ...] = field(
+        default=(), repr=False
+    )
 
 
 @dataclass(frozen=True)
@@ -104,6 +114,19 @@ def compile_simple(
     total_chars = 0
     try:
         for term in query.where:
+            if type(term) is SimpleDateWindow:
+                if (
+                    type(term.left) is not str
+                    or not 3 <= len(term.left) <= 129
+                    or type(term.start) is not date
+                    or type(term.end) is not date
+                    or not 0 < (term.end - term.start).days <= 3660
+                ):
+                    raise DocInvalid("metric_query_invalid")
+                total_chars += 20
+                if total_chars > MAX_SQL_CHARS:
+                    raise DocInvalid("metric_query_invalid")
+                continue
             if type(term) is SimpleEquality:
                 values: tuple[str, ...] = (term.value,)
             elif type(term) is SimpleMembership:
@@ -219,10 +242,35 @@ def compile_simple(
         raise DocInvalid("semantic_source_drift")
     if time_col.engine_type != "DATE":
         raise DocInvalid("metric_type_unsupported")
-    categorical_filters: list[exp.Expression] = []
+
+    def literal(day: date) -> exp.Cast:
+        return exp.Cast(this=exp.Literal.string(day.isoformat()), to=exp.DataType.build("DATE"))
+
+    where_filters: list[exp.Expression] = []
     for term in query.where:
         dimension = dims[term.left.split(".")[-1]]
         column = cols[dimension.column]
+        if isinstance(term, SimpleDateWindow):
+            if (
+                dimension.hidden
+                or dimension.type != "time"
+                or dimension.time is None
+                or dimension.time.granularity != "day"
+                or dimension.time.stored_as != "local"
+                or column.engine_type != "DATE"
+                or column.id == time_col.id
+                or column.physical == time_col.physical
+                or (term.left, column.id) not in binding.dimensions
+            ):
+                raise DocInvalid("unknown_dimension")
+            predicate_column = exp.column(column.name, quoted=True)
+            where_filters.append(
+                exp.And(
+                    this=exp.GTE(this=predicate_column.copy(), expression=literal(term.start)),
+                    expression=exp.LT(this=predicate_column.copy(), expression=literal(term.end)),
+                )
+            )
+            continue
         if (
             dimension.hidden
             or dimension.type != "categorical"
@@ -232,11 +280,11 @@ def compile_simple(
             raise DocInvalid("unknown_dimension")
         predicate_column = exp.column(column.name, quoted=True)
         if isinstance(term, SimpleEquality):
-            categorical_filters.append(
+            where_filters.append(
                 exp.EQ(this=predicate_column, expression=exp.Literal.string(term.value))
             )
         else:
-            categorical_filters.append(
+            where_filters.append(
                 exp.In(
                     this=predicate_column,
                     expressions=[exp.Literal.string(value) for value in term.values],
@@ -282,9 +330,6 @@ def compile_simple(
     projections.append(exp.Alias(this=agg, alias=exp.to_identifier(metric.key, quoted=True)))
     time_expr = exp.column(time_col.name, quoted=True)
 
-    def literal(day: date) -> exp.Cast:
-        return exp.Cast(this=exp.Literal.string(day.isoformat()), to=exp.DataType.build("DATE"))
-
     logical = (
         exp.select(*projections)
         .from_(
@@ -300,12 +345,12 @@ def compile_simple(
             )
         )
     )
-    if categorical_filters:
+    if where_filters:
         clause = logical.args.get("where")
         if not isinstance(clause, exp.Where):
             raise DocInvalid("metric_query_invalid")
         condition: exp.Expression = clause.this
-        for predicate in categorical_filters:
+        for predicate in where_filters:
             condition = exp.And(this=condition, expression=predicate)
         logical.set("where", exp.Where(this=condition))
     if groups:
