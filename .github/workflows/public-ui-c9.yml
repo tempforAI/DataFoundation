@@ -1,0 +1,195 @@
+name: Catalog empty filters and file preview
+on:
+  push:
+    branches: ['codex/public-ui-c9-95ba54c']
+    paths: ['.github/workflows/public-ui-c9.yml']
+permissions:
+  contents: read
+
+jobs:
+  web:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      TZ: UTC
+      BASE: '95ba54cb048be150eaa04f54ea24980229e974a0'
+      BASE_TREE: '98367e2119e32a93da321777085e131cd3c6566a'
+    steps:
+      - name: Check out the public commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify baseline, complete source scope and package lock
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list -n1 --parents HEAD)" = "$GITHUB_SHA $BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$BASE_TREE"
+          test "$(git ls-tree -r --name-only "$BASE" | wc -l)" -eq 1311
+          test "$(git ls-tree -r --name-only HEAD | wc -l)" -eq 1314
+          python3 - <<'PY'
+          import os, subprocess
+          base = os.environ["BASE"]
+          entries = {
+              "README.md": ("cb1f7ce3395ee288aa8428a37a00d031defa31d4", "148ce9b103ed2200c62e7e91af22a2b4e12fc2e0"),
+              "web/src/features/catalog/Catalog.tsx": ("726f43985d7fc3971b668eeeb19360ffa873b670", "957307440c809be6fc5d3da5d4a98296074e1e57"),
+              "web/src/features/catalog/CatalogEmptyFilters.test.tsx": (None, "126fe1cb9f9b416888fe7d24c22bdb913aec73bb"),
+              "web/src/features/sources/FileVersion.metadata.test.tsx": (None, "2d6dc64380313c77ba8f8e6f590d54bf750ff718"),
+              "web/src/features/sources/FileVersion.tsx": ("7174bafb73bd710d1bcae5c58b105e7467c07f43", "55f8d7d6a02bc4b44af2be21e76ff5143194368a"),
+          }
+          workflow = ".github/workflows/public-ui-c9.yml"
+          changes = subprocess.check_output(["git", "diff", "--no-renames", "--name-status", base, "HEAD"], text=True)
+          expected_changes = {path: ("M" if old else "A") for path, (old, new) in entries.items()}
+          expected_changes[workflow] = "A"
+          assert {path: status for status, path in (r.split("\t") for r in changes.splitlines())} == expected_changes, changes
+          def blob(ref, path):
+              return subprocess.check_output(["git", "ls-tree", ref, "--", path], text=True).strip()
+          for path, (old, new) in entries.items():
+              if old:
+                  assert blob(base, path) == f"100644 blob {old}\t{path}", path
+              else:
+                  assert not blob(base, path), path
+              assert blob("HEAD", path) == f"100644 blob {new}\t{path}", path
+          lock = "web/package-lock.json"
+          assert blob(base, lock) == blob("HEAD", lock) == f"100644 blob 0f653ffe0b91994b6090f4a6482cf3ad01eeb583\t{lock}"
+          print("C8 parent and tree verified; 6 scoped changes, 1314 tracked files.")
+          PY
+      - name: Verify README local links
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          text = pathlib.Path("README.md").read_text(encoding="utf8")
+          paths = re.findall(r"\]\(([^\s)]+)\)", text)
+          local = [p for p in paths if not p.startswith(("#", "https://", "http://", "mailto:"))]
+          for path in local:
+              assert pathlib.Path(path.split("#", 1)[0]).exists(), path
+          assert local
+          print(f"Verified {len(local)} relative link occurrences in README.")
+          PY
+      - name: Set up locked toolchain
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install Web dependencies from the existing lock
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck the Web application
+        working-directory: web
+        run: npm run typecheck
+      - name: ESLint and original Web architecture check
+        working-directory: web
+        run: |
+          ./node_modules/.bin/eslint . --max-warnings 0
+          npm run arch-check
+      - name: Production build without deployment
+        working-directory: web
+        run: npm run build
+      - name: Exercise catalog, file preview and task center through the Web components
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_group() {
+            group="$1"; shift
+            npm test -- "$@" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/ui-$group.json"
+          }
+          run_group catalog src/features/catalog/Catalog.test.tsx src/features/catalog/CatalogSort.test.tsx src/features/catalog/CatalogSpace.test.tsx src/features/catalog/CatalogEmptyFilters.test.tsx
+          run_group preview src/features/sources/FileVersion.test.tsx src/features/sources/FileVersion.metadata.test.tsx
+          run_group tasks src/app/HomeRecentJobs.test.tsx src/features/tasks/TaskTracking.test.tsx src/features/tasks/TaskElapsed.test.tsx src/features/tasks/TaskBusinessTime.test.tsx
+          run_group cancel src/features/tasks/Tasks.test.tsx --testNamePattern '^\s*uses own jobs and only actual cancelable task then reports confirmed cancellation\s*$'
+      - name: Validate actual test reports and denominators
+        working-directory: web
+        shell: bash
+        run: |
+          node --input-type=commonjs <<'JS'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const wanted = {
+            "src/app/HomeRecentJobs.test.tsx": [
+              "shows the ten returned own jobs in server order without changing the existing home cards",
+              "shows an honest empty recent jobs card while keeping the task centre link",
+            ],
+            "src/features/catalog/Catalog.test.tsx": [
+              "shows returned catalog descriptions freshness and drift on the same paged GET",
+            ],
+            "src/features/catalog/CatalogEmptyFilters.test.tsx": [
+              "clears all empty-result filters in one navigation while retaining sort page size and other URL values",
+              "does not offer clearing for the successful empty unfiltered catalog",
+              "waits for a successful response before offering clearing",
+              "does not offer clearing when the filtered request fails",
+              "does not confuse an empty out-of-range page with zero matches",
+              "does not offer clearing when the filtered page contains returned datasets",
+              "offers clearing for a successful zero-match q=missing filter",
+              "offers clearing for a successful zero-match kind=lake filter",
+              "offers clearing for a successful zero-match space=raw filter",
+            ],
+            "src/features/catalog/CatalogSort.test.tsx": [
+              "restores the server sort from the URL and keeps returned order through paging and history",
+              "resets only the offset when changing sort and preserves the default request when restored",
+            ],
+            "src/features/catalog/CatalogSpace.test.tsx": [
+              "restores the visible space from the URL and changes server pages without losing other filters",
+              "keeps the all-spaces option with an empty visible tree and honest empty dataset result",
+            ],
+            "src/features/sources/FileVersion.metadata.test.tsx": [
+              "shows the returned CSV encoding and sheet dimensions on the file-version route without landing",
+              "shows XLSX sheet dimensions including zero columns and retains the hidden-sheet label",
+              "does not invent CSV encoding or column totals when metadata was not returned",
+            ],
+            "src/features/sources/FileVersion.test.tsx": [
+              "shows returned logical types and keeps legacy file preview metadata without guessing precision",
+            ],
+            "src/features/tasks/TaskBusinessTime.test.tsx": [
+              "keeps Shanghai task time bounds and target through server pagination",
+              "interprets an optional New York task end using its actual winter offset",
+              "keeps task winter and summer offsets and clears optional bounds",
+            ],
+            "src/features/tasks/TaskElapsed.test.tsx": [
+              "shows real elapsed running time and switches to the returned progress or terminal status",
+              "pauses only the elapsed timer while hidden and releases it on unmount",
+              "does not invent an elapsed duration before an available real start time",
+            ],
+            "src/features/tasks/TaskTracking.test.tsx": [
+              "tracks the opened job until its returned terminal status and progress are shown",
+              "pauses the open tracker while hidden and backs off at thirty seconds and five minutes",
+              "allows only one pending read and releases the active request on hide or unmount",
+            ],
+            "src/features/tasks/Tasks.test.tsx": [
+              "uses own jobs and only actual cancelable task then reports confirmed cancellation",
+            ],
+          };
+          const excluded = { 'src/features/tasks/Tasks.test.tsx': ['only known internal UUID routes and exact mine filter pass'] };
+          const seen = new Set();
+          let passed = 0, notRun = 0;
+          for (const group of ['catalog', 'preview', 'tasks', 'cancel']) {
+            const r = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, 'ui-' + group + '.json'), 'utf8'));
+            assert.equal(r.numFailedTests, 0);
+            assert.equal(r.numFailedTestSuites, 0);
+            assert.equal(r.numTodoTests ?? 0, 0);
+            assert.equal(r.numPassedTests + r.numPendingTests, r.numTotalTests);
+            for (const file of r.testResults) {
+              const name = path.relative(process.cwd(), file.name);
+              assert.ok(Object.hasOwn(wanted, name) && !seen.has(name), name);
+              seen.add(name);
+              const good = file.assertionResults.filter(t => t.status === 'passed').map(t => t.title).sort();
+              const rest = file.assertionResults.filter(t => t.status !== 'passed');
+              assert.deepEqual(good, [...wanted[name]].sort(), name);
+              assert.ok(rest.every(t => t.status === 'pending' || t.status === 'skipped'), name);
+              assert.deepEqual(rest.map(t => t.title).sort(), [...(excluded[name] ?? [])].sort(), name);
+              passed += good.length; notRun += rest.length;
+            }
+          }
+          assert.equal(seen.size, Object.keys(wanted).length);
+          assert.equal(notRun, 1);
+          console.log(JSON.stringify({files:seen.size, passed, notRun, totalInThoseFiles:passed+notRun, failed:0}));
+          JS
+      - name: Verify tracked inputs unchanged after CI
+        if: always() && steps.source.outcome == 'success'
+        run: git diff --exit-code HEAD --

@@ -40,6 +40,11 @@ export function Catalog():ReactElement{
   const tree=useRequest<TreeOut>('/catalog/tree?purpose=query');
   const result=useRequest<DatasetList>('/datasets?'+query.toString());
   function filter(k:string,v:string):void{const next=new URLSearchParams(params);if(v)next.set(k,v);else next.delete(k); next.delete('offset');setParams(next);}
+  const hasFilters=Boolean(q||kind||space);
+  const isEmptyResult=!result.busy&&result.error===null&&result.data!==null&&result.data.total===0&&result.data.items.length===0;
+  const canClearFilters=hasFilters&&isEmptyResult;
+  const emptyDescription=result.busy?'正在读取数据集':result.error!==null?'暂时无法读取数据集':isEmptyResult?(hasFilters?'没有符合条件的数据集':'还没有可访问的数据集'):'当前页没有数据集';
+  function clearFilters():void{const next=new URLSearchParams(params);for(const key of ['q','kind','space','offset'])next.delete(key);setParams(next);}
   return <Space direction="vertical" size={16} style={{width:'100%'}}>
     <Space style={{justifyContent:'space-between',width:'100%'}}><Typography.Title level={2} style={{margin:0}}>数据目录</Typography.Title>
       {me.features.includes('df.dataset.manage')&&<Link to="/catalog/suggestions"><Button>编目建议</Button></Link>}</Space>
@@ -64,7 +69,7 @@ export function Catalog():ReactElement{
             <Select aria-label="数据集类型" value={kind} onChange={v=>filter('kind',v)} style={{width:180}} options={[{value:'',label:'全部类型'},...Object.entries(KINDS).map(([value,label])=>({value,label}))]}/>
             <Select aria-label="数据集排序" value={sort} onChange={v=>filter('sort',v==='full_name'?'':v)} style={{width:170}} options={[{value:'full_name',label:'逻辑名升序'},{value:'-updated_at',label:'最近更新'}]}/></Space>
           {result.error!==null&&<RequestError error={result.error} retry={result.retry}/>}
-          <Table<Dataset> dataSource={result.data?.items??[]} loading={result.busy} rowKey="id" scroll={{x:'max-content'}} locale={{emptyText:<Empty description={q||kind||space?'没有符合条件的数据集':'还没有可访问的数据集'}/>}}
+          <Table<Dataset> dataSource={result.data?.items??[]} loading={result.busy} rowKey="id" scroll={{x:'max-content'}} locale={{emptyText:<Empty description={emptyDescription}>{canClearFilters&&<Button onClick={clearFilters}>清除筛选</Button>}</Empty>}}
             pagination={{current:Math.floor(offset/limit)+1,pageSize:limit,total:result.data?.total??0,showSizeChanger:true,pageSizeOptions:[20,50,100],onChange:(page,size)=>{const next=new URLSearchParams(params);next.set('limit',String(size));next.set('offset',String((page-1)*size));setParams(next);}}}
             columns={[
               {title:'逻辑名',key:'name',render:(_,d)=><Link to={'/datasets/'+encodeURIComponent(d.id)}>{d.full_name}<br/><Typography.Text type="secondary">{d.label}</Typography.Text></Link>},

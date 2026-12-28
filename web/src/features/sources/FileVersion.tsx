@@ -40,7 +40,7 @@ export function FileVersion(): ReactElement {
     {result.error!==null&&<RequestError error={result.error} retry={retry}/>}
     {error!==null&&<RequestError error={error}/>}
     <Loading busy={result.busy}>{file&&<>
-      <Card title={file.file_name}><Space wrap><Tag>{file.status}</Tag><Typography.Text>{file.format??'待识别'} · {file.size_bytes} 字节</Typography.Text><Button onClick={retry}>刷新</Button></Space></Card>
+      <Card title={file.file_name}><Space wrap><Tag>{file.status}</Tag><Typography.Text>{file.format??'待识别'} · {file.size_bytes} 字节</Typography.Text>{file.format==='csv'&&typeof file.encoding==='string'&&file.encoding.trim()!==''&&<Typography.Text>编码：{file.encoding}</Typography.Text>}<Button onClick={retry}>刷新</Button></Space></Card>
       {file.error_code&&<Alert type="warning" message={'解析未完成：'+file.error_code}/>}
       {queued&&<Alert type="success" message="已提交落地任务，后台执行中" description={'任务编号：'+queued}/>}
       <Card title="工作表结构"><List dataSource={file.sheets} renderItem={(sheet)=>{
@@ -49,7 +49,7 @@ export function FileVersion(): ReactElement {
         const available=sheet.selected===true||Array.isArray(sheet.columns);
         const columns=Array.isArray(sheet.columns)?sheet.columns:[];
         return <List.Item><Space direction="vertical" style={{width:'100%'}}>
-          <Space><Typography.Text strong>{name}</Typography.Text>{sheet.hidden===true&&<Tag>隐藏工作表</Tag>}{typeof sheet.rows==='number'&&<Tag>{sheet.rows} 行</Tag>}</Space>
+          <Space><Typography.Text strong>{name}</Typography.Text>{sheet.hidden===true&&<Tag>隐藏工作表</Tag>}{typeof sheet.rows==='number'&&<Tag>{sheet.rows} 行</Tag>}{typeof sheet.cols==='number'&&Number.isSafeInteger(sheet.cols)&&sheet.cols>=0&&<Tag>{sheet.cols} 列</Tag>}</Space>
           <Space wrap>{columns.flatMap((col:unknown)=>{
             if(typeof col!=='object'||col===null||!('name' in col)||typeof col.name!=='string')return [];
             const logicalType='logical_type' in col&&typeof col.logical_type==='string'&&col.logical_type
