@@ -1,0 +1,110 @@
+name: Verify option changes through the native CSV preview worker
+'on':
+  push:
+    branches: ['codex/public-native-csv-preview-6e5e5a6']
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out the isolated public test branch
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - name: Check every original file, its mode and the two allowed additions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import os,subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          def entries(ref):
+              values={}
+              for row in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if row:
+                      meta,path=row.split(b"\t",1); mode,kind,sha,size=meta.decode().split()
+                      assert kind=="blob" and mode in {"100644","100755"}
+                      values[path.decode()]=(mode,sha,int(size))
+              return values
+          base="6e5e5a65f5dad4f8e0a8a709263ae145874c88f2"; head=os.environ["GITHUB_SHA"]
+          test="server/tests/connect/test_native_csv_preview_reparse.py"; flow=".github/workflows/public-native-csv-preview.yml"
+          assert git("rev-parse","HEAD").decode().strip()==head
+          assert git("rev-parse",base+"^{tree}").decode().strip()=="d012182608f63da4eb88fbdb254aed1a2eaa1af3"
+          old=entries(base); assert len(old)==1362 and not {test,flow}&set(old)
+          fixed={"server/datafoundation/connect/files/routes.py":["100644","77bfa598e6fec1d74206017c5de3519210c93c60",9824],"server/datafoundation/connect/files/service.py":["100644","66a67cefcf47d0879aa079c68cee2467c367efb6",15089],"server/datafoundation/connect/files/task.py":["100644","fa63b4c9584be3d27661023006d3f79185fe021d",18030],"server/datafoundation/connect/files/preflight.py":["100644","88f28e911a23ba0a81f7a3a71ce106f8c9236939",11800],"server/datafoundation/connect/files/snapshot.py":["100644","69bef5bd47347685d3220bd2186855b85526ff0a",14219],"server/datafoundation/engine/factory.py":["100644","c594a5fc434d0bc973d761f6dd65d560c3d09801",11292],"server/datafoundation/engine/worker.py":["100644","989bcaf5b94acc10bf45916575613fcd890ab14f",4215],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255",99129],"server/pyproject.toml":["100644","4dc522adcba641a2ecc3ae7f7867258094affb7e",5488],"server/tests/conftest.py":["100644","3491daf33bcb7a95e40188d18619396c44b94d63",9063],"server/tests/connect/test_file_task_unit.py":["100644","b7f3dfb69c2b6196a9be82b0124f84316384fe7c",14195]}
+          assert all(old[path]==tuple(value) for path,value in fixed.items())
+          hist=git("rev-list","--first-parent",base+".."+head).decode().splitlines()
+          assert 1<=len(hist)<=3 and hist[0]==head
+          for n,ref in enumerate(hist):
+              assert git("show","-s","--format=%P",ref).decode().split()==[hist[n+1] if n+1<len(hist) else base]
+              new=entries(ref); assert len(new)==1364 and set(new)-set(old)=={test,flow}
+              assert all(new[k]==v for k,v in old.items())
+              assert new[test][0]==new[flow][0]=="100644"
+          assert entries(head)[test]==("100644","b6e1791a6d1e09c1031babc21b2a4b00f974943b",5292)
+          print("1362 unchanged original files; one ordinary test module and one workflow; no product changes.")
+          PY
+      - name: Set up the existing Python version
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install the repository's hash-locked, binary-only Python dependencies
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-native-csv-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+          "$own/venv/bin/python" -c 'import sys,duckdb; assert sys.version_info[:2] == (3, 12) and duckdb.__version__ == "2.0.1"; print("Python",sys.version.split()[0],"DuckDB",duckdb.__version__)'
+      - name: Check Python formatting, lint and configured types
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! "$OWN/venv/bin/ruff" format --check --no-cache server scripts; then
+            "$OWN/venv/bin/ruff" format --diff --no-cache server/tests/connect/test_native_csv_preview_reparse.py || true
+            exit 1
+          fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy")
+      - name: Reparse the same job-owned synthetic upload twice using the unchanged native worker path
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        working-directory: server
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          PIP_NO_INDEX=1 DF_TEST_GATE=1 timeout 90s "$OWN/venv/bin/pytest" -q --tb=line --show-capture=no --basetemp="$OWN/examples" --junitxml="$OWN/results.xml" "tests/connect/test_native_csv_preview_reparse.py"
+          status=$?
+          set -e
+          "$OWN/venv/bin/python" - "$status" <<'PY'
+          import os,sys
+          from xml.etree import ElementTree as ET
+          expected=["test_native_csv_preview_reparse_changes_only_encoding","test_native_csv_preview_reparse_changes_only_delimiter"]
+          rows=ET.parse(os.path.join(os.environ["OWN"],"results.xml")).getroot().findall(".//testcase")
+          names=[r.attrib["name"] for r in rows]
+          assert sorted(names)==sorted(expected)
+          failures=sum(r.find("failure") is not None for r in rows)
+          errors=sum(r.find("error") is not None for r in rows)
+          skipped=sum(r.find("skipped") is not None for r in rows)
+          print("Scoped real worker preview cases:",len(rows),"passed:",len(rows)-failures-errors-skipped,"failed:",failures,"errors:",errors,"skipped:",skipped)
+          assert int(sys.argv[1])==failures==errors==skipped==0
+          PY
+      - name: Prove tracked source and its original lock remain unchanged
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object server/requirements-dev.lock)" = 8f9d43149dc7c471e772897b6435081ac193b255
+          git diff --exit-code
+          git diff --cached --exit-code
+          test -z "$(git ls-files --others --exclude-standard)"
