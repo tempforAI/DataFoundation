@@ -1,0 +1,240 @@
+name: Maintenance output directory preservation
+'on':
+  push:
+    branches: ['codex/public-fixture-output-c13-6d43e2e']
+    paths:
+      - .github/workflows/public-fixture-output-c13.yml
+      - server/tests/fixtures/maintenance/generate.py
+      - server/tests/fixtures/test_maintenance_output_guard.py
+permissions:
+  contents: read
+jobs:
+  output-guard:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CI: 'true'
+      TZ: UTC
+      PYTHONDONTWRITEBYTECODE: '1'
+      BASE: '6d43e2e7e05b75d5663fb84ad66fac3184e7a8a1'
+      BASE_TREE: 'edd1439a9ba142eab9a6aad276a66d63b7cbc0ee'
+      GENERATOR: 'server/tests/fixtures/maintenance/generate.py'
+      TEST_FILE: 'server/tests/fixtures/test_maintenance_output_guard.py'
+      TEST_SHA: '391d9f08753aa8a93c999b5a7d905694b149deae'
+      GUARD_SHA: '9c3d86c4ac1f394ec20a322a94eeb7d907cecc15'
+      DOC_SHA: '0b73ef2315dbfe75b7718be80a6e05344d800273'
+      FIXED_GENERATOR_SHA: 'b2e9481c405db81d6f4bdfc796ada9362a1d8771'
+      FLOW: '.github/workflows/public-fixture-output-c13.yml'
+    steps:
+      - name: Check out the exact public commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify sole-parent ancestry, full public source scope and locked inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+          def filetree(ref):
+              out = {}
+              for rec in git("ls-tree", "-rlz", ref).split(b"\0"):
+                  if not rec:
+                      continue
+                  meta, path = rec.split(b"\t", 1)
+                  mode, typ, sha, size = meta.split()
+                  assert typ == b"blob"
+                  out[path.decode()] = (mode.decode(), sha.decode(), int(size))
+              return out
+          def parents(ref):
+              return git("show", "-s", "--format=%P", ref).decode().strip().split()
+          head, base = os.environ["GITHUB_SHA"], os.environ["BASE"]
+          src, test, flow = (os.environ[k] for k in ("GENERATOR", "TEST_FILE", "FLOW"))
+          fixed, testsha = (os.environ[k] for k in ("FIXED_GENERATOR_SHA", "TEST_SHA"))
+          assert git("rev-parse","HEAD").decode().strip() == head
+          assert git("rev-parse",base+"^{tree}").decode().strip() == os.environ["BASE_TREE"]
+          before, now = filetree(base), filetree(head)
+          guard, doc = "server/tests/fixtures/maintenance/output_guard.py","server/tests/fixtures/maintenance/README.md"
+          assert len(before)==1322 and not set(before)-set(now)
+          assert before[src][:2] == ("100755","af6aa1199bbe4d5d2034a97eccb4d28ea0d4982e")
+          assert before[doc][:2] == ("100644","f534d3eaf8d2c56b011e3db6ebfe8d61bb5827a8")
+          assert before["server/requirements-dev.lock"][:2] == ("100644","8f9d43149dc7c471e772897b6435081ac193b255")
+          assert now[test][:2] == ("100644",testsha) and now[flow][0] == "100644"
+          changed = {p for p in before if before[p]!=now[p]}
+          added = set(now)-set(before)
+          parent = parents(head)
+          assert len(parent)==1
+          if parent == [base]:
+              assert not changed and added == {test,flow} and len(now)==1324
+              stage="regression against unchanged C12 generator"
+          else:
+              assert parents(parent[0]) == [base] and len(now)==1325
+              assert changed == {src,doc} and added == {guard,test,flow}
+              assert now[src][:2] == ("100755",fixed)
+              assert now[guard][:2] == ("100644",os.environ["GUARD_SHA"])
+              assert now[doc][:2] == ("100644",os.environ["DOC_SHA"])
+              prior=filetree(parent[0])
+              assert set(prior)==set(before)|{test,flow}
+              assert all(prior[p]==before[p] for p in before)
+              assert prior[test]==now[test] and prior[flow]==now[flow]
+              stage="same pinned tests and workflow against guarded output"
+          for p in (src,test,flow):
+              assert git("hash-object","--",p).decode().strip() == now[p][1]
+          print(stage+"; original frozen inputs and every unchanged path checked")
+          PY
+      - name: Check runner budget and reserve private temporary working directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          python3 - <<'PY'
+          import os, pathlib, shutil
+          root=pathlib.Path("/sys/fs/cgroup")
+          paths=[l.split(":",2)[2] for l in pathlib.Path("/proc/self/cgroup").read_text().splitlines() if l.startswith("0::")]
+          mounts=[l.partition(" - ") for l in pathlib.Path("/proc/self/mountinfo").read_text().splitlines() if l.partition(" - ")[0].split()[4]==str(root)]
+          assert len(paths)==len(mounts)==1 and mounts[0][0].split()[3]=="/" and mounts[0][2].split()[0]=="cgroup2"
+          rel=pathlib.PurePosixPath(paths[0]); assert rel.is_absolute() and ".." not in rel.parts
+          here=root.joinpath(*rel.parts[1:]); assert here.resolve(strict=True)==here and here.is_dir()
+          memory={k:int(v.split()[0])*1024 for line in pathlib.Path("/proc/meminfo").read_text().splitlines() for k,v in [line.split(":",1)] if k in {"MemTotal","MemAvailable"}}
+          total,avail,cpu=memory["MemTotal"],memory["MemAvailable"],len(os.sched_getaffinity(0))
+          for node in [here,*[p for p in here.parents if p==root or root in p.parents]]:
+              mf,cf=node/"memory.max",node/"cpu.max"
+              if node==root and not mf.exists() and not cf.exists(): continue
+              assert mf.is_file() and cf.is_file()
+              m=mf.read_text().strip()
+              if m!="max":
+                  cap=int(m); total=min(total,cap); avail=min(avail,cap-int((node/"memory.current").read_text()))
+              q,period=cf.read_text().split()
+              if q!="max": cpu=min(cpu,int(q)//int(period))
+          free=shutil.disk_usage(os.environ["RUNNER_TEMP"]).free
+          print("capacity CPU, effective RAM, available RAM, free temp bytes:",cpu,total,avail,free)
+          assert cpu>=4 and total>=12*2**30 and avail>=8*2**30 and free>=10*2**30, "HOLD: below reviewed test budget"
+          PY
+          own="$RUNNER_TEMP/df-fixture-output-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"
+          mkdir -m 700 "$own"
+          touch "$own/.this-job-created"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+      - name: Set up Python 3.12
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install unchanged hash-locked development wheels
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$OWN/venv"
+          "$OWN/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$OWN/venv/bin/python" -m pip check
+          "$OWN/venv/bin/python" -c "import duckdb; assert duckdb.__version__=='2.0.1'"
+      - name: Check formatting, lint and repository-configured Python types
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! "$OWN/venv/bin/ruff" format --check --no-cache server scripts; then
+            "$OWN/venv/bin/ruff" format --diff --no-cache server/tests/fixtures/maintenance server/tests/fixtures/test_maintenance_output_guard.py || true
+            exit 1
+          fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts
+          ( cd server; "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy" )
+      - name: Run the normal CLI twice on its own verified default-seed directory
+        if: "!cancelled() && steps.deps.outcome == 'success'"
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in 1 2; do
+            timeout 120s "$OWN/venv/bin/python" "$GENERATOR" --profile s10k --seed 20261216 --tenant T1 --verify --out "$OWN/reuse"
+          done
+          test -s "$OWN/reuse/manifest.json"
+          test ! -e "$OWN/reuse/stub"
+      - name: Run output protection cases, four C11 controls and six unchanged checks
+        if: "!cancelled() && steps.deps.outcome == 'success'"
+        id: suite
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          test "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -ge 4194304
+          test "$(df -Pk "$OWN" | awk 'END{print $4}')" -ge 6291456
+          originals=tests/fixtures/test_maintenance_generator.py
+          set +e
+          timeout 360s "$OWN/venv/bin/pytest" -q --tb=line --show-capture=no --basetemp="$OWN/pytest" --junitxml="$OWN/cli.xml" \
+            "tests/fixtures/test_maintenance_output_guard.py" "tests/fixtures/test_maintenance_verify_before_load.py" \
+            "$originals::test_verify_reports_drift" "$originals::test_cli_refuses_expected_for_other_seed" \
+            "$originals::test_two_generations_identical_and_match_expected" "$originals::test_large_profiles_match_expected"
+          rc=$?
+          set -e
+          "$OWN/venv/bin/python" - "$rc" <<'PY'
+          import os, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          p=Path(os.environ["OWN"], "cli.xml"); rc=int(sys.argv[1])
+          if p.exists():
+              r=ET.parse(p).getroot()
+              cases=r.findall(".//testcase")
+              counts={k:sum(c.find(k) is not None for c in cases) for k in ("failure","error","skipped")}
+              print("Observed test cases:",len(cases),"nonpasses:",counts,"pytest exit:",rc)
+              if rc==0:
+                  assert len(cases)==32 and not any(counts.values())
+          else:
+              assert rc!=0, "pytest returned success without its report"
+          PY
+          exit "$rc"
+      - name: Verify the fixed CLI refuses a mixed directory without touching its own synthetic note
+        if: "!cancelled() && steps.suite.outcome == 'success'"
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="$OWN/mixed-example"; mkdir -m 700 "$d"
+          printf '%s\n' '{"fixture":"job-local user note"}' > "$d/notes.json"
+          cp "$d/notes.json" "$OWN/snapshot-note"
+          set +e
+          timeout 120s "$OWN/venv/bin/python" "$GENERATOR" --profile s10k --verify --out "$d" >"$OWN/mixed.out" 2>"$OWN/mixed.err"
+          result=$?
+          set -e
+          test "$result" -eq 1
+          grep -q '请使用新空目录' "$OWN/mixed.err"
+          cmp -- "$OWN/snapshot-note" "$d/notes.json"
+          test "$(find "$d" -mindepth 1 -maxdepth 1 -printf '%f\n')" = notes.json
+          echo 'Rejected the unwanted destination before any generated output; the job-local note is unchanged.'
+      - name: Check a job-local directory alias using only the new read-only classifier
+        if: "!cancelled() && steps.suite.outcome == 'success'"
+        working-directory: server
+        shell: bash
+        run: |
+          "$OWN/venv/bin/python" - <<'PY'
+          import os
+          from pathlib import Path
+          from tests.fixtures.maintenance import generate as gen
+          from tests.fixtures.maintenance.output_guard import OutputDirectoryError, reusable_outputs
+          private=Path(os.environ["OWN"])/"alias-example"; private.mkdir()
+          empty=private/"empty"; empty.mkdir()
+          alias=private/"shortcut"; alias.symlink_to(empty, target_is_directory=True)
+          for name in (alias, alias/"future"):
+              try:
+                  reusable_outputs(str(name), gen.EXPECTED_DIR)
+              except OutputDirectoryError:
+                  pass
+              else:
+                  raise AssertionError("read-only preflight must decline an alias")
+          assert not list(empty.iterdir()) and alias.is_symlink()
+          print("Both job-owned alias paths rejected by the read-only classifier; no generator or loader called.")
+          PY
+      - name: Check unchanged tracked source and remove only this job's synthetic output
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-fixture-output-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [ -f "$own/.this-job-created" ]; then
+            test -d "$own" && test ! -L "$own"
+            rm -rf -- "$own"
+          fi
+          test ! -e "$own"
+          git diff --exit-code
+          git diff --cached --exit-code
