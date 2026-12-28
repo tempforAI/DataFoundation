@@ -11,6 +11,7 @@ import { businessTime } from '../../shared/format';
 import { safeDownloadPath } from '../sql/model';
 import { KIND,STATUS,WORK_CHANGED,safeWorkLink,validId,workQuery } from './workModel';
 import type { Job,Jobs } from './workModel';
+import { useTrackedJob } from './useTrackedJob';
 
 type ExportResponse=components['schemas']['ExportResponse'];
 type LinkResponse=components['schemas']['LinkResponse'];
@@ -20,7 +21,7 @@ function ExportDownload({id}:{id:string}):ReactElement {
  return <Card size="small" title="本人导出结果">{info.error!==null&&<RequestError error={info.error} retry={info.retry}/>} {err!==null&&<RequestError error={err}/>}{info.data&&<Space wrap><Typography.Text>{info.data.status}{info.data.row_count!==null?` · ${info.data.row_count} 行`:''}</Typography.Text>{info.data.truncated&&<Tag color="orange">截断</Tag>}{info.data.error&&<Typography.Text type="danger">{info.data.error.message}</Typography.Text>}{info.data.file_available&&<Button type="primary" disabled={busy} onClick={()=>{void download();}}>一次性下载</Button>}</Space>}<Button type="link" onClick={info.retry}>刷新导出状态</Button></Card>;
 }
 function TaskDetail({id,changed}:{id:string;changed:()=>void}):ReactElement {
- const {me}=useSession();const detail=useRequest<Job>('/jobs/'+encodeURIComponent(id));const [busy,setBusy]=useState(false);const [error,setError]=useState<unknown>(null);const [latest,setLatest]=useState<Job|null>(null);const job=latest??detail.data;
+ const {me}=useSession();const detail=useTrackedJob(id);const [busy,setBusy]=useState(false);const [error,setError]=useState<unknown>(null);const [latest,setLatest]=useState<Job|null>(null);const job=latest??detail.data;
  async function cancel():Promise<void>{if(!job?.cancelable||busy)return;setBusy(true);setError(null);try{const current=await request<Job>('POST','/jobs/'+encodeURIComponent(job.id)+'/cancel');setLatest(current);changed();detail.retry();window.dispatchEvent(new Event(WORK_CHANGED));}catch(err){setError(err);detail.retry();}finally{setBusy(false);}}
  if(!job)return detail.error!==null?<RequestError error={detail.error} retry={detail.retry}/>:<Loading busy={detail.busy}>正在读取任务</Loading>;
  const link=safeWorkLink(job.result_link);
