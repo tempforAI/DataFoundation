@@ -1,0 +1,293 @@
+name: Public C3 one locked Chromium smoke with sandbox enforced
+'on':
+  push:
+    branches: [codex/public-c3-browser-smoke-sandboxed]
+    paths: [.github/workflows/public-c3-browser-smoke-sandboxed.yml]
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  NO_COLOR: '1'
+  FORCE_COLOR: '0'
+  DF_BASE: e850cd126a04c3c41e02f75b9881ac693ef01a6e
+  DF_TREE: 330526270af46de1b86a06c806a20b723318eb07
+  DF_FLOW: .github/workflows/public-c3-browser-smoke-sandboxed.yml
+jobs:
+  locked-local-smoke:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false && github.ref == 'refs/heads/codex/public-c3-browser-smoke-sandboxed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out this exact public push without persistent credentials
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify full parent, sole added workflow, and original smoke inputs
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, subprocess as sp
+          def git(*a):
+              return sp.check_output(["git", *a])
+          base, tree, path = (os.environ[k] for k in ["DF_BASE", "DF_TREE", "DF_FLOW"])
+          assert git("rev-parse", "HEAD").decode().strip() == os.environ["GITHUB_SHA"]
+          assert git("show", "-s", "--format=%P", "HEAD").decode().strip() == base
+          assert git("rev-parse", base + "^{tree}").decode().strip() == tree
+          def files(ref):
+              return dict((p, m) for m,p in (s.split(b"\t", 1) for s in git("ls-tree", "-rz", ref).split(b"\0") if s))
+          old, new = files(base), files("HEAD")
+          assert len(old) == 1286 and len(new) == 1287 and new.keys() - old.keys() == {path.encode()}
+          assert all(new.get(k) == v for k,v in old.items()) and new[path.encode()].startswith(b"100644 blob ")
+          for p,sha in {
+              "web/playwright.config.ts": "bc4f083378a4d46c1d0be68677f30e06af67f177",
+              "web/e2e/smoke.spec.ts": "8e2e570c98dc62c0b3e69eb2b044d36df03410b8",
+              "web/package.json": "8c5f0f840f91eac285d5eb8f7c3662f410354b74",
+              "web/package-lock.json": "0f653ffe0b91994b6090f4a6482cf3ad01eeb583",
+              "web/vite.config.ts": "03a666686cb0335b8311edf1b53503b9c5c3dafa",
+          }.items():
+              assert new[p.encode()] == f"100644 blob {sha}".encode()
+              assert git("hash-object", "--", p).decode().strip() == sha
+          assert not git("status", "--porcelain")
+          print("Original 1,286 paths unchanged; single candidate workflow; five input hashes verified.")
+          PY
+      - name: Prepare an isolated public runner and verify resources
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$RUNNER_OS" = Linux && test "$RUNNER_ARCH" = X64 && test "$(id -u)" -ne 0
+          . /etc/os-release
+          test "$ID:$VERSION_ID" = ubuntu:24.04
+          private=$(mktemp -d "$RUNNER_TEMP/df-pw.XXXXXXXX")
+          printf 'DF_PW_TMP=%s\nPLAYWRIGHT_BROWSERS_PATH=%s/browsers\n' "$private" "$private" >> "$GITHUB_ENV"
+          cat > "$private/resource.py" <<'PY'
+          import os, pathlib, shutil, sys
+          mib = 1 << 20
+          disk = min(shutil.disk_usage(p).free for p in (os.environ["GITHUB_WORKSPACE"], os.environ["RUNNER_TEMP"]))
+          ram = int(next(s.split()[1] for s in pathlib.Path("/proc/meminfo").read_text().splitlines() if s.startswith("MemAvailable:"))) * 1024
+          cores = len(os.sched_getaffinity(0))
+          print(f"Available: cpu={cores}, memory_MiB={ram//mib}, minimum_free_disk_MiB={disk//mib}")
+          assert cores >= 2 and ram >= int(sys.argv[2])*mib and disk >= int(sys.argv[1])*mib, "runner resource floor not met"
+          PY
+          python3 "$private/resource.py" 5120 3072
+      - name: Use pinned Node from the original public Web CI
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install original hash-locked Web dependencies and verify browser manifest
+        working-directory: web
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(node --version)" = v24.22.3
+          python3 "$DF_PW_TMP/resource.py" 5120 3072
+          npm ci --no-audit --no-fund >"$DF_PW_TMP/npm.log" 2>&1 || { rc=$?; echo "locked npm ci failed: RC=$rc"; exit "$rc"; }
+          python3 - <<'PY'
+          import json, pathlib, subprocess as sp
+          packages = json.loads(pathlib.Path("package-lock.json").read_text())["packages"]
+          pins = {
+              "@playwright/test": "sha512-P+EWb/ZNUIcVi5ohPAEZaNk1udV7Q+aW+AuQ4P2QKKOrU90AGjBL4TV0zZKNTON7KkEX6i7OQJisgwIqfozbAw==",
+              "playwright": "sha512-GG19jftmeefQi14e+ovv4xQP+ZSZubqV7ZMcszvP27vE9Ke2SX/RlwmToHvq+IWCTZnidHuEWgdG3j8tqgwTfg==",
+              "playwright-core": "sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA==",
+          }
+          for name, sri in pins.items():
+              key = "node_modules/" + name
+              assert packages[key]["version"] == "1.66.0" and packages[key]["integrity"] == sri
+              assert json.loads(pathlib.Path(key, "package.json").read_text())["version"] == "1.66.0"
+          assert pathlib.Path("node_modules/.bin/playwright").resolve() == pathlib.Path("node_modules/playwright/cli.js").resolve() or pathlib.Path("node_modules/.bin/playwright").resolve() == pathlib.Path("node_modules/@playwright/test/cli.js").resolve()
+          assert sp.check_output(["node_modules/.bin/playwright","--version"], text=True).strip() == "Version 1.66.0"
+          m = pathlib.Path("node_modules/playwright-core/browsers.json")
+          assert sp.check_output(["git","hash-object","--",str(m)],text=True).strip() == "0c1689cab9d49d7c30ed64485d20bc57bdd2170c"
+          browsers = json.loads(m.read_text())["browsers"]
+          for name in ("chromium", "chromium-headless-shell"):
+              [b] = [x for x in browsers if x["name"] == name]
+              assert b["revision"] == "1259" and b["browserVersion"] == "160.0.8195.19" and not b.get("revisionOverrides")
+          print("Installed lock trio 1.66.0; original upstream manifest: Chromium and headless shell 1259 / 160.0.8195.19.")
+          PY
+      - name: Install only Chromium and its official bundled prerequisites using local CLI
+        working-directory: web
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 "$DF_PW_TMP/resource.py" 4096 2048
+          for key in PLAYWRIGHT_DOWNLOAD_HOST PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST PLAYWRIGHT_HOST_PLATFORM_OVERRIDE PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS PW_TEST_CDN_THAT_SHOULD_WORK PW_TEST_CONNECT_WS_ENDPOINT; do
+            test -z "${!key:-}" || { echo "Unapproved browser override present"; exit 2; }
+          done
+          test ! -e "$PLAYWRIGHT_BROWSERS_PATH"
+          node_modules/.bin/playwright install chromium >"$DF_PW_TMP/install.log" 2>&1 || { rc=$?; echo "Locked official Chromium install failed: RC=$rc (no fallback)."; sha256sum "$DF_PW_TMP/install.log" | cut -d' ' -f1; exit "$rc"; }
+          python3 - <<'PY'
+          import os, pathlib, re, subprocess as sp
+          root = pathlib.Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"]).resolve()
+          for rel in ("chromium-1259/chrome-linux64/chrome","chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell"):
+              p = root / rel
+              assert p.resolve() == p and p.is_file() and os.access(p,os.X_OK)
+              out = sp.run([str(p),"--version"], stdout=sp.PIPE, stderr=sp.STDOUT, timeout=15)
+              assert out.returncode == 0 and re.search(rb"(?<![\d.])160\.0\.8195\.19(?![\d.])",out.stdout), "wrong/inoperable binary; no browser substitution"
+          print("Both official revision-1259 Linux x64 executables report 160.0.8195.19.")
+          PY
+      - name: Freeze temporary sandbox-only launch overlay and inspect resolved original case without launch
+        working-directory: web
+        run: |
+          set -euo pipefail
+          umask 077
+          config=$(mktemp --suffix=.config.ts "$PWD/.df-pw-sandbox.XXXXXXXX")
+          printf 'DF_PW_CONFIG=%s\n' "$config" >> "$GITHUB_ENV"
+          cat > "$config" <<'TS'
+          import base from './playwright.config.ts';
+          import path from 'node:path';
+          const dir = process.env.DF_PW_TMP!;
+          if (!dir || base.projects?.length !== 1 || base.projects[0].name !== 'chromium' ||
+              base.use?.launchOptions || base.projects[0].use?.launchOptions) throw Error('Unreviewed project launch settings');
+          export default {
+            ...base,
+            use: { ...base.use, launchOptions: { chromiumSandbox: true } },
+            reporter: [...(base.reporter as any[]), ['json', {outputFile: path.join(dir,'report.json')}], [path.join(dir,'resolved.cjs')]],
+          };
+          TS
+          cat > "$DF_PW_TMP/resolved.cjs" <<'JS'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          module.exports = class {
+            onBegin(config, suite) {
+              const [p] = config.projects;
+              const w = config.webServer;
+              const u = p.use;
+              const names = suite.allTests().map(t => [t.title, path.relative(process.cwd(),t.location.file)]);
+              const ok = config.projects.length === 1 && p.name === 'chromium' && p.repeatEach === 1 &&
+                p.retries === 0 && config.forbidOnly === true && u.defaultBrowserType === 'chromium' &&
+                u.baseURL === 'http://127.0.0.1:4173/app/' && u.trace === 'retain-on-failure' &&
+                !u.channel && !u.connectOptions && JSON.stringify(u.launchOptions) === '{"chromiumSandbox":true}' &&
+                w.command === 'npm run build && npm run preview' && w.url === u.baseURL &&
+                w.reuseExistingServer === false && w.timeout === 120000 &&
+                JSON.stringify(names) === JSON.stringify([['首页可打开且不访问外部域名','e2e/smoke.spec.ts']]);
+              if (!ok) { console.error('Resolved original case or enforced sandbox mismatch'); process.exit(35); }
+              fs.writeFileSync(path.join(process.env.DF_PW_TMP,'resolved.' + process.env.DF_PW_PHASE), 'one-case-sandbox-true\n', {flag:'wx',mode:0o600});
+            }
+          };
+          JS
+          DF_PW_PHASE=list npm run e2e -- --config "$config" --project chromium --list e2e/smoke.spec.ts >"$DF_PW_TMP/list.log" 2>&1 || { rc=$?; echo "Original one-case/sandbox resolution failed: RC=$rc"; exit "$rc"; }
+          grep -Fxq 'one-case-sandbox-true' "$DF_PW_TMP/resolved.list"
+          echo 'List-only verified original local spec, single Chromium project, zero retries, original preview; effective sandbox=true.'
+      - name: Run the one unchanged smoke against original loopback build and verify actual renderer sandbox
+        working-directory: web
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 "$DF_PW_TMP/resource.py" 3072 2048
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re, shutil, signal, subprocess as sp, time
+          tmp = pathlib.Path(os.environ["DF_PW_TMP"])
+          target = pathlib.Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"], "chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell").resolve()
+          def listening():
+              return any(c[1].split(":")[-1].upper() == "104D" and c[3] == "0A" for name in ("tcp","tcp6") for s in pathlib.Path("/proc/net",name).read_text().splitlines()[1:] if len(c:=s.split()) > 3)
+          assert not listening(), "preview port 4173 already in use"
+          log = tmp / "smoke.log"
+          assert not (tmp/"resolved.live").exists()
+          # List-only wrote an empty-results JSON; the live run must create its own.
+          (tmp/"report.json").unlink(missing_ok=True)
+          browser_seen = renderer_seen = False
+          disabled = {b"--no-sandbox",b"--disable-setuid-sandbox",b"--disable-namespace-sandbox",b"--disable-seccomp-filter-sandbox",b"--disable-gpu-sandbox",b"--single-process",b"--no-zygote"}
+          cmd = ["npm","run","e2e","--","--config",os.environ["DF_PW_CONFIG"],"--project","chromium","--output",str(tmp/"results"),"e2e/smoke.spec.ts"]
+          env = dict(os.environ, DF_PW_PHASE="live", DEBUG="pw:browser", DEBUG_COLORS="0")
+          # Only follow children of this exact local invocation, including worker/renderer forks.
+          def descendants(root):
+              todo, seen = [root], set()
+              while todo:
+                  pid = todo.pop()
+                  if pid in seen: continue
+                  seen.add(pid)
+                  pr = pathlib.Path("/proc",str(pid))
+                  yield pr
+                  try:
+                      for task in (pr/"task").iterdir():
+                          todo.extend(int(v) for v in (task/"children").read_text().split())
+                  except (FileNotFoundError,ProcessLookupError,PermissionError): pass
+          low_disk = low_ram = None
+          with log.open("wb") as out:
+              p = sp.Popen(cmd,env=env,stdout=out,stderr=sp.STDOUT,start_new_session=True)
+              try:
+                  start = time.monotonic()
+                  while p.poll() is None:
+                      assert time.monotonic()-start < 360, "original smoke wrapper deadline"
+                      disk = min(shutil.disk_usage(x).free for x in (tmp,pathlib.Path.cwd()))
+                      ram = int(next(s.split()[1] for s in pathlib.Path("/proc/meminfo").read_text().splitlines() if s.startswith("MemAvailable:"))) * 1024
+                      low_disk = disk if low_disk is None else min(low_disk,disk)
+                      low_ram = ram if low_ram is None else min(low_ram,ram)
+                      assert disk >= 1024**3 and ram >= 1024**3, "working resource floor not met"
+                      for pr in descendants(p.pid):
+                          try:
+                              args = (pr/"cmdline").read_bytes().split(b"\0")
+                              if not args or args[0] != os.fsencode(target): continue
+                              assert not any(a.split(b"=",1)[0] in disabled for a in args), "sandbox-disabling switch on own browser"
+                              if not any(a.startswith(b"--type=") for a in args): browser_seen = True
+                              if b"--type=renderer" in args:
+                                  status = dict(s.split(":",1) for s in (pr/"status").read_text().splitlines() if ":" in s)
+                                  if status.get("Seccomp","").strip()=="2" and status.get("NoNewPrivs","").strip()=="1": renderer_seen = True
+                          except (FileNotFoundError,ProcessLookupError,PermissionError):
+                              continue
+                      time.sleep(.04)
+              finally:
+                  if p.poll() is None:
+                      os.killpg(p.pid,signal.SIGTERM)
+                      try: p.wait(timeout=10)
+                      except sp.TimeoutExpired: os.killpg(p.pid,signal.SIGKILL); p.wait(timeout=5)
+          print("Lowest sampled workspace/tmp free MiB:",low_disk//(1<<20) if low_disk else None,"; memory available MiB:",low_ram//(1<<20) if low_ram else None)
+          raw = log.read_bytes()
+          print("Original smoke RC=%d; private log SHA256=%s" % (p.returncode,hashlib.sha256(raw).hexdigest()), flush=True)
+          if p.returncode != 0:
+              labels = [name for name,token in (("sandbox-unavailable",b"No usable sandbox"),("namespace-unavailable",b"Failed to move to new namespace"),("binary-dependency",b"shared librar"),("heading-assertion",b"toBeVisible"),("foreign-request-assertion",b"toEqual"),("build-or-preview",b"webServer")) if token in raw]
+              print("Matched safe diagnostic labels:",",".join(labels) or "none; cause unconfirmed")
+              raise SystemExit(p.returncode if p.returncode>0 else 1)
+          assert (tmp/"resolved.live").read_text() == "one-case-sandbox-true\n"
+          launches = [l.split(b"<launching> ",1)[1] for l in raw.splitlines() if b"<launching> " in l]
+          assert len(launches) == 1 and launches[0].split()[0] == os.fsencode(target), "wrong/missing actual browser process"
+          assert not any(a.split(b"=",1)[0] in disabled for a in launches[0].split()) and browser_seen and renderer_seen, "actual sandbox evidence unavailable"
+          assert not listening(), "preview did not close"
+          report = json.loads((tmp/"report.json").read_text())
+          assert not report["errors"] and {k:report["stats"][k] for k in ("expected","unexpected","skipped","flaky")} == {"expected":1,"unexpected":0,"skipped":0,"flaky":0}
+          def specs(s):
+              return [y for x in s for y in [*x.get("specs",[]),*specs(x.get("suites",[]))]]
+          [s] = specs(report["suites"]); [t] = s["tests"]; [r] = t["results"]
+          assert s["ok"] and s["title"]=="首页可打开且不访问外部域名" and t["projectName"]=="chromium" and t["expectedStatus"]=="passed" and t["status"]=="expected" and r["status"]=="passed" and not r.get("errors",[])
+          print("1 original smoke passed, 0 failed/skipped/flaky; exact revision, launch flags and live renderer Seccomp=2/NoNewPrivs=1 observed; loopback preview closed.")
+          PY
+      - name: Verify closure and remove only owned temporary files; check tracked source unchanged
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib, shutil, subprocess as sp
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"]).resolve()
+          work = pathlib.Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          raw = os.environ.get("DF_PW_TMP")
+          if raw:
+              d = pathlib.Path(raw)
+              assert d.parent == temp and d.name.startswith("df-pw.") and not d.is_symlink() and d.stat().st_uid == os.getuid()
+              prefix = os.fsencode(d/"browsers") + b"/"
+              live = []
+              for p in pathlib.Path("/proc").iterdir():
+                  if not p.name.isdecimal(): continue
+                  try:
+                      if p.stat().st_uid != os.getuid(): continue
+                      arg0 = (p/"cmdline").read_bytes().split(b"\0")[0]
+                      if arg0.startswith(prefix): live.append(p.name)
+                  except (FileNotFoundError,ProcessLookupError,PermissionError): continue
+              assert not live, "owned browser process remains; no successful cleanup claim"
+              assert not any(c[1].split(":")[-1].upper()=="104D" and c[3]=="0A" for name in ("tcp","tcp6") for s in pathlib.Path("/proc/net",name).read_text().splitlines()[1:] if len(c:=s.split())>3), "preview listener remains"
+              c = os.environ.get("DF_PW_CONFIG")
+              if c:
+                  q=pathlib.Path(c)
+                  assert q.parent==work/"web" and q.name.startswith(".df-pw-sandbox.") and q.name.endswith(".config.ts") and not q.is_symlink()
+                  q.unlink(missing_ok=True)
+              shutil.rmtree(d)
+              assert not d.exists()
+          sp.run(["git","diff","--exit-code","--quiet","HEAD","--"],check=True)
+          assert not sp.check_output(["git","status","--porcelain","--untracked-files=normal"])
+          print("Parent source/config/spec/lock and tracked tree intact; no owned browser process or local preview listener; no raw log/trace uploaded.")
+          PY
