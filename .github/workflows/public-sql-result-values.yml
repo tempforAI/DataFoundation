@@ -1,0 +1,99 @@
+name: Public SQL result display checks
+'on':
+  push:
+    branches:
+      - codex/public-product-sql-result-values-v1-3e2870e
+    paths:
+      - .github/workflows/public-sql-result-values.yml
+      - web/src/features/sql/Console.tsx
+      - web/src/features/sql/ResultValue.tsx
+      - web/src/features/sql/ResultValue.test.tsx
+permissions:
+  contents: read
+jobs:
+  normal-result-display:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-product-sql-result-values-v1-3e2870e'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+    steps:
+      - name: Check out only this public change
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact public base, change and locked inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "3e2870e4569312579b2dabb0accdfb55a3a0dd29"
+          diff -u <(printf '%s\n' '.github/workflows/public-sql-result-values.yml' 'web/src/features/sql/ResultValue.test.tsx' 'web/src/features/sql/Console.tsx' 'web/src/features/sql/ResultValue.tsx' | LC_ALL=C sort) <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          test "$(git rev-parse HEAD^:web/src/features/sql/Console.tsx)" = "a329715352ee86c674dd2fb817d8520b9fae016b"
+          test "$(git rev-parse HEAD:web/src/features/sql/Console.tsx)" = "7c6adc4028af554efa604332e0ef0eb2bc8b6824"
+          test "$(git rev-parse HEAD:web/src/features/sql/ResultValue.tsx)" = "c0da26cabb8d9998404cd31574c5d088a7691f30"
+          test "$(git rev-parse HEAD:web/src/features/sql/ResultValue.test.tsx)" = "872e2e4c25cb2052f38e3569bc09deddbd5d57c8"
+          test "$(git rev-parse HEAD:web/src/features/sql/model.ts)" = "d24cea4e37d9e3be7da6e3bff68bc5bdfd949e9a"
+          test "$(git rev-parse HEAD:web/src/features/sql/Console.test.tsx)" = "4f64ac225388a5c121c4fdd46d7d91423210e67a"
+          test "$(git rev-parse HEAD:web/src/shared/format.tsx)" = "115bdbf7025dd349d2ab47d56b8aa3305d89e9d1"
+          test "$(git rev-parse HEAD:web/src/api/client.ts)" = "82ba5441f056ef18ea227c740737714feb1da9b0"
+          test "$(git rev-parse HEAD:web/package.json)" = "8c5f0f840f91eac285d5eb8f7c3662f410354b74"
+          test "$(git rev-parse HEAD:web/package-lock.json)" = "0f653ffe0b91994b6090f4a6482cf3ad01eeb583"
+          test "$(git rev-parse HEAD:web/vite.config.ts)" = "03a666686cb0335b8311edf1b53503b9c5c3dafa"
+      - name: Set up locked-toolchain Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install public locked dependencies
+        shell: bash
+        working-directory: web
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+      - name: Check TypeScript, ESLint, static architecture and build
+        shell: bash
+        working-directory: web
+        run: |
+          set -euo pipefail
+          npm run typecheck
+          ./node_modules/.bin/eslint . --max-warnings 0
+          npm run arch-check
+          npm run build
+      - name: Run reviewed ordinary result display and existing mock contract tests
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test -- src/features/sql/ResultValue.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/result-values.json"
+          npm test -- src/features/sql/Console.test.tsx --testNamePattern 'uses generated query shape, real UUID and server permission summary without guessing total\s*$' --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/existing-console.json"
+          node - "$RUNNER_TEMP/result-values.json" "$RUNNER_TEMP/existing-console.json" <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const specs = [
+            ['src/features/sql/ResultValue.test.tsx', [
+              'displays returned zoned instants in business time and keeps dates and local timestamps unchanged',
+              'labels only real float wire sentinels and preserves ordinary and masked strings',
+              'keeps exact numeric strings and distinguishes the returned null from an empty string',
+            ], 0],
+            ['src/features/sql/Console.test.tsx', ['uses generated query shape, real UUID and server permission summary without guessing total'], 2],
+          ];
+          for (const [i, file] of process.argv.slice(2).entries()) {
+            const r = JSON.parse(fs.readFileSync(file, 'utf8'));
+            const [name, titles, pending] = specs[i];
+            assert.equal(r.testResults.length, 1);
+            const result = r.testResults[0];
+            assert.equal(path.relative(process.cwd(), result.name), name);
+            assert.equal(r.numPassedTests, titles.length);
+            assert.equal(r.numFailedTests, 0);
+            assert.equal(r.numTotalTests, titles.length + pending);
+            assert.equal(r.numPendingTests, pending);
+            assert.deepEqual(result.assertionResults.filter(x => x.status === 'passed').map(x => x.title).sort(), titles.slice().sort());
+          }
+          console.log('Passed 4 named ordinary checks; 2 existing cases in selected files not run.');
+          NODE
+      - name: Verify tracked Web source and locks remain unchanged
+        if: always()
+        shell: bash
+        run: git diff --quiet HEAD --

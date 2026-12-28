@@ -10,7 +10,8 @@ import { takeDraft } from '../../shared/draftStore';
 import { businessTime } from '../../shared/format';
 import { permissions, selfExplain } from '../permissions/types';
 import type { DatasetPermission, VisibleColumn } from '../permissions/types';
-import { display, exportAllowed, newQueryId, restoreTabs, safeDownloadPath, visiblePageCsv } from './model';
+import { exportAllowed, newQueryId, restoreTabs, safeDownloadPath, visiblePageCsv } from './model';
+import { ResultColumnHeading, ResultValue } from './ResultValue';
 import type { SqlTab, QueryResponse } from './model';
 
 type QueryInput = components['schemas']['QueryInput'];
@@ -260,8 +261,8 @@ export function Console(): ReactElement {
           <Table size="small" scroll={{ x: 'max-content' }} pagination={false}
             dataSource={result.rows.slice((resultPage - 1) * PAGE_SIZE, resultPage * PAGE_SIZE).map((row, index) => ({ row, index }))} rowKey="index"
             columns={result.columns.map((column, index) => ({
-              key: index, title: <Space wrap>{column.name}<Typography.Text type="secondary">{column.type}</Typography.Text>{column.masked && <Tag color="orange">脱敏</Tag>}</Space>,
-              render: (_value: unknown, record: { row: unknown[] }) => column.masked ? <span title="已按你的权限脱敏">{display(record.row[index])}</span> : display(record.row[index]),
+              key: index, title: <ResultColumnHeading column={column} />,
+              render: (_value: unknown, record: { row: unknown[] }) => <ResultValue column={column} value={record.row[index]} timezone={me.timezone} />,
             }))} />
           <Pagination pageSize={PAGE_SIZE} current={resultPage} total={result.rows.length} showSizeChanger={false} onChange={setResultPage} />
         </>}
