@@ -24,7 +24,6 @@ from datafoundation.store import Tx
 from .preflight import FileFailure, csv_rows, inspect
 from .service import UploadOptions
 from .snapshot import (
-    _SAFE_TYPES,
     Selection,
     _copy_upload,
     _excel_rows,
@@ -357,8 +356,7 @@ async def _land(ctx: JobContext, root: Path, extensions: Path) -> dict[str, Any]
                 )
                 if not isinstance(dataset, UUID):
                     raise JobFailed("dataset_name_taken")
-                for ordinal, (name, kind) in enumerate(item.columns, 1):
-                    logical = "decimal(38,10)" if kind == "decimal" else kind
+                for ordinal, column in enumerate(item.column_specs, 1):
                     await tx.execute(
                         """INSERT INTO df.dataset_columns(tenant_id,dataset_id,ordinal,name,
                             logical_type,engine_type,sensitivity_pending)
@@ -366,9 +364,9 @@ async def _land(ctx: JobContext, root: Path, extensions: Path) -> dict[str, Any]
                         ctx.job.tenant_id,
                         dataset,
                         ordinal,
-                        name,
-                        logical,
-                        _SAFE_TYPES[kind],
+                        column.name,
+                        column.logical_type,
+                        column.engine_type,
                     )
                 # New committed dataset only: provenance uses the already
                 # authorized, locked current file-version/source binding.
