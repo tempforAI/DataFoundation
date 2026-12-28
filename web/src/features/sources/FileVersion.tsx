@@ -10,15 +10,26 @@ import { useRequest } from '../../shared/useRequest';
 import { CsvReparseDialog } from './CsvReparseDialog';
 import { csvReparseChanged, readCsvReparseOptions } from './csvReparse';
 import type { CsvReparseOptions } from './csvReparse';
+import { XlsxReparseDialog } from './XlsxReparseDialog';
+import { buildXlsxReparse, matchesXlsxReparse, readXlsxReparse } from './xlsxReparse';
+import type { XlsxReparse, XlsxReparseOptions } from './xlsxReparse';
 import { landingPlan, parsedSheet } from './fileLanding';
 import type { Source } from './types';
 
 type FileVersionResult = components['schemas']['FileVersionResponse'];
 type Choice = components['schemas']['SheetChoice'];
 type Receipt = { id: string | null };
-type ReparseReceipt = { id: string | null; sourceId: string; previous: FileVersionResult; options: CsvReparseOptions; uncertain: boolean; notReady?: boolean };
+type ReparseReceipt = { id: string | null; sourceId: string; previous: FileVersionResult; uncertain: boolean; notReady?: boolean } & (
+  { format: 'csv'; options: CsvReparseOptions } |
+  { format: 'xlsx'; options: XlsxReparseOptions; selection: XlsxReparse }
+);
+type FileRequest = { data: FileVersionResult | null; error: unknown; busy: boolean; retry: () => void };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const nonempty = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
+function hasUploadIdentity(file: FileVersionResult): boolean {
+  return typeof file.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(file.sha256)
+    && Number.isSafeInteger(file.size_bytes) && file.size_bytes >= 0;
+}
 
 export function FileVersion(): ReactElement {
   const { id = '' } = useParams();
@@ -29,11 +40,30 @@ export function FileVersion(): ReactElement {
 }
 
 function FileVersionScope({ id }: { id: string }): ReactElement {
-  const { me } = useSession();
   const result = useRequest<FileVersionResult>('/file-versions/' + encodeURIComponent(id));
   const response = result.data;
+  const currentSource = response && UUID.test(id) && typeof response.id === 'string'
+    && UUID.test(response.id) && response.id.toLowerCase() === id.toLowerCase()
+    && typeof response.source_id === 'string' && UUID.test(response.source_id) ? response.source_id.toLowerCase() : '';
+  const [knownSource, setKnownSource] = useState('');
+  const [submittedSource, rememberSubmittedSource] = useState<string | null>(null);
+  if (currentSource && (!submittedSource || submittedSource === currentSource)
+    && currentSource !== knownSource) setKnownSource(currentSource);
+  // A temporary failed/invalid response does not erase a receipt or reopen submission.
+  // Keep an outstanding reparse tied to its submitted source. A contradictory read
+  // must not reset the receipt and expose another source's columns as this result.
+  return <FileVersionState key={submittedSource || currentSource || knownSource} id={id}
+    result={result} rememberSubmittedSource={rememberSubmittedSource} />;
+}
+
+function FileVersionState({ id, result, rememberSubmittedSource }: {
+  id: string; result: FileRequest; rememberSubmittedSource: (value: string | null) => void;
+}): ReactElement {
+  const { me } = useSession();
+  const response = result.data;
   const file = response && UUID.test(id) && typeof response.id === 'string' && UUID.test(response.id) &&
-    response.id.toLowerCase() === id.toLowerCase() ? response : null;
+    response.id.toLowerCase() === id.toLowerCase()
+    && typeof response.source_id === 'string' && UUID.test(response.source_id) ? response : null;
   const sourceId = file && typeof file.source_id === 'string' && UUID.test(file.source_id) ? file.source_id : undefined;
   const source = useRequest<Source>(sourceId ? '/sources/' + encodeURIComponent(sourceId) : null);
   const [choices, setChoices] = useState<Record<string, string>>({});
@@ -81,17 +111,38 @@ function FileVersionScope({ id }: { id: string }): ReactElement {
     && !busy && receipt === null && reparse === null && !refreshing
     && !result.busy && result.error === null && !source.busy && source.error === null
     && storedOptions !== null);
+  const xlsxSelection = file?.format === 'xlsx' ? readXlsxReparse(file.options, file.sheets) : null;
+  const xlsxReparseBase = Boolean(file && hasIdentity && manages && source.data?.type === 'file'
+    && ['draft', 'enabled'].includes(source.data.lifecycle) && file.format === 'xlsx'
+    && file.status === 'ready' && file.original_deleted_at === null && hasUploadIdentity(file)
+    && typeof file.job_id === 'string' && UUID.test(file.job_id)
+    && me.deployment.tier === 1 && me.deployment.worker === true
+    && !busy && receipt === null && reparse === null && !refreshing
+    && !result.busy && result.error === null && !source.busy && source.error === null
+    && xlsxSelection !== null);
   const editingCurrent = editing !== null && editing === file && reparseBase && Object.keys(choices).length === 0;
+  const xlsxEditingCurrent = editing !== null && editing === file && xlsxReparseBase
+    && Object.keys(choices).length === 0;
+  const otherReparseSource = Boolean(reparse && sourceId && sourceId.toLowerCase() !== reparse.sourceId.toLowerCase());
   const matchedReparse = Boolean(reparse?.id && file && response !== reparse.previous
     && sourceId?.toLowerCase() === reparse.sourceId.toLowerCase()
     && typeof file.job_id === 'string' && UUID.test(file.job_id)
     && file.job_id.toLowerCase() === reparse.id.toLowerCase());
-  const newPreview = Boolean(matchedReparse && file?.status === 'ready' && file.format === 'csv'
+  const newCsvPreview = Boolean(reparse?.format === 'csv' && matchedReparse && file?.status === 'ready' && file.format === 'csv'
     && !refreshing && !result.busy && result.error === null && !source.busy && source.error === null
     && hasIdentity && manages && source.data?.type === 'file'
     && ['draft', 'enabled'].includes(source.data.lifecycle) && file?.original_deleted_at === null
     && me.deployment.tier === 1 && me.deployment.worker === true
-    && reparse !== null && storedOptions !== null && !csvReparseChanged(reparse.options, storedOptions));
+    && storedOptions !== null && !csvReparseChanged(reparse.options, storedOptions));
+  const newXlsxPreview = Boolean(reparse?.format === 'xlsx' && matchedReparse && file?.status === 'ready'
+    && file.format === 'xlsx' && !refreshing && !result.busy && result.error === null
+    && !source.busy && source.error === null && hasIdentity && manages && source.data?.type === 'file'
+    && ['draft', 'enabled'].includes(source.data.lifecycle) && file.original_deleted_at === null
+    && me.deployment.tier === 1 && me.deployment.worker === true
+    && hasUploadIdentity(file) && file.size_bytes === reparse.previous.size_bytes
+    && file.sha256.toLowerCase() === reparse.previous.sha256.toLowerCase()
+    && matchesXlsxReparse(reparse.selection, reparse.options, file.options, file.sheets));
+  const newPreview = newCsvPreview || newXlsxPreview;
   const plan = file ? landingPlan(file, choices) : { sheets: [], error: null };
   const previewCurrent = preview !== null && canWrite && plan.error === null
     && JSON.stringify(preview) === JSON.stringify(plan.sheets);
@@ -128,20 +179,53 @@ function FileVersionScope({ id }: { id: string }): ReactElement {
     setPreview(null);
     setError(null);
     setBusy(true);
-    setReparse({ id: null, sourceId, previous: file, options, uncertain: false });
+    rememberSubmittedSource(sourceId.toLowerCase());
+    setReparse({ format: 'csv', id: null, sourceId, previous: file, options, uncertain: false });
     try {
       const job = await request<{ job_id?: unknown } | null>('POST',
         '/file-versions/' + encodeURIComponent(id) + '/reparse', { body: { options } });
       if (!alive.current) return;
       const jobId = job?.job_id;
-      setReparse({ id: typeof jobId === 'string' && UUID.test(jobId)
+      setReparse({ format: 'csv', id: typeof jobId === 'string' && UUID.test(jobId)
         && typeof file.job_id === 'string' && jobId.toLowerCase() !== file.job_id.toLowerCase() ? jobId : null,
         sourceId, previous: file, options, uncertain: false });
       retry();
     } catch (err) {
       if (alive.current) {
         const notReady = err instanceof ApiError && err.status === 409 && err.code === 'file_version_not_ready';
-        setReparse({ id: null, sourceId, previous: file, options, uncertain: !notReady, notReady });
+        setReparse({ format: 'csv', id: null, sourceId, previous: file, options, uncertain: !notReady, notReady });
+      }
+    } finally {
+      submitting.current = false;
+      if (alive.current) setBusy(false);
+    }
+  }
+  async function confirmXlsxReparse(options: XlsxReparseOptions): Promise<void> {
+    if (!xlsxEditingCurrent || !file || !sourceId || xlsxSelection === null || submitting.current) return;
+    const submitted = buildXlsxReparse(xlsxSelection, options.sheets);
+    if (submitted === null) return;
+    submitting.current = true;
+    setEditing(null);
+    setPreview(null);
+    setError(null);
+    setBusy(true);
+    rememberSubmittedSource(sourceId.toLowerCase());
+    setReparse({ format: 'xlsx', id: null, sourceId, previous: file, options: submitted,
+      selection: xlsxSelection, uncertain: false });
+    try {
+      const job = await request<{ job_id?: unknown } | null>('POST',
+        '/file-versions/' + encodeURIComponent(id) + '/reparse', { body: { options: submitted } });
+      if (!alive.current) return;
+      const jobId = job?.job_id;
+      setReparse({ format: 'xlsx', id: typeof jobId === 'string' && UUID.test(jobId)
+        && typeof file.job_id === 'string' && jobId.toLowerCase() !== file.job_id.toLowerCase() ? jobId : null,
+        sourceId, previous: file, options: submitted, selection: xlsxSelection, uncertain: false });
+      retry();
+    } catch (err) {
+      if (alive.current) {
+        const notReady = err instanceof ApiError && err.status === 409 && err.code === 'file_version_not_ready';
+        setReparse({ format: 'xlsx', id: null, sourceId, previous: file, options: submitted,
+          selection: xlsxSelection, uncertain: !notReady, notReady });
       }
     } finally {
       submitting.current = false;
@@ -152,6 +236,7 @@ function FileVersionScope({ id }: { id: string }): ReactElement {
     if (!newPreview) return;
     setChoices({});
     setPreview(null);
+    rememberSubmittedSource(null);
     setReparse(null);
   }
   return <Space direction="vertical" style={{ width: '100%' }}>
@@ -164,7 +249,9 @@ function FileVersionScope({ id }: { id: string }): ReactElement {
     {receipt !== null && <Alert type={receipt.id ? 'success' : 'warning'}
       message={receipt.id ? '已提交落地任务，请在任务中心核对执行结果。' : '提交回执缺少有效任务编号，请在任务中心核对，请勿重复提交。'}
       description={receipt.id ? '任务编号：' + receipt.id : undefined} />}
-    {reparse !== null && <Alert type={reparse.id ? 'info' : busy ? 'info' : 'warning'}
+    {otherReparseSource && <Alert type="warning"
+      message="返回的文件来源与提交时不一致。请核对文件来源；未显示本次预览，也不会重新提交。" />}
+    {reparse !== null && !otherReparseSource && <Alert type={reparse.id ? 'info' : busy ? 'info' : 'warning'}
       message={busy ? '正在提交重新解析，请勿重复提交。' : reparse.id
         ? '已提交重新解析任务，尚不能把旧结构作为本次预览。'
         : reparse.notReady ? '本次重新解析未受理：文件版本或前序任务尚未就绪。'
@@ -172,7 +259,7 @@ function FileVersionScope({ id }: { id: string }): ReactElement {
           : '重新解析回执缺少有效任务编号，请在任务中心核对，请勿重复提交。'}
       description={<Space direction="vertical">
         {!busy && !reparse.id && !reparse.notReady && <Link to="/tasks">在任务中心核对</Link>}
-        {!busy && reparse.notReady && <Button onClick={() => { setReparse(null); retry(); }}>刷新后重新核对选项</Button>}
+        {!busy && reparse.notReady && <Button onClick={() => { rememberSubmittedSource(null); setReparse(null); retry(); }}>刷新后重新核对选项</Button>}
         {reparse.id && <Link to={'/tasks?job=' + encodeURIComponent(reparse.id)}>在任务中心查看重新解析进度</Link>}
         {matchedReparse && file?.status === 'failed' && <Typography.Text>本次重新解析未完成，旧结构不会作为本次结果展示。</Typography.Text>}
         {reparse.id && !newPreview && <Typography.Text>请刷新文件核对本次任务；不会自动重新提交或落地。</Typography.Text>}
@@ -215,10 +302,20 @@ function FileVersionScope({ id }: { id: string }): ReactElement {
         <Button disabled={!reparseBase || editing !== null || Object.keys(choices).length > 0}
           onClick={() => { setPreview(null); setEditing(file); }}>修改解析选项</Button>
       </Space></Card>}
-      {editing !== null && !editingCurrent && <Alert type="info" message="文件信息已变化，请关闭旧修改并重新核对。"
+      {file.format === 'xlsx' && manages && <Card title="XLSX 重新解析"><Space direction="vertical">
+        {xlsxSelection === null && <Alert type="info" message="保存的 XLSX 解析选项或工作表清单无法核对，当前仅可查看。" />}
+        {Object.keys(choices).length > 0 && <Alert type="info" message="已有落地草稿。请先手工清除，再改选解析工作表。"
+          action={<Button disabled={busy || reparse !== null} onClick={() => change({})}>清除落地草稿</Button>} />}
+        <Button disabled={!xlsxReparseBase || editing !== null || Object.keys(choices).length > 0}
+          onClick={() => { setPreview(null); setEditing(file); }}>改选解析工作表</Button>
+      </Space></Card>}
+      {editing !== null && !editingCurrent && !xlsxEditingCurrent && <Alert type="info" message="文件信息已变化，请关闭旧修改并重新核对。"
         action={<Button onClick={() => setEditing(null)}>关闭旧修改</Button>} />}
       {editingCurrent && editing !== null && <CsvReparseDialog stored={editing.options} onCancel={() => setEditing(null)}
         onRefresh={retry} onConfirm={(options) => { void confirmReparse(options); }} />}
+      {xlsxEditingCurrent && xlsxSelection !== null && <XlsxReparseDialog before={xlsxSelection}
+        onCancel={() => setEditing(null)} onRefresh={retry}
+        onConfirm={(options) => { void confirmXlsxReparse(options); }} />}
       {manages && file.status === 'ready' && <>
         {!canWrite && receipt === null && <Alert type="info" message="当前条件仅可查看。落地需要档位 1、可用工作进程、完整当前身份及本数据源管理权限，且原文件未删除。" />}
         {plan.error && <Alert type="warning" message={plan.error} />}
