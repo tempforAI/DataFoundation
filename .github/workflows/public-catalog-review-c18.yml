@@ -1,0 +1,244 @@
+name: Verify scoped review of ordinary catalog suggestions
+'on':
+  push:
+    branches: ['codex/public-catalog-review-c18-19c6358']
+    paths:
+      - .github/workflows/public-catalog-review-c18.yml
+      - web/src/features/catalog/Dataset.tsx
+      - web/src/features/catalog/Suggestions.tsx
+      - web/src/features/catalog/DatasetSuggestionReview.tsx
+      - web/src/features/catalog/DatasetSuggestionReview.test.tsx
+      - server/tests/ai/test_catalog_review_http.py
+permissions:
+  contents: read
+jobs:
+  source:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the public candidate and its parents
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check the complete tree, original routes and the unchanged legacy view
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          def git(*args): return subprocess.check_output(["git",*args])
+          def read(ref):
+              result={}
+              for entry in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if entry:
+                      meta,path=entry.split(b"\t",1); mode,typ,sha,size=meta.decode().split()
+                      assert typ=="blob" and mode in {"100644","100755"}
+                      result[path.decode()]=(mode,sha,int(size))
+              return result
+          def parents(ref): return git("show","-s","--format=%P",ref).decode().strip().split()
+          base,head="19c6358c26bcf6b9bf86c73cec8bf5e1039daeab",os.environ["GITHUB_SHA"]
+          assert git("rev-parse","HEAD").decode().strip()==head
+          assert git("rev-parse",base+"^{tree}").decode().strip()=="f43fe39a41147eb06333fdde95a94369a406ab18"
+          old,now=read(base),read(head)
+          assert len(old)==1337 and not set(old)-set(now)
+          dataset,scope,component="web/src/features/catalog/Dataset.tsx","web/src/features/catalog/Suggestions.tsx","web/src/features/catalog/DatasetSuggestionReview.tsx"
+          webtest,httptest,flow="web/src/features/catalog/DatasetSuggestionReview.test.tsx","server/tests/ai/test_catalog_review_http.py",".github/workflows/public-catalog-review-c18.yml"
+          frozen={"web/src/features/catalog/Dataset.tsx":["100644","5e0026319faee010fd2cafaa1b1e2beb137f0a87",10617],"web/src/features/catalog/Suggestions.tsx":["100644","231c8e1ca588bb65117623ce273e55e260e3aa40",3626],"web/src/api/client.ts":["100644","82ba5441f056ef18ea227c740737714feb1da9b0",6903],"web/src/app/router.tsx":["100644","89adc7413e48a2f0badd85eccbe7b91eadbc17a3",6404],"server/datafoundation/ai/catalog_routes.py":["100644","ad79412e42e70507c82911bb58ea11c94e8c1d2a",5174],"server/datafoundation/ai/catalog_service.py":["100644","e59d8db688b665e7128035b6906667466d26c2f1",30714],"web/src/api/schema.d.ts":["100644","583fd42747241181700f011757bd69c85ec22a62",227896],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255",99129],"web/package-lock.json":["100644","0f653ffe0b91994b6090f4a6482cf3ad01eeb583",175214]}
+          for path,record in frozen.items(): assert list(old[path])==record
+          reviewed={"web/src/features/catalog/Dataset.tsx":["3450c8dc6994289b69032e214cc99e193c2712f9",10657],"web/src/features/catalog/Suggestions.tsx":["e78c9b8ca0ec62df8c383e8b8e525ede32468b0f",8124],"web/src/features/catalog/DatasetSuggestionReview.tsx":["ba21d228da312e3f640908ecc7a4de441f6b8bfb",12800],"server/tests/ai/test_catalog_review_http.py":["a5ebd25a26dfd2496375350a6008c38a442c3a7a",11381],"web/src/features/catalog/DatasetSuggestionReview.test.tsx":["1c8660f584e4cd74b436d867b83431a9c5832287",26412]}
+          for path in (webtest,httptest): assert now[path]==("100644",*reviewed[path])
+          assert now[flow][0]=="100644"
+          prior=parents(head); assert len(prior)==1
+          changed={p for p in old if old[p]!=now[p]}
+          if prior==[base]:
+              assert not changed and set(now)-set(old)=={webtest,httptest,flow} and len(now)==1340
+              print("Unchanged public product; independent browser-component and in-process HTTP tests only.")
+          else:
+              assert parents(prior[0])==[base] and changed=={dataset,scope}
+              assert set(now)-set(old)=={webtest,httptest,flow,component} and len(now)==1341
+              first=read(prior[0])
+              assert set(first)-set(old)=={webtest,httptest,flow} and all(first.get(p)==v for p,v in old.items())
+              assert all(first[p]==now[p] for p in (webtest,httptest,flow))
+              for path in (dataset,scope,component): assert now[path]==("100644",*reviewed[path])
+              original=git("show",base+":"+scope).decode()
+              legacy=original[original.index("export function Suggestions()"):].replace("export function Suggestions()","function GlobalSuggestions()",1)
+              assert legacy in Path(scope).read_text()
+              old_detail=git("show",base+":"+dataset).decode()
+              link='<Link to="/catalog/suggestions">查看建议</Link>'
+              scoped_link="<Link to={'/catalog/suggestions?dataset_id='+encodeURIComponent(ds.id)}>查看建议</Link>"
+              assert old_detail.count(link)==1 and old_detail.replace(link,scoped_link,1)==Path(dataset).read_text()
+              print("Exact original global component, backend, client, authorizations and locks retained; scoped review only.")
+          for path in reviewed:
+              if path in now: assert git("hash-object","--",path).decode().strip()==now[path][1]
+          PY
+  web:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the same public commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - name: Set up the established Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install the existing locked web dependencies
+        id: install
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck the application and tests
+        working-directory: web
+        run: npm run typecheck
+      - name: Run the repository lint and architecture guard
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run lint
+      - name: Build the normal web application without deploying
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run build
+      - name: Exercise real product routes and unchanged ordinary catalog regressions
+        id: component
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          set -u
+          failed=0
+          run_group() {
+            group="$1"; shift
+            npm test -- "$@" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/df-c18-$group.json" || failed=1
+          }
+          run_group review src/features/catalog/DatasetSuggestionReview.test.tsx
+          run_group paging src/features/catalog/SuggestionsPaging.test.tsx
+          run_group search src/app/TopbarDatasetSearch.test.tsx
+          run_group handoff src/features/catalog/CatalogSqlDraft.test.tsx
+          run_group detail src/features/catalog/DatasetOverview.test.tsx src/features/catalog/DatasetColumns.test.tsx
+          run_group catalog src/features/catalog/Catalog.test.tsx src/features/catalog/CatalogSort.test.tsx src/features/catalog/CatalogSpace.test.tsx
+          run_group filters src/features/catalog/CatalogEmptyFilters.test.tsx src/features/catalog/CatalogQuality.test.tsx
+          run_group store src/shared/draftStore.test.ts
+          run_group restore src/features/sql/model.test.ts -t 'uses UUIDv4 and restores only known SQL text tabs'
+          run_group shell src/app/App.test.tsx -t 'fetches me before rendering shell'
+          exit "$failed"
+      - name: Check every selected test name and actual result
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const expected={"src/features/catalog/Catalog.test.tsx":["shows returned catalog descriptions freshness and drift on the same paged GET"],"src/features/catalog/CatalogSort.test.tsx":["restores the server sort from the URL and keeps returned order through paging and history","resets only the offset when changing sort and preserves the default request when restored"],"src/features/catalog/CatalogSpace.test.tsx":["restores the visible space from the URL and changes server pages without losing other filters","keeps the all-spaces option with an empty visible tree and honest empty dataset result"],"src/features/catalog/CatalogEmptyFilters.test.tsx":["clears all empty-result filters in one navigation while retaining sort page size and other URL values","does not offer clearing for the successful empty unfiltered catalog","waits for a successful response before offering clearing","does not offer clearing when the filtered request fails","does not confuse an empty out-of-range page with zero matches","does not offer clearing when the filtered page contains returned datasets","offers clearing for a successful zero-match q=missing filter","offers clearing for a successful zero-match kind=lake filter","offers clearing for a successful zero-match space=raw filter"],"src/features/catalog/CatalogQuality.test.tsx":["keeps the original tier-one request and hides quality even when a shared URL contains a quality choice","restores the quality URL and preserves the server-filtered page total through paging and history","resets only the offset for a new quality choice and removes the optional API field when all qualities are selected","does not send an unsupported quality query value or treat it as an active filter","shows only the returned quality metadata at tier 2 without requiring pipeline management or lake access","shows only the returned quality metadata at tier 3 without requiring pipeline management or lake access","clears empty quality_status=failed together with existing filters and restores it on back navigation","clears empty q=missing&kind=lake&space=raw&quality_status=unknown together with existing filters and restores it on back navigation"],"src/features/catalog/DatasetColumns.test.tsx":["shows the returned column dictionary and actual current masking metadata","keeps missing labels and classifications unfilled while reporting the returned mask rule"],"src/features/catalog/DatasetOverview.test.tsx":["shows only current returned logical key and required-filter names in their declared order","describes a visibility-projected key as returned metadata rather than a proven complete key","keeps empty projected lists explicitly unreturned instead of claiming no keys or restrictions","shows a large-table notice from the returned flag even when the row estimate is absent","does not infer a large-table notice from the displayed estimate when the returned flag is false","uses only the new detail response after normal navigation to another dataset"],"src/shared/draftStore.test.ts":["按租户、用户、编辑器分键;取回即删"],"src/features/sql/model.test.ts":["uses UUIDv4 and restores only known SQL text tabs"],"src/app/App.test.tsx":["fetches me before rendering shell and never displays undelivered/unauthorized navigation"],"src/features/catalog/CatalogSqlDraft.test.tsx":["creates only the fixed visible-dataset draft on a real click and never auto-runs it","quotes both valid logical identifier parts for an ordinary reserved-word name","preserves two unsaved editors, their order and active tab across catalog navigation and back/forward without replay","does not consume SSO text while browsing and restores every old editor before appending a clicked dataset","keeps an initialized ten-tab workspace unchanged and stays in the catalog when there is no room","restores ten SSO editors only after entering the console and shows the limit without replacing any of them","does not persist the in-memory workspace when the actual App instance is remounted","preserves the original bare Console restore and edit path without a workspace provider","destroys old editor memory when the actual session tenant scope changes","destroys old editor memory when the actual session user scope changes","destroys old editor memory when the actual session feature scope changes","does not offer an SQL draft for an unsupported returned feature row or session","does not offer an SQL draft for an unsupported returned query row or session","does not offer an SQL draft for an unsupported returned api-only row or session","does not offer an SQL draft for an unsupported returned identifier row or session","does not offer an SQL draft for an unsupported returned full-name row or session"],"src/app/TopbarDatasetSearch.test.tsx":["previews five actual visible dataset names and descriptions, then opens the real returned detail route on click","keeps ordinary Enter navigation to the catalog with the unchanged keyword","debounces rapid ordinary typing and requests only the final dataset keyword","aborts an outdated request and never displays its late response for a newer word","does not request blank or overlong words and applies the existing 200 Unicode-code-point limit without truncation","offers keyboard focus through result links and Escape dismisses the preview without navigating","distinguishes loading and cancels a cleared word without exposing the old result","shows a distinct empty state from the existing lawful empty search response","shows a distinct read failure and does not fabricate dataset results","does not render a search field or send a search request without the existing catalog feature","keeps the search text and result memory out of a new App instance","reopens the same pending word after Escape and ignores the earlier canceled response","clears through the actual search clear button without navigating away from the current page","destroys old input and pending results on an actual session tenant change","destroys old input and pending results on an actual session user change","destroys old input and pending results on an actual session feature change"],"src/features/catalog/SuggestionsPaging.test.tsx":["pages the returned fifty-one suggestions and restores the original first-page GET","shows the documented empty suggestion state without inventing pages or items"],"src/features/catalog/DatasetSuggestionReview.test.tsx":["completes ordinary text review through the production router, then reads the changed detail","cancels an edited ordinary suggestion without sending any mutation","shows partial batch outcomes, freezes the stale page, then retries only the human-selected pending failure","requires a second confirmation for a batch and sends nothing after cancelling it","rejects only the explicitly confirmed selected ordinary text rows","does not automatically resend an item whose successful HTTP response omits its outcome","clears old selection on the fixed fifty-row page change and uses the scoped offset","keeps a cached first page frozen when a shrinking second page redirects to a delayed new first-page response","clears old selection without replay when changing the dataset scope","keeps the original no-scope global request and single-item confirmation behavior","refuses the empty dataset scope without falling back to a global read","refuses the malformed dataset scope without falling back to a global read","refuses the duplicate dataset scope without falling back to a global read","keeps sensitivity outside ordinary-text editing and batch decisions","keeps semantic type outside ordinary-text editing and batch decisions","keeps structured value outside ordinary-text editing and batch decisions","keeps column row meaning outside ordinary-text editing and batch decisions","enforces the actual codepoint limit for table label without rewriting the submitted value","enforces the actual codepoint limit for table description without rewriting the submitted value","enforces the actual codepoint limit for column description without rewriting the submitted value","enforces the actual codepoint limit for table row meaning without rewriting the submitted value"]};
+          const excluded={"src/app/App.test.tsx":["preserves benign return path/query, stops third redirect in 60s, removes only markers","rejects foreign/traversal links and never presents javascript credentials as main links","uses one permission/tier guard for navigation and direct paths"],"src/features/sql/model.test.ts":["copies only the current shown page and protects formula cells","only exposes actual eligible export and same-ID one-time download"]};
+          const seen=new Set(),bad=[];let passed=0,failed=0,notRun=0;
+          for(const group of ['review','paging','search','handoff','detail','catalog','filters','store','restore','shell']){
+            const fpath=path.join(process.env.RUNNER_TEMP,'df-c18-'+group+'.json');
+            if(!fs.existsSync(fpath)){bad.push(group+': missing result');continue;}
+            const result=JSON.parse(fs.readFileSync(fpath,'utf8'));
+            if(!result.success)bad.push(group+': suite failed');
+            for(const file of result.testResults){
+              const name=path.relative(process.cwd(),file.name);
+              assert.ok(Object.hasOwn(expected,name)&&!seen.has(name),name);seen.add(name);
+              const selected=[],other=[];
+              for(const a of file.assertionResults){
+                if(a.status==='passed'){passed++;selected.push(a.title);}
+                else if(a.status==='failed'){failed++;selected.push(a.title);bad.push(name+': '+a.title);}
+                else {notRun++;other.push(a.title);}
+              }
+              assert.deepEqual(selected.sort(),[...expected[name]].sort(),name+': selected');
+              assert.deepEqual(other.sort(),[...(excluded[name]||[])].sort(),name+': intentionally unselected');
+            }
+          }
+          console.log(JSON.stringify({files:seen.size,passed,failed,notRun,issues:bad}));
+          assert.equal(seen.size,14);assert.equal(passed,88);assert.equal(failed,0);assert.equal(notRun,5);assert.deepEqual(bad,[]);
+          JS
+      - name: Recheck the original web lock and all tracked application code
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object web/package-lock.json)" = "0f653ffe0b91994b6090f4a6482cf3ad01eeb583"
+          git diff --exit-code
+          git diff --cached --exit-code
+  http:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      TZ: UTC
+    steps:
+      - name: Check out the same public commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.12
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install the unchanged hash-locked public development dependencies
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object server/requirements-dev.lock)" = "8f9d43149dc7c471e772897b6435081ac193b255"
+          own="$RUNNER_TEMP/df-catalog-review-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"; touch "$own/.created-by-this-job"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+      - name: Run original Python formatting, lint and configured types
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! "$OWN/venv/bin/ruff" format --check --no-cache server scripts; then
+            "$OWN/venv/bin/ruff" format --diff --no-cache server/tests/ai/test_catalog_review_http.py || true
+            exit 1
+          fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts
+          (cd server; "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy")
+      - name: Exercise original ASGI GET and explicit review POST handlers only with in-memory fixtures
+        if: "!cancelled() && steps.deps.outcome == 'success'"
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          set +e
+          timeout 120s "$OWN/venv/bin/pytest" -q --tb=line --show-capture=no --basetemp="$OWN/pytest" --junitxml="$OWN/review.xml" tests/ai/test_catalog_review_http.py
+          rc=$?
+          set -e
+          "$OWN/venv/bin/python" - "$rc" <<'PY'
+          import os, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          path=Path(os.environ["OWN"],"review.xml"); rc=int(sys.argv[1])
+          assert path.is_file(),"No test report was produced"
+          nodes=ET.parse(path).getroot().findall(".//testcase")
+          names=[n.get("name") for n in nodes]
+          counts={k:sum(node.find(k) is not None for node in nodes) for k in ("failure","error","skipped")}
+          print("Observed normal in-process HTTP cases:",len(names),"nonpasses:",counts,"pytest exit:",rc)
+          assert len(set(names))==len(nodes)==6 and counts["skipped"]==0
+          if rc==0: assert not any(counts.values())
+          PY
+          exit "$rc"
+      - name: Recheck tracked source and clean only this job's environment
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-catalog-review-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [ -f "$own/.created-by-this-job" ]; then
+            test -d "$own" && test ! -L "$own"; rm -rf -- "$own"
+          fi
+          test ! -e "$own"
+          git diff --exit-code
+          git diff --cached --exit-code
