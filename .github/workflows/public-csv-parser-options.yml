@@ -43,7 +43,14 @@ jobs:
               new=entries(ref); assert len(new)==1356 and set(new)-set(old)=={test,flow}
               assert all(new[k]==v for k,v in old.items())
               assert new[test][0]==new[flow][0]=="100644"
-          assert entries(head)[test]==("100644","021649daff6393744522e14028aa918a69bb4cb0",8657)
+          initial="a86b9846d18a6b3512f81b7120719f935a154ded"
+          assert hist[-1]==initial and entries(initial)[test]==("100644","021649daff6393744522e14028aa918a69bb4cb0",8657)
+          assert entries(initial)[flow]==("100644","a4924c2481f6c24c9fff644850ea04e1dca66e8b",6314)
+          assert entries(head)[test]==("100644","cfa57db6ed2fd61067103e955d37aad0bfb07dbf",8650)
+          old_source=git("show",initial+":"+test)
+          assert old_source.count(b'.encode("utf-8"))')==1
+          assert old_source.replace(b'.encode("utf-8"))',b'.encode())')==git("show",head+":"+test)
+          assert "甲乙".encode()=="甲乙".encode("utf-8")
           print("1354 unchanged original files; one ordinary test module and one workflow; no product changes.")
           PY
       - name: Set up the existing Python version

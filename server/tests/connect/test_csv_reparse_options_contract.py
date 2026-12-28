@@ -149,7 +149,7 @@ def test_gb18030_semicolon_skip_seven_without_header(tmp_path: Path) -> None:
 
 def test_utf8_tab_header_and_skip_preserve_null_format(tmp_path: Path) -> None:
     path = tmp_path / "tab.csv"
-    path.write_bytes("metadata\nproductName\tUnits\n甲\t4\n乙\t6\n".encode("utf-8"))
+    path.write_bytes("metadata\nproductName\tUnits\n甲\t4\n乙\t6\n".encode())
     body = _body("utf-8", "\t", skip_rows=1, format_hint=None)
     options = body.options.options()
     assert options.json() == {
