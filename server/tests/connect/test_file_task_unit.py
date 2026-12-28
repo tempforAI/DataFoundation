@@ -251,8 +251,8 @@ async def test_land_observed_decimal_precision_and_metadata(root: Path, policy: 
         root, root / "extensions", TENANT, VERSION, uuid4(), len(data), digest, UploadOptions()
     )
     assert info[3][0]["columns"] == [
-        {"name": "code", "type": "string"},
-        {"name": "amount", "type": "decimal"},
+        {"name": "code", "type": "string", "logical_type": "string"},
+        {"name": "amount", "type": "decimal", "logical_type": "decimal(7,3)"},
     ]
 
     tx = RecordingTx()
@@ -279,6 +279,61 @@ async def test_land_observed_decimal_precision_and_metadata(root: Path, policy: 
     assert registered == [
         (TENANT, 1, "code", "string", "VARCHAR"),
         (TENANT, 2, "amount", "decimal(7,3)", "DECIMAL(7,3)"),
+    ]
+
+
+@pytest.mark.req("06:C-30")
+def test_preview_recorded_xlsx_logical_types(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = root / "incoming" / str(TENANT) / f"{VERSION}.upload"
+    xml = (
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<sheets><sheet name="Data"/></sheets></workbook>'
+    )
+    with zipfile.ZipFile(original, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("xl/workbook.xml", xml)
+    content = original.read_bytes()
+
+    @contextmanager
+    def fixture_engine(spec: SnapshotSpec) -> Iterator[Any]:
+        spill = root / "tmp" / "worker" / str(TENANT) / str(spec.job_id)
+        spill.mkdir()
+        yield object()
+
+    def rows(con: duckdb.DuckDBPyConnection, path: Path, sheet: str) -> Iterator[list[str]]:
+        assert path.is_file() and sheet == "Data"
+        yield ["code", "amount"]
+        yield ["001", "1234"]
+        yield ["002", "1.250"]
+        yield ["003", "-0.005"]
+
+    # Recorded native row projection exercises the normal XLSX preview branch.
+    # This fixture does not claim to load or validate the Excel extension.
+    monkeypatch.setattr(task, "worker_snapshot", fixture_engine)
+    monkeypatch.setattr(task, "_excel_rows", rows)
+    info = task._preview(
+        root,
+        root / "extensions",
+        TENANT,
+        VERSION,
+        uuid4(),
+        len(content),
+        hashlib.sha256(content).hexdigest(),
+        UploadOptions(),
+    )
+    assert info[0] == "xlsx"
+    assert info[3] == [
+        {
+            "name": "Data",
+            "hidden": False,
+            "selected": True,
+            "rows": 3,
+            "cols": 2,
+            "columns": [
+                {"name": "code", "type": "string", "logical_type": "string"},
+                {"name": "amount", "type": "decimal", "logical_type": "decimal(7,3)"},
+            ],
+        }
     ]
 
 
