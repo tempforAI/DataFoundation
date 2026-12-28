@@ -1,0 +1,104 @@
+name: Public CSV new-fixture format-only diagnosis
+'on':
+  push:
+    branches:
+      - codex/public-csv-format-diagnosis
+    paths:
+      - .github/workflows/public-csv-format-diagnosis.yml
+permissions:
+  contents: read
+jobs:
+  diagnose-format:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-csv-format-diagnosis'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CI: 'true'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out this exact public commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check the preserved red fixture and diagnosis-only addition
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "56b01aac6053d1768a37e8f82ce463446468332a"
+          test "$(git rev-parse HEAD^^{tree})" = "7351a714226a11f8fe20a5651b7413c172d34b5d"
+          expected="$(printf 'A\t%s' '.github/workflows/public-csv-format-diagnosis.yml')"
+          test "$(git diff --no-renames --name-status HEAD^ HEAD)" = "$expected"
+          test "$(git ls-tree -r HEAD^ | wc -l)" -eq 1286
+          test "$(git ls-tree -r HEAD | wc -l)" -eq 1287
+          test "$(git ls-tree HEAD -- '.github/workflows/public-csv-format-diagnosis.yml' | awk '{print $1}')" = 100644
+          test "$(git rev-parse HEAD:server/tests/live/connect/test_file_owner_csv.py)" = "1bb08bc5f9c046b7cdaac61ddf32c2ac739342ef"
+          test "$(git rev-parse HEAD:server/pyproject.toml)" = "4dc522adcba641a2ecc3ae7f7867258094affb7e"
+          test "$(git rev-parse HEAD:server/requirements-dev.lock)" = "8f9d43149dc7c471e772897b6435081ac193b255"
+          test "$(git rev-parse HEAD:server/requirements.lock)" = "8715f1d6a98e44898f924381a493d9bb86cc045a"
+          git diff --quiet HEAD^ HEAD -- server deploy
+      - name: Set up locked Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install hash-locked public Python wheels only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -c 'import sys; assert sys.version_info[:2] == (3,12)'
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+      - name: Diagnose only the public synthetic CSV test formatting
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test -d "$RUNNER_TEMP" && test ! -L "$RUNNER_TEMP"
+          tmp="$(mktemp -d "$RUNNER_TEMP/df-csv-format.XXXXXXXX")"
+          cleanup() {
+            local rc=$?
+            trap - EXIT
+            if [[ "$tmp" == "$RUNNER_TEMP"/df-csv-format.* && -d "$tmp" && ! -L "$tmp" && -O "$tmp" ]]; then
+              rm -rf -- "$tmp"
+              test ! -e "$tmp"
+            else
+              exit 1
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          fixture='server/tests/live/connect/test_file_owner_csv.py'
+          ruff=server/.venv/bin/ruff
+          test "$("$ruff" --version)" = 'ruff 0.17.7'
+          rc=0
+          "$ruff" format --config server/pyproject.toml --diff "$fixture" >"$tmp/ruff.diff" 2>"$tmp/ruff.log" || rc=$?
+          printf 'Original public fixture formatter diff RC=%s.\n' "$rc"
+          test "$rc" -eq 1
+          cp -- "$fixture" "$tmp/test_file_owner_csv.py"
+          "$ruff" format --config server/pyproject.toml "$tmp/test_file_owner_csv.py" >"$tmp/format.log" 2>&1
+          "$ruff" format --config server/pyproject.toml --check "$tmp/test_file_owner_csv.py"
+          server/.venv/bin/python - "$fixture" "$tmp/test_file_owner_csv.py" <<'PY'
+          import ast
+          import difflib
+          import hashlib
+          import sys
+          from pathlib import Path
+          original, formatted = map(Path, sys.argv[1:])
+          a = original.read_bytes()
+          b = formatted.read_bytes()
+          ta, tb = ast.parse(a), ast.parse(b)
+          assert a != b and ast.dump(ta, include_attributes=False) == ast.dump(tb, include_attributes=False)
+          assert [n.value for n in ast.walk(ta) if isinstance(n, ast.Constant) and isinstance(n.value, str)] == [n.value for n in ast.walk(tb) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+          blob = hashlib.sha1(b"blob " + str(len(b)).encode() + b"\0" + b).hexdigest()
+          print("Equivalent formatted public fixture:", blob, "bytes", len(b))
+          print("PUBLIC-FIXTURE-DIFF-BEGIN")
+          print("".join(difflib.unified_diff(a.decode().splitlines(keepends=True), b.decode().splitlines(keepends=True), fromfile="original", tofile="formatted")), end="")
+          print("PUBLIC-FIXTURE-DIFF-END")
+          PY
+          git diff --quiet HEAD --
+      - name: Verify tracked source and locks unchanged
+        if: always()
+        shell: bash
+        run: git diff --quiet HEAD --
