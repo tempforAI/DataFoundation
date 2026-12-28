@@ -1,0 +1,191 @@
+name: Public cohort4 six ordinary PostgreSQL cases
+'on':
+  push:
+    branches:
+      - codex/public-cohort4-pg-ordinary6
+    paths:
+      - .github/workflows/public-cohort4-pg6.yml
+      - scripts/ci-public-cohort4-pg6.sh
+      - server/tests/live/gateway/test_owner_csv_query_export.py
+permissions:
+  contents: read
+jobs:
+  six-ordinary:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-cohort4-pg-ordinary6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out this public commit only
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check exact public cohort4 parent and only the three new files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-list --parents -n 1 HEAD | wc -w)" -eq 2
+          test "$(git rev-parse HEAD^)" = "8c677120aa74757a6e42afc565cb490b530836a2"
+          test "$(git rev-parse HEAD^^{tree})" = "09402ec02d4c49816b76fb30bdbef6235ef84549"
+          expected="$(printf 'A\t%s\nA\t%s\nA\t%s' '.github/workflows/public-cohort4-pg6.yml' 'scripts/ci-public-cohort4-pg6.sh' 'server/tests/live/gateway/test_owner_csv_query_export.py')"
+          test "$(git diff --no-renames --name-status HEAD^ HEAD)" = "$expected"
+          test "$(git rev-parse HEAD:scripts/ci-public-cohort4-pg6.sh)" = "d323a08112636c83eec8a3521b9c4c2bb6a43da2"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-tree -r HEAD^ | wc -l)" -eq 1291
+          test "$(git ls-tree -r HEAD | wc -l)" -eq 1294
+          for p in .github/workflows/public-cohort4-pg6.yml scripts/ci-public-cohort4-pg6.sh server/tests/live/gateway/test_owner_csv_query_export.py; do
+            test "$(git ls-tree HEAD -- "$p" | awk '{print $1}')" = 100644
+          done
+          # Immutable parent-tree proof above covers every source and dependency.
+          # Also bind the selected fixtures, migration trees and runtime inputs explicitly.
+          while read -r want path; do
+            test "$(git rev-parse "HEAD:$path")" = "$want"
+          done <<'PINS'
+          ede435d2c314a70c4811e42ac1ac3661529bd959 .github/workflows/public-integrated-cohort1.yml
+          2ddcbaa9b06843df924fbb92ec2cd0dfb7433142 .github/workflows/public-integrated-cohort2.yml
+          9e55abc5bd220f22895ed270647990d72054724f .github/workflows/public-integrated-cohort3.yml
+          a25cc6150a9aa64e7699d64fae1556f80f62189c .github/workflows/public-integrated-cohort4.yml
+          104a71cf83914169d9f401ae27a2e97dff4c9d1a deploy/docker-compose.test-deps.yml
+          152efcfa262555ef63fbb436a1f5a6bdee71d71e deploy/duckdb-extensions.lock
+          31e259e2022901f3a013a01721d1d5fca1c6fc7b deploy/install-extensions.py
+          93cbe3e287a1735bb72b4d42771aefc20f0646b2 server/datafoundation/api/app.py
+          2d60004fa189d5e749dce21fccce71f63fd2c2c3 server/datafoundation/api/export_openapi.py
+          9d42c27124f45e49438093a452e1bc18124e2ef8 server/datafoundation/api/queries.py
+          03ee20815ecafff956a1d419d702424964e0bf2b server/datafoundation/api/routes.py
+          07702fc16afdbe9ca8f4f27279803d57795023b8 server/datafoundation/audit/anchor.py
+          0c0b9cbdca4b5ec3a94e16fa592017c1126c70de server/datafoundation/audit/export_jobs.py
+          53dc29de7adde05c1c7fb9c0b49d6e2a41a4ff60 server/datafoundation/config.py
+          e045dfcfbeec07ce9197b386f3060d499ca21cbd server/datafoundation/connect/catalog_mutations.py
+          52b15114fc3dd7639776c990d2f63e58387a11fe server/datafoundation/connect/catalog_read.py
+          6aa9147a568afce1823c545f54bf390441b413f1 server/datafoundation/connect/catalog_routes.py
+          63f9d4928a6c314ff8575d1cc208ddf2672ea288 server/datafoundation/connect/egress.py
+          f00e22364921e0bb9290d99813b9ff69f08c3828 server/datafoundation/connect/file_http_source.py
+          88f28e911a23ba0a81f7a3a71ce106f8c9236939 server/datafoundation/connect/files/preflight.py
+          77bfa598e6fec1d74206017c5de3519210c93c60 server/datafoundation/connect/files/routes.py
+          66a67cefcf47d0879aa079c68cee2467c367efb6 server/datafoundation/connect/files/service.py
+          69bef5bd47347685d3220bd2186855b85526ff0a server/datafoundation/connect/files/snapshot.py
+          fa63b4c9584be3d27661023006d3f79185fe021d server/datafoundation/connect/files/task.py
+          9baba2d8cab9c6ea5139aa33b76cf5af62acbd18 server/datafoundation/connect/http/dataset_routes.py
+          c0ad0beff676a67ecb6b3363aae65c6e2d81b0fc server/datafoundation/connect/repository.py
+          060d73bba7eaa8942efe3649d83ea28143ac337f server/datafoundation/connect/service.py
+          bf5918f4b109d4ee19f92d6e2478eab40971c141 server/datafoundation/connect/source_projection.py
+          920097a1422e1b087d1ad51c64eb67eb4858a5d3 server/datafoundation/connect/source_routes.py
+          01768fc5ee3204113d7dcfead25abb43974679b8 server/datafoundation/dashboards/simple_plan.py
+          c6f5797e502e04380aae845d10674b56ce1691ea server/datafoundation/engine
+          da2cb5aa0c7546a30bf964c51523387188db3ca4 server/datafoundation/engine/async_query.py
+          6beca41127cd528ad20199ef8da6f018565bc844 server/datafoundation/engine/cache.py
+          c594a5fc434d0bc973d761f6dd65d560c3d09801 server/datafoundation/engine/factory.py
+          377cfa05ba966e879591b405f4d14ef13de5c39b server/datafoundation/engine/file_views.py
+          9c9446e570b7cbc9f338acf710ce6714944d8447 server/datafoundation/engine/query.py
+          4d96743518ed113c9e34c301232f3927325c1d4f server/datafoundation/engine/query_io.py
+          bf3b3b5067530fe35b10e7c9a91b1648e988f821 server/datafoundation/engine/resources.py
+          1cf56b804b5f2e3bcd9d9260d0580ff9d4d611f7 server/datafoundation/engine/runtime.py
+          989bcaf5b94acc10bf45916575613fcd890ab14f server/datafoundation/engine/worker.py
+          b3b09ea80890860e57b0a28458d9c32dd2dcfef2 server/datafoundation/gateway
+          239cb811ef155b22fbbb5561bc6e7e3a8d2b032a server/datafoundation/gateway/access.py
+          48f3cb79e9b8149580361ed847d2cb9f7ee210b6 server/datafoundation/gateway/assembly.py
+          661146b77ce609d763b8111add1ff284a1081559 server/datafoundation/gateway/exports
+          fe280834c4055ffaac6c804e8014dfaa3461824a server/datafoundation/gateway/exports/execution.py
+          3e0ff6aedf7f38586295529d4fc9a6e6f2f23a46 server/datafoundation/gateway/exports/files.py
+          7900d6e84224db7b74b70128785db2e490170ce9 server/datafoundation/gateway/exports/jobs.py
+          b50dc875be8218063dbca226b67aa88649865630 server/datafoundation/gateway/exports/repository.py
+          dc388248830e009251baf589a802a41d0c3577a9 server/datafoundation/gateway/exports/routes.py
+          7d2973e86d14199f418e1c1dde076ae12c93db9c server/datafoundation/gateway/exports/runtime.py
+          31cc19baa1ffcfefc2cacbd5c44b209171a11e2e server/datafoundation/gateway/file_publisher.py
+          0eee291942a3f824270e16a23318d8c60174262b server/datafoundation/gateway/registry.py
+          edd85bd064b525068cbcda30476cb95590ff24d7 server/datafoundation/gateway/rewrite.py
+          61db12a8687da9eb07e3b7a143d349a680ce0be5 server/datafoundation/gateway/service.py
+          315e7d5c558ec9ac5b8198337651c853c4d87fd9 server/datafoundation/jobs/executor.py
+          dfa72c6a697e1cc4985f2c02090d564dd1967f19 server/datafoundation/jobs/kinds.py
+          d521e5c81552291b8d3070b7f85283206f3d5d1d server/datafoundation/jobs/maintenance.py
+          7b5fa4f9316bc4970ecc0af3804ae3ee1565a67f server/datafoundation/jobs/queue.py
+          7854512bda0e64174a4df19020fe490486830d6d server/datafoundation/jobs/registry.py
+          eb24aeb2759bb4bbae709350647a137967d4239d server/datafoundation/jobs/runtime.py
+          fd0f66e2e95744b46b0efa6bb16d50ebd7fdb546 server/datafoundation/jobs/schedule.py
+          19d422544b6db5fd798b5163dd051bb30ba4ad21 server/datafoundation/operational_metrics.py
+          a6f293b666b53fc423f0ee58f3f2962cd920bc34 server/datafoundation/pipeline/lineage_read.py
+          4cded82cfa3c3f9390aafdd98e6278d423072f9c server/datafoundation/policy/decision.py
+          c52fb8401560ff548c5e3d68b790e0c2ddc9e83d server/datafoundation/policy/repository.py
+          e7aa2d3ada76ad4fa53831dd8f3e040d070b2a02 server/datafoundation/semantic/simple_compile.py
+          5fd8f6d06f5fafcfcaeaec702d92f80ddd7c362f server/datafoundation/store/db.py
+          0d5b42bb161ecf7fc9c28cbe77bde2cc621b8209 server/datafoundation/store/migrate.py
+          eafd45b0bc1a8a42a1655b95331fa694274c183d server/datafoundation/store/selfcheck.py
+          3b6d280b36f6a4325240109c48c04b599c118422 server/datafoundation/store/sql
+          853d13a97b25315501213fa5f5cd7873de7531b9 server/datafoundation/tenancy/features.py
+          b6f7796001261256d03d0fabee41e8ad096981c6 server/datafoundation/tenancy/principal.py
+          537c6ce1ea411694d9b907384ff318be73a9251a server/datafoundation/tenancy/provision.py
+          9682a92d6d7fa0ea45a3ae4b6ff1d7ba7832ed60 server/migrations
+          4dc522adcba641a2ecc3ae7f7867258094affb7e server/pyproject.toml
+          8f9d43149dc7c471e772897b6435081ac193b255 server/requirements-dev.lock
+          8715f1d6a98e44898f924381a493d9bb86cc045a server/requirements.lock
+          3491daf33bcb7a95e40188d18619396c44b94d63 server/tests/conftest.py
+          b7f3dfb69c2b6196a9be82b0124f84316384fe7c server/tests/connect/test_file_task_unit.py
+          eaf25dfafe4ddb0ee90efbf210151307be34eb60 server/tests/dashboards/test_native_category_equalities.py
+          22af6ffd0018bd487207562d204c90c61a52601e server/tests/dashboards/test_native_distribution_metrics.py
+          580197f4fddb0fca03419370098689d3463883b7 server/tests/dashboards/test_native_topn_order.py
+          551e91da924fc61b1d0c174d30954aed251a9cad server/tests/live/connect/conftest.py
+          8c3b8ae6472f4b9b315a1a7b9685ab81608bee13 server/tests/live/connect/test_catalog_mutations.py
+          12d30085fd3b2dc7b95645b78a9130579ac09bee server/tests/live/connect/test_file_ingest.py
+          f3defdbe006743130c95271d907b75b14dd917e8 server/tests/live/connect/test_file_owner_csv.py
+          29c2540143f27681447fe7c324681b40666b4e82 server/tests/live/connect/test_file_routes.py
+          c43f26bc6eab070fada555d2622511bc6f028836 server/tests/live/connect/test_xlsx_snapshot.py
+          551e91da924fc61b1d0c174d30954aed251a9cad server/tests/live/gateway/conftest.py
+          043998c27361b96ec2dae87b20deb474f70387b1 server/tests/live/gateway/test_file_query_assembly.py
+          dd7573ccbf1334907157de15de7da7664b46abc4 server/tests/live/gateway/test_owner_csv_query_export.py
+          4abfba9e6f532b1ea934d9e911f6ca925d4ba17f server/tests/live/jobs/conftest.py
+          5766e64ea0b42a1fdc37a8fce71559d688301ef3 server/tests/live/jobs/support.py
+          fb41b04ed073ae0eb08af8ee8450a48bcdd889aa server/tests/live/jobs/test_maintenance_live.py
+          4a7f6808e288ecf0cd2216d47f6bc5f0d6c5ae09 server/tests/live/jobs/test_queue_live.py
+          8362df4f3ffb6335be8b40c73fd3f64bdeb0c76d server/tests/live/store/conftest.py
+          9e41a4f127bf9065f349e605330082e980cc14b8 server/tests/live/store/test_migrate.py
+          92ea2730fda6929f4079cb6fbe995e879d9ac76d server/tests/live/store/test_operational_metrics.py
+          17f421690b0d35f54554678d47b1cc15c2316e97 server/tests/support/apptest.py
+          66be76f19755831111f383e36e531b4b8682c3a2 server/tests/support/clock.py
+          69127c3fcd69d765a09b0c3683bc5261b565dd31 server/tests/support/doc_sql.py
+          69e72d88856837b213409fa21c557b16de896caa server/tests/support/env.py
+          85e0754cd7441f80c9bb0a2a0d9124dee8be9a5b server/tests/support/metadb.py
+          23daf211bb35cdca5db26c3135f33d46af4bc4d1 server/tests/support/metadb_fixtures.py
+          bb47c415ff8df7746da84633a5b85b7309766a9d server/tests/support/tenants.py
+          55e540603a035b06548faa94b68b9f2e6e397f68 web/src/features/catalog/Dataset.tsx
+          3c4518202e8d469d6ca08be1f598058d92afb6e6 web/src/features/catalog/DatasetColumns.test.tsx
+          d5cf720640e75297a819d4f8fdb23d9cadf3823d web/src/features/notifications/Notifications.tsx
+          3c02043173c3c627d52ff0a1835f583b52681bd9 web/src/features/notifications/NotificationsUrl.test.tsx
+          PINS
+          test "$(git ls-tree -r --name-only HEAD -- server/migrations | grep -Ec '^server/migrations/[0-9]{4}_.+\.sql$')" -eq 22
+          git diff --quiet HEAD^ HEAD -- server/datafoundation server/migrations server/requirements.lock server/requirements-dev.lock deploy web
+          git rev-parse HEAD
+      - name: Set up locked Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install hash-locked public Python wheels only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -c 'import sys; assert sys.version_info[:2] == (3,12)'
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+      - name: Check the original CSV and new owner SQL fixture with the locked tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          server/.venv/bin/ruff format --check server/tests/live/connect/test_file_owner_csv.py server/tests/live/gateway/test_owner_csv_query_export.py
+          server/.venv/bin/ruff check server/tests/live/connect/test_file_owner_csv.py server/tests/live/gateway/test_owner_csv_query_export.py
+          server/.venv/bin/python -c 'import duckdb; assert duckdb.__version__ == "2.0.1"; print("DuckDB", duckdb.__version__)'
+          cd server
+          .venv/bin/mypy
+      - name: Run the six reviewed ordinary PostgreSQL nodes once
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/ci-public-cohort4-pg6.sh
+          bash scripts/ci-public-cohort4-pg6.sh
+      - name: Verify source and locks unchanged
+        if: always()
+        shell: bash
+        run: git diff --quiet HEAD --
