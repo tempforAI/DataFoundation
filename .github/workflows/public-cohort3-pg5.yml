@@ -1,0 +1,149 @@
+name: Public cohort3 five ordinary PostgreSQL cases
+'on':
+  push:
+    branches:
+      - codex/public-cohort3-pg-ordinary5
+    paths:
+      - .github/workflows/public-cohort3-pg5.yml
+      - scripts/ci-public-cohort3-pg5.sh
+permissions:
+  contents: read
+jobs:
+  five-ordinary:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-cohort3-pg-ordinary5'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out this public commit only
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check exact public cohort3 parent and only the two new CI files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-list --parents -n 1 HEAD | wc -w)" -eq 2
+          test "$(git rev-parse HEAD^)" = "e850cd126a04c3c41e02f75b9881ac693ef01a6e"
+          test "$(git rev-parse HEAD^^{tree})" = "330526270af46de1b86a06c806a20b723318eb07"
+          expected="$(printf 'A\t%s\nA\t%s' '.github/workflows/public-cohort3-pg5.yml' 'scripts/ci-public-cohort3-pg5.sh')"
+          test "$(git diff --no-renames --name-status HEAD^ HEAD)" = "$expected"
+          test "$(git rev-parse HEAD:scripts/ci-public-cohort3-pg5.sh)" = "6b86ce787b424909d91b13b4f0808cd9856e12e0"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-tree -r HEAD^ | wc -l)" -eq 1286
+          test "$(git ls-tree -r HEAD | wc -l)" -eq 1288
+          for p in .github/workflows/public-cohort3-pg5.yml scripts/ci-public-cohort3-pg5.sh; do
+            test "$(git ls-tree HEAD -- "$p" | awk '{print $1}')" = 100644
+          done
+          # Immutable parent-tree proof above covers every source and dependency.
+          # Also bind the selected fixtures, migration trees and runtime inputs explicitly.
+          while read -r want path; do
+            test "$(git rev-parse "HEAD:$path")" = "$want"
+          done <<'PINS'
+          ede435d2c314a70c4811e42ac1ac3661529bd959 .github/workflows/public-integrated-cohort1.yml
+          2ddcbaa9b06843df924fbb92ec2cd0dfb7433142 .github/workflows/public-integrated-cohort2.yml
+          9e55abc5bd220f22895ed270647990d72054724f .github/workflows/public-integrated-cohort3.yml
+          104a71cf83914169d9f401ae27a2e97dff4c9d1a deploy/docker-compose.test-deps.yml
+          152efcfa262555ef63fbb436a1f5a6bdee71d71e deploy/duckdb-extensions.lock
+          31e259e2022901f3a013a01721d1d5fca1c6fc7b deploy/install-extensions.py
+          93cbe3e287a1735bb72b4d42771aefc20f0646b2 server/datafoundation/api/app.py
+          03ee20815ecafff956a1d419d702424964e0bf2b server/datafoundation/api/routes.py
+          07702fc16afdbe9ca8f4f27279803d57795023b8 server/datafoundation/audit/anchor.py
+          53dc29de7adde05c1c7fb9c0b49d6e2a41a4ff60 server/datafoundation/config.py
+          63f9d4928a6c314ff8575d1cc208ddf2672ea288 server/datafoundation/connect/egress.py
+          f00e22364921e0bb9290d99813b9ff69f08c3828 server/datafoundation/connect/file_http_source.py
+          88f28e911a23ba0a81f7a3a71ce106f8c9236939 server/datafoundation/connect/files/preflight.py
+          77bfa598e6fec1d74206017c5de3519210c93c60 server/datafoundation/connect/files/routes.py
+          66a67cefcf47d0879aa079c68cee2467c367efb6 server/datafoundation/connect/files/service.py
+          69bef5bd47347685d3220bd2186855b85526ff0a server/datafoundation/connect/files/snapshot.py
+          fa63b4c9584be3d27661023006d3f79185fe021d server/datafoundation/connect/files/task.py
+          c0ad0beff676a67ecb6b3363aae65c6e2d81b0fc server/datafoundation/connect/repository.py
+          060d73bba7eaa8942efe3649d83ea28143ac337f server/datafoundation/connect/service.py
+          bf5918f4b109d4ee19f92d6e2478eab40971c141 server/datafoundation/connect/source_projection.py
+          920097a1422e1b087d1ad51c64eb67eb4858a5d3 server/datafoundation/connect/source_routes.py
+          c594a5fc434d0bc973d761f6dd65d560c3d09801 server/datafoundation/engine/factory.py
+          bf3b3b5067530fe35b10e7c9a91b1648e988f821 server/datafoundation/engine/resources.py
+          989bcaf5b94acc10bf45916575613fcd890ab14f server/datafoundation/engine/worker.py
+          315e7d5c558ec9ac5b8198337651c853c4d87fd9 server/datafoundation/jobs/executor.py
+          dfa72c6a697e1cc4985f2c02090d564dd1967f19 server/datafoundation/jobs/kinds.py
+          d521e5c81552291b8d3070b7f85283206f3d5d1d server/datafoundation/jobs/maintenance.py
+          7b5fa4f9316bc4970ecc0af3804ae3ee1565a67f server/datafoundation/jobs/queue.py
+          7854512bda0e64174a4df19020fe490486830d6d server/datafoundation/jobs/registry.py
+          eb24aeb2759bb4bbae709350647a137967d4239d server/datafoundation/jobs/runtime.py
+          fd0f66e2e95744b46b0efa6bb16d50ebd7fdb546 server/datafoundation/jobs/schedule.py
+          19d422544b6db5fd798b5163dd051bb30ba4ad21 server/datafoundation/operational_metrics.py
+          a6f293b666b53fc423f0ee58f3f2962cd920bc34 server/datafoundation/pipeline/lineage_read.py
+          4cded82cfa3c3f9390aafdd98e6278d423072f9c server/datafoundation/policy/decision.py
+          c52fb8401560ff548c5e3d68b790e0c2ddc9e83d server/datafoundation/policy/repository.py
+          752cf4b55d84c4400b1352bfc20238b95c66c919 server/datafoundation/semantic/simple_compile.py
+          5fd8f6d06f5fafcfcaeaec702d92f80ddd7c362f server/datafoundation/store/db.py
+          0d5b42bb161ecf7fc9c28cbe77bde2cc621b8209 server/datafoundation/store/migrate.py
+          eafd45b0bc1a8a42a1655b95331fa694274c183d server/datafoundation/store/selfcheck.py
+          3b6d280b36f6a4325240109c48c04b599c118422 server/datafoundation/store/sql
+          b6f7796001261256d03d0fabee41e8ad096981c6 server/datafoundation/tenancy/principal.py
+          537c6ce1ea411694d9b907384ff318be73a9251a server/datafoundation/tenancy/provision.py
+          9682a92d6d7fa0ea45a3ae4b6ff1d7ba7832ed60 server/migrations
+          4dc522adcba641a2ecc3ae7f7867258094affb7e server/pyproject.toml
+          8f9d43149dc7c471e772897b6435081ac193b255 server/requirements-dev.lock
+          8715f1d6a98e44898f924381a493d9bb86cc045a server/requirements.lock
+          3491daf33bcb7a95e40188d18619396c44b94d63 server/tests/conftest.py
+          b7f3dfb69c2b6196a9be82b0124f84316384fe7c server/tests/connect/test_file_task_unit.py
+          22af6ffd0018bd487207562d204c90c61a52601e server/tests/dashboards/test_native_distribution_metrics.py
+          551e91da924fc61b1d0c174d30954aed251a9cad server/tests/live/connect/conftest.py
+          12d30085fd3b2dc7b95645b78a9130579ac09bee server/tests/live/connect/test_file_ingest.py
+          f3defdbe006743130c95271d907b75b14dd917e8 server/tests/live/connect/test_file_owner_csv.py
+          29c2540143f27681447fe7c324681b40666b4e82 server/tests/live/connect/test_file_routes.py
+          c43f26bc6eab070fada555d2622511bc6f028836 server/tests/live/connect/test_xlsx_snapshot.py
+          4abfba9e6f532b1ea934d9e911f6ca925d4ba17f server/tests/live/jobs/conftest.py
+          5766e64ea0b42a1fdc37a8fce71559d688301ef3 server/tests/live/jobs/support.py
+          fb41b04ed073ae0eb08af8ee8450a48bcdd889aa server/tests/live/jobs/test_maintenance_live.py
+          4a7f6808e288ecf0cd2216d47f6bc5f0d6c5ae09 server/tests/live/jobs/test_queue_live.py
+          8362df4f3ffb6335be8b40c73fd3f64bdeb0c76d server/tests/live/store/conftest.py
+          9e41a4f127bf9065f349e605330082e980cc14b8 server/tests/live/store/test_migrate.py
+          92ea2730fda6929f4079cb6fbe995e879d9ac76d server/tests/live/store/test_operational_metrics.py
+          17f421690b0d35f54554678d47b1cc15c2316e97 server/tests/support/apptest.py
+          66be76f19755831111f383e36e531b4b8682c3a2 server/tests/support/clock.py
+          69127c3fcd69d765a09b0c3683bc5261b565dd31 server/tests/support/doc_sql.py
+          69e72d88856837b213409fa21c557b16de896caa server/tests/support/env.py
+          85e0754cd7441f80c9bb0a2a0d9124dee8be9a5b server/tests/support/metadb.py
+          23daf211bb35cdca5db26c3135f33d46af4bc4d1 server/tests/support/metadb_fixtures.py
+          bb47c415ff8df7746da84633a5b85b7309766a9d server/tests/support/tenants.py
+          PINS
+          test "$(git ls-tree -r --name-only HEAD -- server/migrations | grep -Ec '^server/migrations/[0-9]{4}_.+\.sql$')" -eq 22
+          git diff --quiet HEAD^ HEAD -- server deploy web
+          git rev-parse HEAD
+      - name: Set up locked Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install hash-locked public Python wheels only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -c 'import sys; assert sys.version_info[:2] == (3,12)'
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+      - name: Check the unchanged ordinary CSV fixture with the locked tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          server/.venv/bin/ruff format --check server/tests/live/connect/test_file_owner_csv.py
+          server/.venv/bin/ruff check server/tests/live/connect/test_file_owner_csv.py
+          server/.venv/bin/python -c 'import duckdb; assert duckdb.__version__ == "2.0.1"; print("DuckDB", duckdb.__version__)'
+          cd server
+          .venv/bin/mypy
+      - name: Run the five original ordinary PostgreSQL nodes once
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/ci-public-cohort3-pg5.sh
+          bash scripts/ci-public-cohort3-pg5.sh
+      - name: Verify source and locks unchanged
+        if: always()
+        shell: bash
+        run: git diff --quiet HEAD --
