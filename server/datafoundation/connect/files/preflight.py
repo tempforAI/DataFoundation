@@ -256,6 +256,8 @@ class Inference:
     timestamp: bool = True
     forced_string: bool = False
     seen: bool = False
+    max_integral_digits: int = 0
+    max_scale: int = 0
 
     def observe(self, value: str) -> None:
         if value == "":
@@ -263,8 +265,13 @@ class Inference:
         self.seen = True
         self.forced_string |= bool(_IDENT.fullmatch(value))
         integer = bool(_INTEGER.fullmatch(value))
+        decimal = integer or bool(_DECIMAL.fullmatch(value))
         self.integer &= integer
-        self.decimal &= integer or bool(_DECIMAL.fullmatch(value))
+        self.decimal &= decimal
+        if decimal:
+            integral, _, fraction = value.removeprefix("-").partition(".")
+            self.max_integral_digits = max(self.max_integral_digits, len(integral.lstrip("0")))
+            self.max_scale = max(self.max_scale, len(fraction))
         try:
             self.floating &= Decimal(value).is_finite()
         except InvalidOperation:

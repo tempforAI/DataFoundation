@@ -6,6 +6,7 @@ import zipfile
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -18,7 +19,7 @@ from datafoundation.clock import SYSTEM_CLOCK
 from datafoundation.connect.files import task
 from datafoundation.connect.files.preflight import FileFailure
 from datafoundation.connect.files.service import UploadOptions
-from datafoundation.engine.factory import SnapshotSpec
+from datafoundation.engine.factory import SnapshotSpec, open_locked_snapshot
 from datafoundation.jobs.errors import JobFailed, JobNotNeeded, LeaseLost
 from datafoundation.jobs.queue import Job
 from datafoundation.jobs.registry import JobContext, Registry
@@ -236,6 +237,49 @@ async def test_land_recorded_metadata_and_real_parquet(root: Path, policy: None)
     dest = root / "files" / str(TENANT) / str(SOURCE) / str(VERSION) / "selected.parquet"
     assert dest.read_bytes()[:4] == b"PAR1"
     assert any("INSERT INTO df.dataset_columns" in sql for sql, _ in tx.calls)
+
+
+@pytest.mark.req("06:C-30")
+@pytest.mark.asyncio
+async def test_land_observed_decimal_precision_and_metadata(root: Path, policy: None) -> None:
+    data = b"code,amount\n001,1234\n002,1.250\n003,-0.005\n"
+    raw = root / "incoming" / str(TENANT) / f"{VERSION}.upload"
+    raw.write_bytes(data)
+    digest = hashlib.sha256(data).hexdigest()
+
+    info = task._preview(
+        root, root / "extensions", TENANT, VERSION, uuid4(), len(data), digest, UploadOptions()
+    )
+    assert info[3][0]["columns"] == [
+        {"name": "code", "type": "string"},
+        {"name": "amount", "type": "decimal"},
+    ]
+
+    tx = RecordingTx()
+    assert tx.row is not None
+    tx.row.update(status="ready", size_bytes=len(data), sha256=digest)
+    assert await handler(root)(ctx(tx, "land")) == {"dataset_count": 1, "row_count": 3}
+
+    dest = root / "files" / str(TENANT) / str(SOURCE) / str(VERSION) / "selected.parquet"
+    con = open_locked_snapshot(SnapshotSpec(root, root / "extensions", TENANT))
+    try:
+        rows = con.execute(
+            "SELECT code,amount,typeof(amount) FROM read_parquet(?) ORDER BY code", [str(dest)]
+        ).fetchall()
+    finally:
+        con.close()
+    assert rows == [
+        ("001", Decimal("1234.000"), "DECIMAL(7,3)"),
+        ("002", Decimal("1.250"), "DECIMAL(7,3)"),
+        ("003", Decimal("-0.005"), "DECIMAL(7,3)"),
+    ]
+    registered = [
+        (args[0], *args[2:]) for sql, args in tx.calls if "INSERT INTO df.dataset_columns" in sql
+    ]
+    assert registered == [
+        (TENANT, 1, "code", "string", "VARCHAR"),
+        (TENANT, 2, "amount", "decimal(7,3)", "DECIMAL(7,3)"),
+    ]
 
 
 @pytest.mark.security

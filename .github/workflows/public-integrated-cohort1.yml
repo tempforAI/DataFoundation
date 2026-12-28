@@ -1,0 +1,352 @@
+name: Public DataFoundation integrated cohort 1 ordinary checks
+'on':
+  push:
+    branches:
+      - codex/public-integrated-cohort1-3e2870e
+    paths:
+      - .github/workflows/public-integrated-cohort1.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  PYTHONDONTWRITEBYTECODE: '1'
+  COHORT_BASE: '3e2870e4569312579b2dabb0accdfb55a3a0dd29'
+  COHORT_BASE_TREE: 'd8c3b6c6fe5a1e1eb353d21a39f81ea88fa2e3cf'
+  COHORT_WORKFLOW: '.github/workflows/public-integrated-cohort1.yml'
+  COHORT_SOURCES: |
+    88f28e911a23ba0a81f7a3a71ce106f8c9236939 server/datafoundation/connect/files/preflight.py
+    69bef5bd47347685d3220bd2186855b85526ff0a server/datafoundation/connect/files/snapshot.py
+    ee0812d3c52e6d6b62349d39b13fc28a2b5b029b server/datafoundation/connect/files/task.py
+    4f3e2ecb63a13a020863b720ecb24c0e9ad73c88 server/datafoundation/semantic/simple_document.py
+    507d1425407e1f8efea9af756766a9e697e32083 server/tests/connect/test_file_task_unit.py
+    49fa3d428bd85fd765bf9bcf25d53e022878ecbf server/tests/dashboards/test_native_filter_binding.py
+    5ff77ddb11421508ac57abe83802e7af1db574ae server/tests/semantic/test_metric_display_metadata.py
+    465712f77a25eaf719d6f8d528bfc7044bd098e7 web/src/features/actions/ActionRuns.tsx
+    54cdf64ac56984534e339930d662ad86920609ac web/src/features/actions/ActionRunsBusinessTime.test.tsx
+    7508ce6689eb8c7bcda4995a23d3b0920e2bdc37 web/src/features/audit/Audit.tsx
+    de14b5748b2aac87cfca2d628e4579bb24c7a1ed web/src/features/audit/AuditBusinessTime.test.tsx
+    c464bc031679d90d566274a9179a2fd6bae66db9 web/src/features/audit/auditTime.ts
+    5e62d0ead4bdb13d5610d7c7fac84bab530700a3 web/src/features/catalog/Catalog.test.tsx
+    b97a459836339a26d4bea7903299b54dd141a266 web/src/features/catalog/Catalog.tsx
+    7c6adc4028af554efa604332e0ef0eb2bc8b6824 web/src/features/sql/Console.tsx
+    872e2e4c25cb2052f38e3569bc09deddbd5d57c8 web/src/features/sql/ResultValue.test.tsx
+    c0da26cabb8d9998404cd31574c5d088a7691f30 web/src/features/sql/ResultValue.tsx
+    b7eac46e69ba041b4d0806347c8edd250ac3b7c4 web/src/features/tasks/ElapsedJob.tsx
+    3a86b4dfc2af75e245a06a6a5b5d56c0cf5cee70 web/src/features/tasks/TaskElapsed.test.tsx
+    fe76483eb27839b0a6dec0ccbd937693e1dcc0cd web/src/features/tasks/Tasks.tsx
+    5777277316decd2d2ccab5cd9186bd02a4dfbf9f web/src/features/tasks/TaskTracking.test.tsx
+    a2c71affc6df1ff6484dd4dcecd0abf3d6092c38 web/src/features/tasks/useTrackedJob.ts
+    8365c017dc0009a129f61bb11854f878a52cac57 web/src/shared/businessDateTime.ts
+  COHORT_FIXED: |
+    c594a5fc434d0bc973d761f6dd65d560c3d09801 server/datafoundation/engine/factory.py
+    4dc522adcba641a2ecc3ae7f7867258094affb7e server/pyproject.toml
+    8f9d43149dc7c471e772897b6435081ac193b255 server/requirements-dev.lock
+    8715f1d6a98e44898f924381a493d9bb86cc045a server/requirements.lock
+    acdb96605d5134c5f1bd9fd199212d002ba8504e server/tests/bridge/test_semantic_inputs.py
+    3491daf33bcb7a95e40188d18619396c44b94d63 server/tests/conftest.py
+    b95274b0789570b300088f85bf1f733493052b81 server/tests/engine/test_cache_query.py
+    2fe69ec31e21658604fd13cfe34a02a900df0b0f server/tests/engine/test_runtime.py
+    5aca46761354b453c4f1bbe8e223021a72d316ad server/tests/openapi/test_simple_metric_template.py
+    1f4695dc8c53a93eac95ce0477bfb2fcfb1cfbb5 server/tests/semantic/test_simple_compile.py
+    c9e64bc8e363b62e9028611843fba5963e278c44 server/tests/semantic/test_simple_document.py
+    0f653ffe0b91994b6090f4a6482cf3ad01eeb583 web/package-lock.json
+    8c5f0f840f91eac285d5eb8f7c3662f410354b74 web/package.json
+    82ba5441f056ef18ea227c740737714feb1da9b0 web/src/api/client.ts
+    433845de83b1df125831e5d007d36f8997a9d8ba web/src/features/catalog/DatasetLineage.test.tsx
+    f65788401c6fd53e1dc2582040c35542e11adb02 web/src/features/masterSync/MasterSync.test.tsx
+    f79a4fba4aea0f76016fc11c5e1689cb61e9c99e web/src/features/sources/SourceObjects.test.tsx
+    4f64ac225388a5c121c4fdd46d7d91423210e67a web/src/features/sql/Console.test.tsx
+    d24cea4e37d9e3be7da6e3bff68bc5bdfd949e9a web/src/features/sql/model.ts
+    d638480375065d828dd7acc9b604b4d0071f19cb web/src/features/tasks/Tasks.test.tsx
+    5db2cd753ebadf2f344e460fd222e1063d1d054e web/src/shared/format.test.tsx
+    115bdbf7025dd349d2ab47d56b8aa3305d89e9d1 web/src/shared/format.tsx
+    03a666686cb0335b8311edf1b53503b9c5c3dafa web/vite.config.ts
+jobs:
+  python-cohort:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-integrated-cohort1-3e2870e'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out only this public cohort commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify identical public cohort source and exact inputs
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$COHORT_BASE"
+          test "$(git rev-parse "$COHORT_BASE^{tree}")" = "$COHORT_BASE_TREE"
+          expected="$( { printf '%s\n' "$COHORT_WORKFLOW"; printf '%s\n' "$COHORT_SOURCES" | awk 'NF == 2 { print $2 }'; } | LC_ALL=C sort)"
+          test "$(git diff --name-only --no-renames "$COHORT_BASE" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git ls-tree -r --name-only "$COHORT_BASE" | wc -l)" -eq 1264
+          test "$(git ls-tree -r --name-only HEAD | wc -l)" -eq 1278
+          test "$(git ls-tree -r --name-only HEAD -- .github/workflows)" = "$COHORT_WORKFLOW"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$COHORT_SOURCES"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$COHORT_FIXED"
+          git diff --quiet HEAD --
+          printf 'Verified public cohort commit %s (23 reviewed source/test paths, one workflow, tracked 1278)\n' "$GITHUB_SHA"
+      - name: Set up the repository-supported Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install hash-locked public Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python --version
+          python -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+      - name: Original Ruff format check
+        run: server/.venv/bin/ruff format --check server scripts
+      - name: Original Ruff lint check
+        run: server/.venv/bin/ruff check server scripts
+      - name: Original configured mypy check
+        working-directory: server
+        run: .venv/bin/mypy
+      - name: Run fourteen deduplicated reviewed ordinary Python nodes
+        working-directory: server
+        env:
+          DF_TEST_GATE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv/bin/python -c 'import duckdb; assert duckdb.__version__ == "2.0.1"; print("DuckDB", duckdb.__version__)'
+          .venv/bin/python -m pytest -q -x -p no:cacheprovider --junitxml="$RUNNER_TEMP/cohort-python.xml" \
+            tests/semantic/test_metric_display_metadata.py \
+            tests/semantic/test_simple_document.py::test_deterministic_semantic_binding_and_fingerprint \
+            tests/semantic/test_simple_compile.py::test_real_gateway_compiles_direct_metric \
+            tests/connect/test_file_task_unit.py::test_land_recorded_metadata_and_real_parquet \
+            tests/connect/test_file_task_unit.py::test_land_observed_decimal_precision_and_metadata \
+            tests/dashboards/test_native_filter_binding.py::test_only_opted_in_card_uses_native_date_filter \
+            tests/engine/test_runtime.py::test_server_settings_activate_real_snapshot \
+            tests/engine/test_cache_query.py::test_streaming_result_is_bounded_with_exact_truncation \
+            tests/openapi/test_simple_metric_template.py::test_exact_typed_dates_and_inclusive_contract \
+            tests/bridge/test_semantic_inputs.py::test_exact_supported_query_has_exclusive_end_and_no_execution
+          .venv/bin/python - "$RUNNER_TEMP/cohort-python.xml" <<'PY'
+          import sys
+          from collections import Counter
+          from xml.etree import ElementTree as ET
+          expected = Counter([
+              *[("tests.semantic.test_metric_display_metadata", f"test_metric_display_metadata_round_trip[{kind}]")
+                for kind in ("number", "percent", "currency", "duration")],
+              ("tests.semantic.test_metric_display_metadata", "test_default_display_metadata_preserves_legacy_bytes"),
+              ("tests.semantic.test_simple_document", "test_deterministic_semantic_binding_and_fingerprint"),
+              ("tests.semantic.test_simple_compile", "test_real_gateway_compiles_direct_metric"),
+              ("tests.connect.test_file_task_unit", "test_land_recorded_metadata_and_real_parquet"),
+              ("tests.connect.test_file_task_unit", "test_land_observed_decimal_precision_and_metadata"),
+              ("tests.dashboards.test_native_filter_binding", "test_only_opted_in_card_uses_native_date_filter"),
+              ("tests.engine.test_runtime", "test_server_settings_activate_real_snapshot"),
+              ("tests.engine.test_cache_query", "test_streaming_result_is_bounded_with_exact_truncation"),
+              ("tests.openapi.test_simple_metric_template", "test_exact_typed_dates_and_inclusive_contract"),
+              ("tests.bridge.test_semantic_inputs", "test_exact_supported_query_has_exclusive_end_and_no_execution"),
+          ])
+          root = ET.parse(sys.argv[1]).getroot()
+          cases = root.findall(".//testcase")
+          assert len(cases) == 14
+          assert Counter((case.attrib["classname"], case.attrib["name"]) for case in cases) == expected
+          assert all(len(list(case)) == 0 for case in cases), "Failure, error, skip or unexpected metadata"
+          suites = root.findall(".//testsuite")
+          assert len(suites) == 1
+          assert int(suites[0].attrib["tests"]) == 14
+          assert all(int(suites[0].attrib[field]) == 0 for field in ("failures", "errors", "skipped"))
+          print("Cohort Python selected ordinary: 14 passed, 0 failure/error/skip; full suite not run.")
+          PY
+      - name: Verify tracked source and lock files did not change
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
+  web-cohort:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-integrated-cohort1-3e2870e'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out only this public cohort commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify identical public cohort source and exact inputs
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$COHORT_BASE"
+          test "$(git rev-parse "$COHORT_BASE^{tree}")" = "$COHORT_BASE_TREE"
+          expected="$( { printf '%s\n' "$COHORT_WORKFLOW"; printf '%s\n' "$COHORT_SOURCES" | awk 'NF == 2 { print $2 }'; } | LC_ALL=C sort)"
+          test "$(git diff --name-only --no-renames "$COHORT_BASE" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git ls-tree -r --name-only "$COHORT_BASE" | wc -l)" -eq 1264
+          test "$(git ls-tree -r --name-only HEAD | wc -l)" -eq 1278
+          test "$(git ls-tree -r --name-only HEAD -- .github/workflows)" = "$COHORT_WORKFLOW"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$COHORT_SOURCES"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$COHORT_FIXED"
+          git diff --quiet HEAD --
+          printf 'Verified public cohort commit %s (23 reviewed source/test paths, one workflow, tracked 1278)\n' "$GITHUB_SHA"
+      - name: Set up pinned Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install locked public Web dependencies
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          npm ci --no-audit --no-fund
+      - name: Typecheck Web
+        working-directory: web
+        run: npm run typecheck
+      - name: ESLint and static architecture check
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/eslint . --max-warnings 0
+          npm run arch-check
+      - name: Production build (no deployment)
+        working-directory: web
+        run: npm run build
+      - name: Run only reviewed ordinary Web tests
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test -- src/features/tasks/TaskElapsed.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/elapsed.json"
+          npm test -- src/features/tasks/TaskTracking.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/tracking.json"
+          npm test -- src/features/tasks/Tasks.test.tsx --testNamePattern '^\s*uses own jobs and only actual cancelable task then reports confirmed cancellation\s*$' --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/existing-task.json"
+          npm test -- src/features/actions/ActionRunsBusinessTime.test.tsx src/features/audit/AuditBusinessTime.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/business-time.json"
+          npm test -- src/features/catalog/Catalog.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/catalog-metadata.json"
+          npm test -- src/shared/format.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/format.json"
+          npm test -- \
+            src/features/masterSync/MasterSync.test.tsx \
+            src/features/catalog/DatasetLineage.test.tsx \
+            src/features/sources/SourceObjects.test.tsx \
+            --testNamePattern '^\s*(list has actual route and deployment guard, not fabricated mappings|loads the real encoded route only when opened, shows only returned visible nodes and hidden count|registers the actual discovered object at the displayed source version only after explicit submit)\s*$' \
+            --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/existing-web.json"
+          npm test -- src/features/sql/ResultValue.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/result-values.json"
+          npm test -- src/features/sql/Console.test.tsx --testNamePattern 'uses generated query shape, real UUID and server permission summary without guessing total\s*$' --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/existing-console.json"
+          node --input-type=commonjs - "$RUNNER_TEMP/elapsed.json" "$RUNNER_TEMP/tracking.json" "$RUNNER_TEMP/existing-task.json" "$RUNNER_TEMP/business-time.json" "$RUNNER_TEMP/catalog-metadata.json" "$RUNNER_TEMP/format.json" "$RUNNER_TEMP/existing-web.json" "$RUNNER_TEMP/result-values.json" "$RUNNER_TEMP/existing-console.json" <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const specs = [
+            [
+              ['src/features/tasks/TaskElapsed.test.tsx', [
+                'shows real elapsed running time and switches to the returned progress or terminal status',
+                'pauses only the elapsed timer while hidden and releases it on unmount',
+                'does not invent an elapsed duration before an available real start time',
+              ], 0],
+            ], [
+              ['src/features/tasks/TaskTracking.test.tsx', [
+                'tracks the opened job until its returned terminal status and progress are shown',
+                'pauses the open tracker while hidden and backs off at thirty seconds and five minutes',
+                'allows only one pending read and releases the active request on hide or unmount',
+              ], 0],
+            ], [
+              ['src/features/tasks/Tasks.test.tsx', ['uses own jobs and only actual cancelable task then reports confirmed cancellation'], 1],
+            ], [
+              ['src/features/actions/ActionRunsBusinessTime.test.tsx', [
+                'keeps optional Shanghai start and the selected action through pagination',
+                'sends an optional end without inventing a start',
+                'keeps a two-sided winter-to-summer interval and clears both bounds',
+              ], 0],
+              ['src/features/audit/AuditBusinessTime.test.tsx', [
+                'keeps the last 24 actual hours across a tenant clock change',
+                'uses the offset on the selected winter and summer dates',
+                'applies Shanghai wall time to the access audit GET',
+                'applies Shanghai wall time to the operations audit GET',
+              ], 0],
+            ], [
+              ['src/features/catalog/Catalog.test.tsx', ['shows returned catalog descriptions freshness and drift on the same paged GET'], 0],
+            ], [
+              ['src/shared/format.test.tsx', ['uses the supplied business timezone, not browser timezone'], 0],
+            ], [
+              ['src/features/masterSync/MasterSync.test.tsx', ['list has actual route and deployment guard, not fabricated mappings'], 15],
+              ['src/features/catalog/DatasetLineage.test.tsx', ['loads the real encoded route only when opened, shows only returned visible nodes and hidden count'], 2],
+              ['src/features/sources/SourceObjects.test.tsx', ['registers the actual discovered object at the displayed source version only after explicit submit'], 1],
+            ], [
+              ['src/features/sql/ResultValue.test.tsx', [
+                'displays returned zoned instants in business time and keeps dates and local timestamps unchanged',
+                'labels only real float wire sentinels and preserves ordinary and masked strings',
+                'keeps exact numeric strings and distinguishes the returned null from an empty string',
+              ], 0],
+            ], [
+              ['src/features/sql/Console.test.tsx', ['uses generated query shape, real UUID and server permission summary without guessing total'], 2],
+            ],
+          ];
+          const reports = process.argv.slice(2);
+          assert.equal(reports.length, specs.length);
+          const evidence = [];
+          const seen = new Set();
+          let passed = 0, notSelected = 0, original = 0;
+          for (const [i, filename] of reports.entries()) {
+            const r = JSON.parse(fs.readFileSync(filename, 'utf8'));
+            const expected = specs[i];
+            const wantPassed = expected.reduce((sum, [, titles]) => sum + titles.length, 0);
+            const wantPending = expected.reduce((sum, [, , pending]) => sum + pending, 0);
+            assert.equal(r.numTotalTests, wantPassed + wantPending);
+            assert.equal(r.numPassedTests, wantPassed);
+            assert.equal(r.numFailedTests, 0);
+            assert.equal(r.numPendingTests, wantPending);
+            assert.equal(r.numTodoTests ?? 0, 0);
+            assert.equal(r.testResults.length, expected.length);
+            const remaining = new Map(expected.map(([name, titles, pending]) => [name, { titles, pending }]));
+            for (const f of r.testResults) {
+              const name = path.relative(process.cwd(), f.name);
+              const wanted = remaining.get(name);
+              assert.ok(wanted, 'Unexpected or duplicate report file');
+              assert.ok(!seen.has(name), 'Duplicate file across reports');
+              seen.add(name);
+              remaining.delete(name);
+              const ok = f.assertionResults.filter(t => t.status === 'passed').map(t => t.title);
+              const excluded = f.assertionResults.filter(t => t.status !== 'passed');
+              assert.deepEqual(ok.slice().sort(), wanted.titles.slice().sort());
+              assert.equal(excluded.length, wanted.pending);
+              assert.ok(excluded.every(t => t.status === 'pending' || t.status === 'skipped'));
+              assert.equal(f.assertionResults.length, wanted.titles.length + wanted.pending);
+              evidence.push({ file: name, passed: ok, notSelected: excluded.map(t => t.title) });
+            }
+            assert.equal(remaining.size, 0);
+            passed += r.numPassedTests;
+            notSelected += r.numPendingTests;
+            original += r.numTotalTests;
+          }
+          assert.equal(seen.size, 12);
+          assert.equal(passed, 23);
+          assert.equal(notSelected, 21);
+          assert.equal(original, 44);
+          console.log(JSON.stringify({ selectedPassed: passed, selectedFailed: 0, selectedSkipped: 0,
+            originalCasesInReviewedFiles: original, notSelected, files: evidence }, null, 2));
+          NODE
+      - name: Verify tracked source and lock files did not change
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --

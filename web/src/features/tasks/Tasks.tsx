@@ -11,6 +11,8 @@ import { businessTime } from '../../shared/format';
 import { safeDownloadPath } from '../sql/model';
 import { KIND,STATUS,WORK_CHANGED,safeWorkLink,validId,workQuery } from './workModel';
 import type { Job,Jobs } from './workModel';
+import { useTrackedJob } from './useTrackedJob';
+import { ElapsedJob } from './ElapsedJob';
 
 type ExportResponse=components['schemas']['ExportResponse'];
 type LinkResponse=components['schemas']['LinkResponse'];
@@ -20,13 +22,14 @@ function ExportDownload({id}:{id:string}):ReactElement {
  return <Card size="small" title="本人导出结果">{info.error!==null&&<RequestError error={info.error} retry={info.retry}/>} {err!==null&&<RequestError error={err}/>}{info.data&&<Space wrap><Typography.Text>{info.data.status}{info.data.row_count!==null?` · ${info.data.row_count} 行`:''}</Typography.Text>{info.data.truncated&&<Tag color="orange">截断</Tag>}{info.data.error&&<Typography.Text type="danger">{info.data.error.message}</Typography.Text>}{info.data.file_available&&<Button type="primary" disabled={busy} onClick={()=>{void download();}}>一次性下载</Button>}</Space>}<Button type="link" onClick={info.retry}>刷新导出状态</Button></Card>;
 }
 function TaskDetail({id,changed}:{id:string;changed:()=>void}):ReactElement {
- const {me}=useSession();const detail=useRequest<Job>('/jobs/'+encodeURIComponent(id));const [busy,setBusy]=useState(false);const [error,setError]=useState<unknown>(null);const [latest,setLatest]=useState<Job|null>(null);const job=latest??detail.data;
+ const {me}=useSession();const detail=useTrackedJob(id);const [busy,setBusy]=useState(false);const [error,setError]=useState<unknown>(null);const [latest,setLatest]=useState<Job|null>(null);const job=latest??detail.data;
  async function cancel():Promise<void>{if(!job?.cancelable||busy)return;setBusy(true);setError(null);try{const current=await request<Job>('POST','/jobs/'+encodeURIComponent(job.id)+'/cancel');setLatest(current);changed();detail.retry();window.dispatchEvent(new Event(WORK_CHANGED));}catch(err){setError(err);detail.retry();}finally{setBusy(false);}}
  if(!job)return detail.error!==null?<RequestError error={detail.error} retry={detail.retry}/>:<Loading busy={detail.busy}>正在读取任务</Loading>;
  const link=safeWorkLink(job.result_link);
  return <Space direction="vertical" style={{width:'100%'}}>{detail.error!==null&&<RequestError error={detail.error} retry={detail.retry}/>} {error!==null&&<RequestError error={error}/>}
  <Descriptions title={job.kind_label} column={1} items={[{key:'id',label:'任务编号',children:job.id},{key:'status',label:'状态',children:<Tag>{STATUS[job.status]}</Tag>},{key:'target',label:'对象',children:job.target.id?`${job.target.type}:${job.target.id}`:'—'},{key:'attempts',label:'尝试',children:`${job.attempts} / ${job.max_attempts}`},{key:'run',label:'预计运行',children:businessTime(job.run_at,me.timezone,true)},{key:'start',label:'开始',children:job.started_at?businessTime(job.started_at,me.timezone,true):'—'},{key:'finish',label:'结束',children:job.finished_at?businessTime(job.finished_at,me.timezone,true):'—'}]}/>
  {job.progress&&<Space direction="vertical"><Typography.Text>{job.progress.done} / {job.progress.total} {job.progress.unit}</Typography.Text><Progress percent={Math.floor(job.progress.done/job.progress.total*100)}/></Space>}
+ {!job.progress&&job.status==='running'&&<ElapsedJob key={job.started_at??''} startedAt={job.started_at}/> }
  {job.last_error&&<Alert type={job.status==='failed'?'error':'info'} message={job.last_error}/>}{link&&<Link to={link}>查看目标对象</Link>}{job.export_id&&validId(job.export_id)&&<ExportDownload id={job.export_id}/>}
  <Space><Button onClick={()=>{setLatest(null);detail.retry();}}>刷新真实状态</Button>{job.cancelable&&<Popconfirm title="取消该任务？已发生的外部操作不会撤回。" okText="确认取消" cancelText="返回" onConfirm={()=>{void cancel();}}><Button danger disabled={busy}>取消任务</Button></Popconfirm>}</Space>
  </Space>;

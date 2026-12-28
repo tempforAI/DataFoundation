@@ -38,6 +38,8 @@ _NUMERIC = re.compile(
 )
 Name = Annotated[str, Field(min_length=1, max_length=30)]
 Synonyms = Annotated[list[Annotated[str, Field(min_length=1, max_length=50)]], Field(max_length=20)]
+MetricTag = Annotated[str, Field(min_length=1, max_length=20)]
+MetricTags = Annotated[list[MetricTag], Field(max_length=10)]
 
 
 class DocInvalid(ValueError):
@@ -96,6 +98,17 @@ class Grain(_Shape):
     grain: Literal["day", "week", "month", "quarter", "year"] = "month"
 
 
+class NumericDisplayFormat(_Shape):
+    type: Literal["number", "percent", "duration"]
+    decimals: Annotated[int, Field(ge=0, le=6)]
+
+
+class CurrencyDisplayFormat(_Shape):
+    type: Literal["currency"]
+    decimals: Annotated[int, Field(ge=0, le=6)]
+    currency: Literal["CNY"]
+
+
 class Metric(_Shape):
     key: str
     name: Name
@@ -103,6 +116,16 @@ class Metric(_Shape):
     description: Annotated[str, Field(min_length=10, max_length=1000)]
     owner: None = None
     unit: Annotated[str, Field(max_length=10)] = ""
+    # Keep legacy canonical documents byte-identical when display metadata is at its default.
+    format: NumericDisplayFormat | CurrencyDisplayFormat = Field(
+        default_factory=lambda: NumericDisplayFormat(type="number", decimals=2),
+        discriminator="type",
+        exclude_if=lambda value: value.type == "number" and value.decimals == 2,
+    )
+    tags: MetricTags = Field(default_factory=list, exclude_if=lambda value: not value)
+    desired_direction: Literal["higher_is_better", "lower_is_better", "neutral"] = Field(
+        default="neutral", exclude_if=lambda value: value == "neutral"
+    )
     type: Literal["simple"]
     type_params: SimpleParams
     default_time: Grain = Field(default_factory=Grain)
