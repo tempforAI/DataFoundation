@@ -1,0 +1,127 @@
+name: Public cohort2 ordinary CSV owner lifecycle
+'on':
+  push:
+    branches:
+      - codex/public-cohort2-file-owner-csv-v2
+    paths:
+      - .github/workflows/public-file-owner-csv.yml
+      - scripts/ci-public-file-owner-csv.sh
+      - server/tests/live/connect/test_file_owner_csv.py
+permissions:
+  contents: read
+jobs:
+  owner-csv:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-cohort2-file-owner-csv-v2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out this public commit only
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check exact public cohort2 parent and the new test and CI files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "0aa2e5338a8a4e6467dc3f239e982297107b2747"
+          test "$(git rev-parse HEAD^^{tree})" = "91ae4ed593ad57ec67c10030d78fc4f2b307ef22"
+          expected="$(printf 'A\t%s\nA\t%s\nA\t%s' '.github/workflows/public-file-owner-csv.yml' 'scripts/ci-public-file-owner-csv.sh' 'server/tests/live/connect/test_file_owner_csv.py')"
+          test "$(git diff --no-renames --name-status HEAD^ HEAD)" = "$expected"
+          test "$(git rev-parse HEAD:scripts/ci-public-file-owner-csv.sh)" = "5b63aa058823d2b8e8e5419b9d42c5abfc6d4d80"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-tree -r HEAD^ | wc -l)" -eq 1283
+          test "$(git ls-tree -r HEAD | wc -l)" -eq 1286
+          for p in .github/workflows/public-file-owner-csv.yml scripts/ci-public-file-owner-csv.sh server/tests/live/connect/test_file_owner_csv.py; do
+            test "$(git ls-tree HEAD -- "$p" | awk '{print $1}')" = 100644
+          done
+          # Immutable parent-tree proof above covers every source and dependency.
+          # Also bind the selected fixtures, migration trees and runtime inputs explicitly.
+          while read -r want path; do
+            test "$(git rev-parse "HEAD:$path")" = "$want"
+          done <<'PINS'
+          104a71cf83914169d9f401ae27a2e97dff4c9d1a deploy/docker-compose.test-deps.yml
+          4dc522adcba641a2ecc3ae7f7867258094affb7e server/pyproject.toml
+          8f9d43149dc7c471e772897b6435081ac193b255 server/requirements-dev.lock
+          8715f1d6a98e44898f924381a493d9bb86cc045a server/requirements.lock
+          9682a92d6d7fa0ea45a3ae4b6ff1d7ba7832ed60 server/migrations
+          3491daf33bcb7a95e40188d18619396c44b94d63 server/tests/conftest.py
+          551e91da924fc61b1d0c174d30954aed251a9cad server/tests/live/connect/conftest.py
+          12d30085fd3b2dc7b95645b78a9130579ac09bee server/tests/live/connect/test_file_ingest.py
+          29c2540143f27681447fe7c324681b40666b4e82 server/tests/live/connect/test_file_routes.py
+          c43f26bc6eab070fada555d2622511bc6f028836 server/tests/live/connect/test_xlsx_snapshot.py
+          b7f3dfb69c2b6196a9be82b0124f84316384fe7c server/tests/connect/test_file_task_unit.py
+          23daf211bb35cdca5db26c3135f33d46af4bc4d1 server/tests/support/metadb_fixtures.py
+          85e0754cd7441f80c9bb0a2a0d9124dee8be9a5b server/tests/support/metadb.py
+          bb47c415ff8df7746da84633a5b85b7309766a9d server/tests/support/tenants.py
+          69e72d88856837b213409fa21c557b16de896caa server/tests/support/env.py
+          17f421690b0d35f54554678d47b1cc15c2316e97 server/tests/support/apptest.py
+          0d5b42bb161ecf7fc9c28cbe77bde2cc621b8209 server/datafoundation/store/migrate.py
+          5fd8f6d06f5fafcfcaeaec702d92f80ddd7c362f server/datafoundation/store/db.py
+          eafd45b0bc1a8a42a1655b95331fa694274c183d server/datafoundation/store/selfcheck.py
+          3b6d280b36f6a4325240109c48c04b599c118422 server/datafoundation/store/sql
+          53dc29de7adde05c1c7fb9c0b49d6e2a41a4ff60 server/datafoundation/config.py
+          537c6ce1ea411694d9b907384ff318be73a9251a server/datafoundation/tenancy/provision.py
+          b6f7796001261256d03d0fabee41e8ad096981c6 server/datafoundation/tenancy/principal.py
+          4cded82cfa3c3f9390aafdd98e6278d423072f9c server/datafoundation/policy/decision.py
+          c52fb8401560ff548c5e3d68b790e0c2ddc9e83d server/datafoundation/policy/repository.py
+          93cbe3e287a1735bb72b4d42771aefc20f0646b2 server/datafoundation/api/app.py
+          03ee20815ecafff956a1d419d702424964e0bf2b server/datafoundation/api/routes.py
+          63f9d4928a6c314ff8575d1cc208ddf2672ea288 server/datafoundation/connect/egress.py
+          060d73bba7eaa8942efe3649d83ea28143ac337f server/datafoundation/connect/service.py
+          c0ad0beff676a67ecb6b3363aae65c6e2d81b0fc server/datafoundation/connect/repository.py
+          920097a1422e1b087d1ad51c64eb67eb4858a5d3 server/datafoundation/connect/source_routes.py
+          bf5918f4b109d4ee19f92d6e2478eab40971c141 server/datafoundation/connect/source_projection.py
+          f00e22364921e0bb9290d99813b9ff69f08c3828 server/datafoundation/connect/file_http_source.py
+          77bfa598e6fec1d74206017c5de3519210c93c60 server/datafoundation/connect/files/routes.py
+          66a67cefcf47d0879aa079c68cee2467c367efb6 server/datafoundation/connect/files/service.py
+          fa63b4c9584be3d27661023006d3f79185fe021d server/datafoundation/connect/files/task.py
+          88f28e911a23ba0a81f7a3a71ce106f8c9236939 server/datafoundation/connect/files/preflight.py
+          69bef5bd47347685d3220bd2186855b85526ff0a server/datafoundation/connect/files/snapshot.py
+          7b5fa4f9316bc4970ecc0af3804ae3ee1565a67f server/datafoundation/jobs/queue.py
+          7854512bda0e64174a4df19020fe490486830d6d server/datafoundation/jobs/registry.py
+          315e7d5c558ec9ac5b8198337651c853c4d87fd9 server/datafoundation/jobs/executor.py
+          c594a5fc434d0bc973d761f6dd65d560c3d09801 server/datafoundation/engine/factory.py
+          989bcaf5b94acc10bf45916575613fcd890ab14f server/datafoundation/engine/worker.py
+          a6f293b666b53fc423f0ee58f3f2962cd920bc34 server/datafoundation/pipeline/lineage_read.py
+          152efcfa262555ef63fbb436a1f5a6bdee71d71e deploy/duckdb-extensions.lock
+          31e259e2022901f3a013a01721d1d5fca1c6fc7b deploy/install-extensions.py
+          f3defdbe006743130c95271d907b75b14dd917e8 server/tests/live/connect/test_file_owner_csv.py
+          PINS
+          git diff --quiet HEAD^ HEAD -- server/datafoundation server/migrations server/requirements.lock server/requirements-dev.lock deploy
+          git rev-parse HEAD
+      - name: Set up locked Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install hash-locked public Python wheels only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -c 'import sys; assert sys.version_info[:2] == (3,12)'
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+      - name: Check the new ordinary test with the locked tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          server/.venv/bin/ruff format --check server/tests/live/connect/test_file_owner_csv.py
+          server/.venv/bin/ruff check server/tests/live/connect/test_file_owner_csv.py
+          server/.venv/bin/python -c 'import duckdb; assert duckdb.__version__ == "2.0.1"; print("DuckDB", duckdb.__version__)'
+          cd server
+          .venv/bin/mypy
+      - name: Run the single ordinary CSV owner lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/ci-public-file-owner-csv.sh
+          bash scripts/ci-public-file-owner-csv.sh
+      - name: Verify source and locks unchanged
+        if: always()
+        shell: bash
+        run: git diff --quiet HEAD --
