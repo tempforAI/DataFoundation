@@ -1,0 +1,151 @@
+name: Public DataFoundation API determinism check
+'on':
+  push:
+    branches:
+      - codex/public-cohort6-api-determinism
+    paths:
+      - .github/workflows/public-cohort6-api-determinism.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  api-determinism:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false && github.ref == 'refs/heads/codex/public-cohort6-api-determinism'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact workflow commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact public parent and inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD | cut -d' ' -f2-)" = "929ac0d3990151ba6cfbc4e0846dc43083172980"
+          test "$(git rev-parse HEAD^:)" = "d078e37e0a1cae63d9ca2aef1abef381b63b91ff"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t.github/workflows/public-cohort6-api-determinism.yml')"
+          test "$(git ls-tree -r --name-only HEAD^ | wc -l)" -eq 1300
+          test "$(git ls-tree -r --name-only HEAD | wc -l)" -eq 1301
+          test "$(git ls-tree HEAD .github/workflows/public-cohort6-api-determinism.yml | cut -d' ' -f1)" = 100644
+          test -z "$(git status --porcelain --untracked-files=all)"
+          while read -r hash path; do
+            test "$(git rev-parse "HEAD:$path")" = "$hash"
+            test "$(git hash-object "$path")" = "$hash"
+          done <<'PINS'
+          8c5f0f840f91eac285d5eb8f7c3662f410354b74 web/package.json
+          0f653ffe0b91994b6090f4a6482cf3ad01eeb583 web/package-lock.json
+          8f9d43149dc7c471e772897b6435081ac193b255 server/requirements-dev.lock
+          8715f1d6a98e44898f924381a493d9bb86cc045a server/requirements.lock
+          4dc522adcba641a2ecc3ae7f7867258094affb7e server/pyproject.toml
+          041c1e8ca85e4d1c6260f2f7ac9b1a237d9e5662 web/scripts/api-check.mjs
+          c35f7714b248b871d97ef09ef69158089fd773fe web/scripts/gen-api.mjs
+          2d60004fa189d5e749dce21fccce71f63fd2c2c3 server/datafoundation/api/export_openapi.py
+          e2ade31d6d7e852cc5ba38cb4b26512a78ae6147 web/src/api/openapi.json
+          57c88ffd67f3791f60134ff6662070e00659eec3 web/src/api/schema.d.ts
+          PINS
+          echo 'Exact C6 source and ten fixed pins verified.'
+      - name: Set up Python 3.12
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Set up pinned Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+      - name: Run original API comparison once with locked dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp="$(mktemp -d "$RUNNER_TEMP/df-api-determinism.XXXXXXXX")"
+          trap 'rm -rf -- "$tmp"' EXIT
+          mkdir "$tmp/home" "$tmp/tmp"
+          python -I - "$tmp" <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          root = pathlib.Path.cwd()
+          tmp = pathlib.Path(sys.argv[1])
+          env = {
+              "PATH": os.environ["PATH"],
+              "HOME": str(tmp / "home"),
+              "TMPDIR": str(tmp / "tmp"),
+              "CI": "true",
+              "TZ": "UTC",
+              "LANG": "C.UTF-8",
+              "PYTHONDONTWRITEBYTECODE": "1",
+          }
+
+          def run(label, args, cwd, timeout, *, check_marker=False):
+              try:
+                  with open(tmp / "stdout", "wb") as out, open(tmp / "stderr", "wb") as err:
+                      result = subprocess.run(args, cwd=cwd, env=env, stdout=out, stderr=err,
+                                              timeout=timeout, check=False)
+                  marker = ("api:check \u901a\u8fc7:\u524d\u7aef\u63a5\u53e3\u7c7b\u578b\u4e0e"
+                            "\u540e\u7aef\u4e00\u81f4").encode("utf-8")
+                  ok = result.returncode == 0
+                  if check_marker:
+                      ok = (ok and (tmp / "stdout").read_bytes().splitlines().count(marker) == 1
+                            and (tmp / "stderr").stat().st_size == 0)
+                  print(f"{label}: rc={result.returncode}; verified={int(ok)}", flush=True)
+                  if not ok:
+                      raise SystemExit(1)
+              except Exception:
+                  print(f"{label}: execution verification failed.", flush=True)
+                  raise SystemExit(1) from None
+
+          files = [
+              "web/src/api/openapi.json", "web/src/api/schema.d.ts",
+              "web/package-lock.json", "server/requirements-dev.lock", "server/requirements.lock",
+          ]
+          before = {p: hashlib.sha256((root / p).read_bytes()).hexdigest() for p in files}
+          assert sys.version_info[:2] == (3, 12)
+          run("venv", [sys.executable, "-m", "venv", str(tmp / "venv")], root, 60)
+          py = str(tmp / "venv/bin/python")
+          run("locked Python install", [py, "-m", "pip", "--isolated", "install",
+              "--disable-pip-version-check", "--require-hashes", "--only-binary=:all:",
+              "--index-url", "https://pypi.org/simple", "-r", "server/requirements-dev.lock"], root, 300)
+          run("locked Python consistency", [py, "-m", "pip", "check"], root, 60)
+          run("locked Web install", ["npm", "ci", "--no-audit", "--no-fund"], root / "web", 300)
+          env["DF_PYTHON"] = py
+          env["npm_config_offline"] = "true"
+          run("api:check", ["npm", "run", "api:check"], root / "web", 120, check_marker=True)
+
+          try:
+              after = {p: hashlib.sha256((root / p).read_bytes()).hexdigest() for p in files}
+              if after != before:
+                  raise ValueError("changed generated files or locks")
+              doc = json.loads((root / files[0]).read_text(encoding="utf-8"))
+              methods = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
+              count = (len(doc["paths"]),
+                       sum(len(methods.intersection(item)) for item in doc["paths"].values()),
+                       len(doc["components"]["schemas"]))
+              if count != (79, 100, 186):
+                  raise ValueError("schema count changed")
+          except Exception:
+              print("API output integrity verification failed.", flush=True)
+              raise SystemExit(1) from None
+          print(f"API comparison: paths={count[0]}; operations={count[1]}; models={count[2]}", flush=True)
+          for path, digest in after.items():
+              print(f"{path}: sha256={digest}", flush=True)
+          PY
+      - name: Confirm no source or worktree changes
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git diff --quiet HEAD --
+          echo 'Tracked source and worktree unchanged.'
