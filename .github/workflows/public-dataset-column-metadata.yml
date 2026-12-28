@@ -1,0 +1,141 @@
+name: Public dataset column metadata ordinary checks
+'on':
+  push:
+    branches:
+      - codex/public-dataset-column-metadata-v2-e850cd1
+    paths:
+      - .github/workflows/public-dataset-column-metadata.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  DATASET_BASE: 'e850cd126a04c3c41e02f75b9881ac693ef01a6e'
+  DATASET_BASE_TREE: '330526270af46de1b86a06c806a20b723318eb07'
+  DATASET_WORKFLOW: '.github/workflows/public-dataset-column-metadata.yml'
+  DATASET_SOURCES: |
+    55e540603a035b06548faa94b68b9f2e6e397f68 web/src/features/catalog/Dataset.tsx
+    3c4518202e8d469d6ca08be1f598058d92afb6e6 web/src/features/catalog/DatasetColumns.test.tsx
+  DATASET_FIXED: |
+    0f653ffe0b91994b6090f4a6482cf3ad01eeb583 web/package-lock.json
+    8c5f0f840f91eac285d5eb8f7c3662f410354b74 web/package.json
+    58ec6ef3518356c7c916c33bbbfa898165678940 web/tsconfig.json
+    03a666686cb0335b8311edf1b53503b9c5c3dafa web/vite.config.ts
+    4ded14860402274adf58defb1a7c376a3cd49c7f web/eslint.config.js
+    af6d10662551785a785504d8b6de902035bdc898 web/scripts/arch-check.mjs
+    57c88ffd67f3791f60134ff6662070e00659eec3 web/src/api/schema.d.ts
+    e2ade31d6d7e852cc5ba38cb4b26512a78ae6147 web/src/api/openapi.json
+    82ba5441f056ef18ea227c740737714feb1da9b0 web/src/api/client.ts
+    ebd62f391146f27ba41bd1b5f6650130c4da6964 web/src/shared/useRequest.ts
+    115bdbf7025dd349d2ab47d56b8aa3305d89e9d1 web/src/shared/format.tsx
+    eac61009c06bf9df01ff73311d2d163d8a327981 web/src/features/catalog/DatasetRefresh.tsx
+    905590cccb3ed6ab7a4eef05eecf2d6b88f9181c web/src/features/catalog/DatasetRetire.tsx
+    a707310a3cdc08330248ac7d86c5361eeb372b9c web/src/features/catalog/DatasetLineage.tsx
+    52b15114fc3dd7639776c990d2f63e58387a11fe server/datafoundation/connect/catalog_read.py
+    6aa9147a568afce1823c545f54bf390441b413f1 server/datafoundation/connect/catalog_routes.py
+    f1d0d09277903634e2a2b2febf5da0074bb8d35b docs/05-数据模型.md
+    f0c47acf15ad135403b84146998c1b315be47950 docs/07-SQL网关与数据权限.md
+    f9f9ac17a93cb0be6554ea657d05010c9a6a1725 docs/12-数据基座接口契约.md
+    d8a8f942631603c3b97c7136a9a763822e0e9afa docs/13-前端页面规范.md
+    ede435d2c314a70c4811e42ac1ac3661529bd959 .github/workflows/public-integrated-cohort1.yml
+    2ddcbaa9b06843df924fbb92ec2cd0dfb7433142 .github/workflows/public-integrated-cohort2.yml
+    9e55abc5bd220f22895ed270647990d72054724f .github/workflows/public-integrated-cohort3.yml
+jobs:
+  dataset-columns:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-dataset-column-metadata-v2-e850cd1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out only this public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact public source and lock preimages
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$DATASET_BASE"
+          test "$(git rev-parse "$DATASET_BASE^{tree}")" = "$DATASET_BASE_TREE"
+          test "$(git rev-list --parents -n1 HEAD | awk '{print NF}')" -eq 2
+          expected="$( { printf '%s\n' "$DATASET_WORKFLOW"; printf '%s\n' "$DATASET_SOURCES" | awk 'NF == 2 { print $2 }'; } | LC_ALL=C sort)"
+          test "$(git diff --name-only --no-renames "$DATASET_BASE" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git -c core.quotepath=false ls-tree -r --name-only "$DATASET_BASE" | wc -l)" -eq 1286
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD | wc -l)" -eq 1288
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD -- .github/workflows | LC_ALL=C sort)" = "$(printf '%s\n' '.github/workflows/public-integrated-cohort1.yml' '.github/workflows/public-integrated-cohort2.yml' '.github/workflows/public-integrated-cohort3.yml' "$DATASET_WORKFLOW" | LC_ALL=C sort)"
+          test "$(git rev-parse "$DATASET_BASE:web/src/features/catalog/Dataset.tsx")" = 8e6666132c66c06cd5cbe2bbbe0a03816d2145b6
+          test -z "$(git -c core.quotepath=false ls-tree "$DATASET_BASE" -- web/src/features/catalog/DatasetColumns.test.tsx "$DATASET_WORKFLOW")"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$DATASET_SOURCES"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+            test "$(git rev-parse "$DATASET_BASE:$file")" = "$sha"
+          done <<< "$DATASET_FIXED"
+          git diff --quiet HEAD --
+          printf 'Verified public dataset column metadata commit %s; one product path, one ordinary test and one workflow differ.\n' "$GITHUB_SHA"
+      - name: Set up pinned Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install locked public Web dependencies
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          npm ci --no-audit --no-fund
+      - name: Typecheck Web
+        working-directory: web
+        run: npm run typecheck
+      - name: Original ESLint check
+        working-directory: web
+        run: ./node_modules/.bin/eslint . --max-warnings 0
+      - name: Original static architecture check
+        working-directory: web
+        run: npm run arch-check
+      - name: Production build without deployment
+        working-directory: web
+        run: npm run build
+      - name: Run only two reviewed ordinary dataset column cases
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test -- src/features/catalog/DatasetColumns.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/dataset-columns.json"
+          node --input-type=commonjs - "$RUNNER_TEMP/dataset-columns.json" <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const r = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          const expected = [
+            'shows the returned column dictionary and actual current masking metadata',
+            'keeps missing labels and classifications unfilled while reporting the returned mask rule',
+          ];
+          assert.equal(r.success, true);
+          assert.equal(r.numTotalTests, 2);
+          assert.equal(r.numPassedTests, 2);
+          assert.equal(r.numFailedTests, 0);
+          assert.equal(r.numPendingTests, 0);
+          assert.equal(r.numTodoTests ?? 0, 0);
+          assert.equal(r.testResults.length, 1);
+          const f = r.testResults[0];
+          assert.equal(path.relative(process.cwd(), f.name), 'src/features/catalog/DatasetColumns.test.tsx');
+          assert.equal(f.assertionResults.length, 2);
+          assert.ok(f.assertionResults.every(test => test.status === 'passed'));
+          assert.deepEqual(f.assertionResults.map(test => test.title).sort(), expected.slice().sort());
+          console.log('Dataset column metadata ordinary selected: 2 passed, 0 failure, 0 selected skip; other Web tests not run.');
+          NODE
+      - name: Verify tracked source and locks did not change
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
