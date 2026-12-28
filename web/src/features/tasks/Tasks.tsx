@@ -9,7 +9,8 @@ import { Loading,RequestError } from '../../shared/RequestState';
 import { useRequest } from '../../shared/useRequest';
 import { businessTime } from '../../shared/format';
 import { safeDownloadPath } from '../sql/model';
-import { KIND,STATUS,WORK_CHANGED,safeWorkLink,validId,workQuery } from './workModel';
+import { KIND,STATUS,WORK_CHANGED,safeWorkLink,validId } from './workModel';
+import { businessWorkQuery } from './workTimeQuery';
 import type { Job,Jobs } from './workModel';
 import { useTrackedJob } from './useTrackedJob';
 import { ElapsedJob } from './ElapsedJob';
@@ -36,10 +37,11 @@ function TaskDetail({id,changed}:{id:string;changed:()=>void}):ReactElement {
 }
 export function Tasks():ReactElement {
  const {me}=useSession();const admin=me.features.includes('df.pipeline.manage')||me.features.includes('df.settings.manage');const [params,setParams]=useSearchParams();const selected=params.get('job');const selectedId=selected&&validId(selected)?selected:null;
- const [draft,setDraft]=useState({mine:true,status:'',kind:'',target:'',start:'',end:''});const [active,setActive]=useState(draft);const [page,setPage]=useState(1);const [validation,setValidation]=useState('');const result=useRequest<Jobs>('/jobs?'+workQuery(admin?active.mine:true,active.status,active.kind,active.target,active.start,active.end,page));
+ const [draft,setDraft]=useState({mine:true,status:'',kind:'',target:'',start:'',end:''});const [active,setActive]=useState(draft);const [page,setPage]=useState(1);const [validation,setValidation]=useState('');const result=useRequest<Jobs>('/jobs?'+businessWorkQuery(admin?active.mine:true,active.status,active.kind,active.target,active.start,active.end,page,me.timezone));
  const refresh=result.retry;useEffect(()=>{const id=window.setInterval(refresh,15_000);return()=>window.clearInterval(id);},[refresh]);
- function search():void{try{workQuery(admin?draft.mine:true,draft.status,draft.kind,draft.target,draft.start,draft.end,1);setActive({...draft});setPage(1);setValidation('');}catch(err){setValidation(err instanceof Error?err.message:'筛选无效。');}}
+ function search():void{try{const query=new URLSearchParams(businessWorkQuery(admin?draft.mine:true,draft.status,draft.kind,draft.target,draft.start,draft.end,1,me.timezone));setActive({...draft,start:query.get('from')??'',end:query.get('to')??''});setPage(1);setValidation('');}catch(err){setValidation(err instanceof Error?err.message:'筛选无效。');}}
  return <Space direction="vertical" size={16} style={{width:'100%'}}><Typography.Title level={2}>任务中心</Typography.Title><Alert type="info" message="默认只显示本人发起的任务。进度由服务端提供；不可取消的任务不显示取消按钮。取消不代表撤回已发生的外部操作。"/>
+ <Typography.Paragraph type="secondary">时间筛选与结果均按业务时区 {me.timezone} 显示，开始或结束时间可留空。</Typography.Paragraph>
  <Space wrap>{admin&&<Select aria-label="范围" value={draft.mine?'mine':'all'} options={[{value:'mine',label:'我的任务'},{value:'all',label:'本机构全部任务'}]} onChange={v=>setDraft({...draft,mine:v==='mine'})}/>}
  <Select aria-label="状态" value={draft.status||null} allowClear placeholder="状态" options={Object.entries(STATUS).map(([value,label])=>({value,label}))} onChange={v=>setDraft({...draft,status:v??''})}/><Select aria-label="任务类型" value={draft.kind||null} allowClear placeholder="类型" options={Object.entries(KIND).map(([value,label])=>({value,label}))} onChange={v=>setDraft({...draft,kind:v??''})}/><Input aria-label="对象 UUID" placeholder="对象 UUID" value={draft.target} onChange={e=>setDraft({...draft,target:e.target.value})}/><Input aria-label="开始时间" type="datetime-local" value={draft.start} onChange={e=>setDraft({...draft,start:e.target.value})}/><Input aria-label="结束时间" type="datetime-local" value={draft.end} onChange={e=>setDraft({...draft,end:e.target.value})}/><Button type="primary" onClick={search}>查询任务</Button><Button onClick={refresh}>刷新</Button></Space>
  {validation&&<Alert type="warning" message={validation}/>}{result.error!==null?<RequestError error={result.error} retry={refresh}/>:<Loading busy={result.busy}><Table rowKey="id" size="small" pagination={false} dataSource={result.data?.items??[]} scroll={{x:'max-content'}} columns={[
