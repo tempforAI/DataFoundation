@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import ValidationError
 from sqlglot import exp
@@ -26,12 +27,19 @@ from datafoundation.semantic.simple_document import (
 
 
 @dataclass(frozen=True)
+class SimpleOrder:
+    by: str
+    dir: Literal["asc", "desc"]
+
+
+@dataclass(frozen=True)
 class SimpleQuery:
     metric: str
     dimensions: tuple[str, ...]
     start: date
     end: date
     max_rows: int = 1000
+    order: tuple[SimpleOrder, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -63,6 +71,15 @@ def compile_simple(
         or len(query.dimensions) > 20
         or any(not isinstance(d, str) for d in query.dimensions)
         or len(set(query.dimensions)) != len(query.dimensions)
+        or type(query.order) is not tuple
+        or len(query.order) > 3
+        or any(
+            type(item) is not SimpleOrder
+            or type(item.by) is not str
+            or type(item.dir) is not str
+            or item.dir not in {"asc", "desc"}
+            for item in query.order
+        )
         or type(query.max_rows) is not int
         or not 1 <= query.max_rows <= (200 if actor.channel == "agent" else 10_000)
     ):
@@ -179,10 +196,12 @@ def compile_simple(
     output_names = []
     projections: list[exp.Expression] = []
     groups: list[exp.Expression] = []
+    order_aliases = {metric.key: metric.key}
     for ref in query.dimensions:
         dimension = dims[ref.split(".")[-1]]
         value = exp.column(dimension.column, quoted=True)
         alias = f"{model_key}__{dimension.key}"
+        order_aliases[ref] = alias
         output_names.append(alias)
         projections.append(
             exp.Alias(this=value.copy(), alias=exp.to_identifier(alias, quoted=True))
@@ -212,6 +231,20 @@ def compile_simple(
     )
     if groups:
         logical = logical.group_by(*groups)
+    ordering = query.order or ((SimpleOrder(metric.key, "desc"),) if groups else ())
+    if any(item.by not in order_aliases for item in ordering):
+        raise DocInvalid("metric_query_invalid")
+    if ordering:
+        logical = logical.order_by(
+            *(
+                exp.Ordered(
+                    this=exp.column(order_aliases[item.by], quoted=True),
+                    desc=item.dir == "desc",
+                    nulls_first=False,
+                )
+                for item in ordering
+            )
+        )
     sql = logical.sql(dialect="duckdb", identify=True, comments=False)
     try:
         plan = rewrite(sql, catalog, actor, grants, now, max_rows=query.max_rows)

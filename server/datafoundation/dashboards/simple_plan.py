@@ -18,7 +18,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from datafoundation.gateway.rewrite import CatalogEntry
 from datafoundation.policy.decision import Grant, PolicyPrincipal
-from datafoundation.semantic.simple_compile import CompiledSimple, SimpleQuery, compile_simple
+from datafoundation.semantic.simple_compile import (
+    CompiledSimple,
+    SimpleOrder,
+    SimpleQuery,
+    compile_simple,
+)
 from datafoundation.semantic.simple_document import (
     CheckedSimpleDocument,
     DocInvalid,
@@ -61,13 +66,18 @@ class Layout(_Shape):
     h: int = Field(ge=1, le=1000)
 
 
+class Order(_Shape):
+    by: str = Field(min_length=1, max_length=129)
+    dir: Literal["asc", "desc"]
+
+
 class Query(_Shape):
     metrics: list[str] = Field(min_length=1, max_length=1)
     group_by: list[str] = Field(default_factory=list, max_length=4)
     time_range: DateRange
     where: list[object] = Field(default_factory=list, max_length=0)
     compare: None = None
-    order: list[object] = Field(default_factory=list, max_length=0)
+    order: list[Order] = Field(default_factory=list, max_length=3)
     limit: int = Field(default=1000, ge=1, le=5000)
 
 
@@ -209,7 +219,14 @@ def _compile(
                     raise DocInvalid("unknown_dimension")
             compiled = compile_simple(
                 semantic,
-                SimpleQuery(query.metrics[0], tuple(query.group_by), start, end, query.limit),
+                SimpleQuery(
+                    query.metrics[0],
+                    tuple(query.group_by),
+                    start,
+                    end,
+                    query.limit,
+                    order=tuple(SimpleOrder(item.by, item.dir) for item in query.order),
+                ),
                 catalog=catalog,
                 actor=actor,
                 grants=grants,
