@@ -1,0 +1,92 @@
+name: Public catalog metadata display
+'on':
+  push:
+    branches:
+      - codex/public-product-catalog-metadata-v2-3e2870e
+    paths:
+      - .github/workflows/public-catalog-metadata-v2.yml
+      - web/src/features/catalog/Catalog.tsx
+      - web/src/features/catalog/Catalog.test.tsx
+permissions:
+  contents: read
+jobs:
+  catalog-metadata:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-product-catalog-metadata-v2-3e2870e'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+    steps:
+      - name: Check out only this public commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact public parent and candidate scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD^)" = "3e2870e4569312579b2dabb0accdfb55a3a0dd29"
+          expected="$(printf '%s\n' .github/workflows/public-catalog-metadata-v2.yml web/src/features/catalog/Catalog.test.tsx web/src/features/catalog/Catalog.tsx)"
+          test "$(git diff --name-only HEAD^ HEAD)" = "$expected"
+          test "$(git rev-parse HEAD^:web/src/features/catalog/Catalog.tsx)" = "633124f1578fd716e84b96bb8a35d3671855e3eb"
+          test "$(git rev-parse HEAD:web/src/features/catalog/Catalog.tsx)" = "b97a459836339a26d4bea7903299b54dd141a266"
+          test "$(git rev-parse HEAD:web/src/features/catalog/Catalog.test.tsx)" = "5e62d0ead4bdb13d5610d7c7fac84bab530700a3"
+          test "$(git rev-parse HEAD:web/package.json)" = "8c5f0f840f91eac285d5eb8f7c3662f410354b74"
+          test "$(git rev-parse HEAD:web/package-lock.json)" = "0f653ffe0b91994b6090f4a6482cf3ad01eeb583"
+          test "$(git rev-parse HEAD:web/vite.config.ts)" = "03a666686cb0335b8311edf1b53503b9c5c3dafa"
+          test "$(git rev-parse HEAD:web/src/api/schema.d.ts)" = "57c88ffd67f3791f60134ff6662070e00659eec3"
+          git diff --check HEAD^ HEAD
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install locked public Web dependencies
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          npm ci --no-audit --no-fund
+      - name: Original Web typecheck
+        working-directory: web
+        run: npm run -s typecheck
+      - name: Original Web lint
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/eslint . --max-warnings 0
+          npm run arch-check
+      - name: Original Web production build
+        working-directory: web
+        run: npm run -s build
+      - name: Run only the new ordinary synthetic catalog test
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test -- src/features/catalog/Catalog.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/catalog-metadata.json"
+          node --input-type=commonjs - "$RUNNER_TEMP/catalog-metadata.json" <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const result = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          assert.equal(result.numTotalTests, 1);
+          assert.equal(result.numPassedTests, 1);
+          assert.equal(result.numFailedTests, 0);
+          assert.equal(result.numPendingTests, 0);
+          assert.equal(result.testResults.length, 1);
+          const file = result.testResults[0];
+          assert.equal(path.relative(process.cwd(), file.name), 'src/features/catalog/Catalog.test.tsx');
+          assert.equal(file.assertionResults.length, 1);
+          assert.equal(file.assertionResults[0].status, 'passed');
+          assert.equal(file.assertionResults[0].title, 'shows returned catalog descriptions freshness and drift on the same paged GET');
+          console.log('Selected ordinary tests: 1 passed, 0 failed, 0 skipped; not full regression');
+          NODE
+      - name: Verify tracked source and lock files did not change
+        shell: bash
+        run: git diff --quiet HEAD --
