@@ -1,0 +1,108 @@
+name: Verify owner filtering on the normal catalog GET
+'on':
+  push:
+    branches: ['codex/public-catalog-owner-http-80aea0d']
+permissions:
+  contents: read
+jobs:
+  owner:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out the isolated public test branch
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - name: Check every original file, its mode and the two allowed additions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import os,subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          def entries(ref):
+              values={}
+              for row in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if row:
+                      meta,path=row.split(b"\t",1); mode,kind,sha,size=meta.decode().split()
+                      assert kind=="blob" and mode in {"100644","100755"}
+                      values[path.decode()]=(mode,sha,int(size))
+              return values
+          base="80aea0dff81973a67c0f26f476238e3df982e531"; head=os.environ["GITHUB_SHA"]
+          test="server/tests/connect/test_catalog_owner_filter_http.py"; flow=".github/workflows/public-catalog-owner-http.yml"
+          assert git("rev-parse","HEAD").decode().strip()==head
+          assert git("rev-parse",base+"^{tree}").decode().strip()=="5b556fe0584eafdfb3d6c963c49897a6da7ae1fd"
+          old=entries(base); assert len(old)==1356 and not {test,flow}&set(old)
+          fixed={"server/tests/connect/test_catalog_keyword_ranking.py":["100644","ffcde18061c913a8cce7dcd3a9aba763298b918d",14498],"server/datafoundation/connect/catalog_read.py":["100644","cf6cdc8ff337c2b64c5bb7b2fc863a81c17acfb5",24466],"server/datafoundation/connect/catalog_routes.py":["100644","6aa9147a568afce1823c545f54bf390441b413f1",3898],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255",99129],"server/tests/support/apptest.py":["100644","17f421690b0d35f54554678d47b1cc15c2316e97",3355],"server/tests/conftest.py":["100644","3491daf33bcb7a95e40188d18619396c44b94d63",9063],"server/pyproject.toml":["100644","4dc522adcba641a2ecc3ae7f7867258094affb7e",5488]}
+          assert all(old[path]==tuple(value) for path,value in fixed.items())
+          hist=git("rev-list","--first-parent",base+".."+head).decode().splitlines()
+          assert 1<=len(hist)<=3 and hist[0]==head
+          for n,ref in enumerate(hist):
+              assert git("show","-s","--format=%P",ref).decode().split()==[hist[n+1] if n+1<len(hist) else base]
+              new=entries(ref); assert len(new)==1358 and set(new)-set(old)=={test,flow}
+              assert all(new[k]==v for k,v in old.items())
+              assert new[test][0]==new[flow][0]=="100644"
+          assert entries(head)[test]==("100644","843c6344c8eb95a2b27a5759b8e9f2f34e428810",6615)
+          print("1356 unchanged original files; one ordinary test module and one workflow; no product changes.")
+          PY
+      - name: Set up the existing Python version
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install the repository's hash-locked, binary-only Python dependencies
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-catalog-owner-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+      - name: Check Python formatting, lint and configured types
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! "$OWN/venv/bin/ruff" format --check --no-cache server scripts; then
+            "$OWN/venv/bin/ruff" format --diff --no-cache server/tests/connect/test_catalog_owner_filter_http.py || true
+            exit 1
+          fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy")
+      - name: Exercise owner filtering with already-projected synthetic catalog rows and the registered GET handler
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        working-directory: server
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          DF_TEST_GATE=1 timeout 90s "$OWN/venv/bin/pytest" -q --tb=line --show-capture=no --basetemp="$OWN/examples" --junitxml="$OWN/results.xml" "tests/connect/test_catalog_owner_filter_http.py"
+          status=$?
+          set -e
+          "$OWN/venv/bin/python" - "$status" <<'PY'
+          import os,sys
+          from xml.etree import ElementTree as ET
+          expected=["test_owner_total_is_filtered_before_two_pages","test_owner_uuid_disambiguates_identical_returned_names[owner-a]","test_owner_uuid_disambiguates_identical_returned_names[owner-b]","test_owner_combines_with_original_query_space_kind_and_quality","test_owner_sort_and_page_preserve_the_existing_stable_order[full-name]","test_owner_sort_and_page_preserve_the_existing_stable_order[updated-at]","test_absent_owner_keeps_the_original_total_and_last_page","test_valid_owner_without_projected_rows_is_a_normal_empty_list"]
+          rows=ET.parse(os.path.join(os.environ["OWN"],"results.xml")).getroot().findall(".//testcase")
+          names=[r.attrib["name"] for r in rows]
+          assert sorted(names)==sorted(expected)
+          failures=sum(r.find("failure") is not None for r in rows)
+          errors=sum(r.find("error") is not None for r in rows)
+          skipped=sum(r.find("skipped") is not None for r in rows)
+          print("Normal read-only catalog owner HTTP cases:",len(rows),"passed:",len(rows)-failures-errors-skipped,"failed:",failures,"errors:",errors,"skipped:",skipped)
+          assert int(sys.argv[1])==failures==errors==skipped==0
+          PY
+      - name: Prove tracked source and its original lock remain unchanged
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object server/requirements-dev.lock)" = 8f9d43149dc7c471e772897b6435081ac193b255
+          git diff --exit-code
+          git diff --cached --exit-code
