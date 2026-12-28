@@ -1,9 +1,8 @@
-import { Alert, Button, Card, Descriptions, Input, Space, Typography } from 'antd';
+import { Alert, Button, Card, Descriptions, Space, Typography } from 'antd';
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { request, uploadForm } from '../../api/client';
-import type { components } from '../../api/schema';
+import { request } from '../../api/client';
 import { useSession } from '../../app/session';
 import { businessTime } from '../../shared/format';
 import { Loading, RequestError } from '../../shared/RequestState';
@@ -11,11 +10,17 @@ import { useRequest } from '../../shared/useRequest';
 import { StatusLines } from './StatusLines';
 import { SourceMutations } from './SourceMutations';
 import { SourceObjects } from './SourceObjects';
+import { SourceFileUpload } from './SourceFileUpload';
 import type { Source, TestResult } from './types';
 import { TYPE_NAMES } from './types';
 
 export function SourceDetail(): ReactElement {
   const { id = '' } = useParams();
+  const { me } = useSession();
+  return <SourceDetailScope key={JSON.stringify([id, me.tenant?.id ?? '', me.user?.id ?? ''])} id={id} />;
+}
+
+function SourceDetailScope({ id }: { id: string }): ReactElement {
   const { me } = useSession();
   const nav = useNavigate();
   const result = useRequest<Source>('/sources/'+encodeURIComponent(id));
@@ -23,8 +28,6 @@ export function SourceDetail(): ReactElement {
   const [busy,setBusy] = useState(false);
   const [test,setTest] = useState<TestResult|null>(null);
   const [discoveryJob,setDiscoveryJob] = useState<string|null>(null);
-  const [file,setFile] = useState<File|null>(null);
-  const [fileError,setFileError] = useState('');
   const source=result.data;
   const manages=source!==null&&me.features.includes('df.source.manage')&&source.my_actions?.includes('manage')===true;
   async function mutate(action:'test'|'enable'|'discover'): Promise<void> {
@@ -34,17 +37,6 @@ export function SourceDetail(): ReactElement {
       else if(action==='enable') await request<Source>('POST','/sources/'+encodeURIComponent(id)+'/enable');
       else {const queued=await request<{job_id:string,discovery_id:string}>('POST','/sources/'+encodeURIComponent(id)+'/discover');setDiscoveryJob(queued.job_id);}
       result.retry();
-    }catch(err){setError(err);}finally{setBusy(false);}
-  }
-  async function upload(): Promise<void> {
-    if(!file || busy || !manages || !me.deployment.worker)return;
-    setFileError('');setError(null);
-    const suffix=file.name.toLowerCase().split('.').at(-1);const max=suffix==='csv'?100*1024*1024:suffix==='xlsx'?20*1024*1024:0;
-    if(!max||file.size>max){setFileError('请选择符合大小限制的 CSV 或 XLSX 文件。');return;}
-    const form=new FormData();form.set('file',file);form.set('options','{}');setBusy(true);
-    try{
-      const queued=await uploadForm<components['schemas']['UploadResponse']>('/sources/'+encodeURIComponent(id)+'/files',form);
-      setFile(null);void nav('/file-versions/'+encodeURIComponent(queued.file_version_id));
     }catch(err){setError(err);}finally{setBusy(false);}
   }
   return <Space direction="vertical" size={16} style={{width:'100%'}}>
@@ -72,14 +64,8 @@ export function SourceDetail(): ReactElement {
         {source.connectivity.needs_retest&&<Typography.Paragraph type="secondary">先通过当前版本配置测试，再启用。</Typography.Paragraph>}
       </Card>}
       {source.type==='postgresql'&&source.discovery.status==='succeeded'&&!source.discovery.truncated&&source.my_actions?.includes('discover')===true&&<SourceObjects key={source.id+':'+source.config_version+':'+source.discovery.last_seq} source={source} manages={manages} />}
-      {source.type==='file'&&manages&&<Card title="上传文件">
-        {!me.deployment.worker ? <Alert type="warning" message="上传文件需要部署 df-worker，请联系部署人员。"/> : <>
-          <Typography.Paragraph>CSV ≤ 100 MiB；XLSX ≤ 20 MiB（服务端另行校验解压限制）。一次上传一个文件。</Typography.Paragraph>
-          <Input type="file" accept=".csv,.xlsx" aria-label="选择文件" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]??null);setFileError('');}}/>
-          <Button type="primary" disabled={!file||busy} loading={busy} onClick={()=>{void upload();}}>上传并解析</Button>
-          {fileError&&<Alert type="warning" message={fileError}/>}
-        </>}
-      </Card>}
     </>}</Loading>
+    <SourceFileUpload id={id} source={source} ready={!result.busy && result.error === null}
+      busy={busy} onBusy={(next) => { if (next) setError(null); setBusy(next); }} />
   </Space>;
 }
