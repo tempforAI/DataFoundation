@@ -1,0 +1,86 @@
+name: Public audit business-time regression
+'on':
+  push:
+    branches: ['codex/public-audit-business-time-3e2870e']
+    paths:
+      - '.github/workflows/public-audit-business-time.yml'
+      - 'web/src/features/audit/Audit.tsx'
+      - 'web/src/features/audit/auditTime.ts'
+      - 'web/src/features/audit/AuditBusinessTime.test.tsx'
+permissions:
+  contents: read
+jobs:
+  audit-business-time:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-audit-business-time-3e2870e'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      TZ: UTC
+    steps:
+      - name: Check out public feature head only
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check source scope and lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=3e2870e4569312579b2dabb0accdfb55a3a0dd29
+          test "$(git rev-parse HEAD^)" = "$base"
+          expected="$(printf '%s\n' '.github/workflows/public-audit-business-time.yml' web/src/features/audit/{Audit.tsx,AuditBusinessTime.test.tsx,auditTime.ts} | LC_ALL=C sort)"
+          test "$(git diff --name-only "$base" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git rev-parse "$base":web/src/features/audit/Audit.tsx)" = d164a1d098eb6c4937d993abeb1011b367d952f8
+          test "$(git rev-parse HEAD:web/src/features/audit/Audit.test.tsx)" = 6f0d3c7cca484e1ce49cd84e0f7b2884e4dd9c24
+          test "$(git rev-parse HEAD:web/src/features/audit/Audit.tsx)" = 7508ce6689eb8c7bcda4995a23d3b0920e2bdc37
+          test "$(git rev-parse HEAD:web/src/features/audit/auditTime.ts)" = ed01d2ab75d3ae405601043da251224001b6e6ec
+          test "$(git rev-parse HEAD:web/src/features/audit/AuditBusinessTime.test.tsx)" = de14b5748b2aac87cfca2d628e4579bb24c7a1ed
+          test "$(git rev-parse HEAD:web/vite.config.ts)" = 03a666686cb0335b8311edf1b53503b9c5c3dafa
+          test "$(git rev-parse HEAD:web/package.json)" = 8c5f0f840f91eac285d5eb8f7c3662f410354b74
+          test "$(git rev-parse HEAD:web/package-lock.json)" = 0f653ffe0b91994b6090f4a6482cf3ad01eeb583
+      - name: Set up pinned Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install locked public packages
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        working-directory: web
+        run: npm run typecheck
+      - name: Lint Web sources and check architecture
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/eslint . --max-warnings 0
+          npm run arch-check
+      - name: Verify positive audit queries
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test -- src/features/audit/AuditBusinessTime.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/audit-time.json"
+          node - "$RUNNER_TEMP/audit-time.json" <<'NODE'
+          const assert = require('node:assert/strict');
+          const report = JSON.parse(require('node:fs').readFileSync(process.argv[2], 'utf8'));
+          const expected = [
+            'keeps the last 24 actual hours across a tenant clock change',
+            'uses the offset on the selected winter and summer dates',
+            'applies Shanghai wall time to the access audit GET',
+            'applies Shanghai wall time to the operations audit GET'
+          ].sort();
+          assert.equal(report.numTotalTests,4); assert.equal(report.numPassedTests,4);
+          assert.equal(report.numFailedTests,0); assert.equal(report.numPendingTests,0);
+          assert.equal(report.testResults.length,1);
+          assert.deepEqual(report.testResults[0].assertionResults.map(t => {assert.equal(t.status,'passed');return t.title;}).sort(),expected);
+          console.log('4/4 positive synthetic tests; access and operations queries used only mocked GET.');
+          NODE
+      - name: Production build (no deployment)
+        working-directory: web
+        run: npm run build
+      - name: Verify tracked inputs unchanged
+        if: always()
+        run: git diff --quiet HEAD --

@@ -8,6 +8,7 @@ import { businessTime } from '../../shared/format';
 import { Loading, RequestError } from '../../shared/RequestState';
 import { useRequest } from '../../shared/useRequest';
 import { AuditExportControl } from './Export';
+import { auditRange, initialAuditRange, inputMinute } from './auditTime';
 
 type AccessLog = components['schemas']['AccessLogEntry'];
 type AccessDetail = components['schemas']['AccessDetail'];
@@ -20,17 +21,9 @@ const PAGE = 50;
 const statuses = [ ['ok','成功'], ['denied','拒绝'], ['rejected','语法拒绝'], ['error','出错'], ['timeout','超时'], ['cancelled','已取消'] ];
 const options = (values: string[][]): {value:string;label:string}[] => values.map(([value,label]) => ({value:value ?? '',label:label ?? ''}));
 const labels = new Map(statuses.map(([key,label]) => [key,label]));
-function localDate(value: Date): string {
-  return new Date(value.getTime() - value.getTimezoneOffset()*60000).toISOString().slice(0,16);
-}
-function initial(): Filters {
-  const end = new Date();
-  return { from:localDate(new Date(end.getTime()-86400000)), to:localDate(end) };
-}
-export function filterQuery(filters: Filters, page: number): string {
-  const start = new Date(filters.from ?? ''); const end = new Date(filters.to ?? '');
-  if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start >= end || end.getTime()-start.getTime()>31*86400000) throw new Error('请填写有效时间范围（单次不超过 31 天）。');
-  const query = new URLSearchParams({from:start.toISOString(),to:end.toISOString(),limit:String(PAGE),offset:String((page-1)*PAGE)});
+export function filterQuery(filters: Filters, page: number, timezone = 'UTC'): string {
+  const range = auditRange(filters.from ?? '', filters.to ?? '', timezone);
+  const query = new URLSearchParams({...range,limit:String(PAGE),offset:String((page-1)*PAGE)});
   for (const [key,value] of Object.entries(filters)) if (key !== 'from' && key !== 'to' && value.trim()) query.set(key,value.trim());
   return query.toString();
 }
@@ -44,14 +37,14 @@ function AuditIntegrity(): ReactElement {
   if (check.status === 'mismatch' || check.status === 'error') return <Alert type="error" showIcon message={check.status === 'mismatch' ? '审计校验发现不一致，请联系部署人员' : '最近一次审计校验失败，请联系部署人员'} description={check.first_bad_anchor_id ?? undefined}/>;
   return <Alert type="success" showIcon message={`最近一次锚定校验：通过 · ${check.checked_at ? businessTime(check.checked_at,me.timezone) : '—'}`} description={`检查 ${check.anchors_checked} 个锚；仅表示已记录的校验结果。`}/>;
 }
-function AuditFilters({access, values, onChange, submit, error}: {access:boolean;values:Filters;onChange:(values:Filters)=>void;submit:()=>void;error:string}): ReactElement {
+function AuditFilters({access, timezone, values, onChange, submit, error}: {access:boolean;timezone:string;values:Filters;onChange:(values:Filters)=>void;submit:()=>void;error:string}): ReactElement {
   const update=(key:string,value:string): void => onChange({...values,[key]:value});
   const field=(key:string,label:string): ReactElement => <Form.Item label={label}><Input aria-label={label} value={values[key] ?? ''} maxLength={128} allowClear onChange={event=>update(key,event.target.value)}/></Form.Item>;
   const select=(key:string,label:string,valuesList:string[][]): ReactElement => <Form.Item label={label}><Select aria-label={label} allowClear value={values[key] || null} options={options(valuesList)} style={{minWidth:130}} onChange={value=>update(key,value ?? '')}/></Form.Item>;
   return <Card size="small"><Form layout="vertical" onFinish={submit}>
-    <Typography.Paragraph type="secondary">时间筛选使用浏览器本地时区；结果按租户业务时区显示。</Typography.Paragraph>
-    <Space wrap align="start"><Form.Item label="起始时间"><Input aria-label="起始时间" type="datetime-local" value={values.from ?? ''} onChange={event=>update('from',event.target.value)}/></Form.Item>
-      <Form.Item label="结束时间"><Input aria-label="结束时间" type="datetime-local" value={values.to ?? ''} onChange={event=>update('to',event.target.value)}/></Form.Item></Space>
+    <Typography.Paragraph type="secondary">时间筛选和结果均按业务时区 {timezone} 显示。</Typography.Paragraph>
+    <Space wrap align="start"><Form.Item label="起始时间"><Input aria-label="起始时间" type="datetime-local" value={inputMinute(values.from,timezone)} onChange={event=>update('from',event.target.value)}/></Form.Item>
+      <Form.Item label="结束时间"><Input aria-label="结束时间" type="datetime-local" value={inputMinute(values.to,timezone)} onChange={event=>update('to',event.target.value)}/></Form.Item></Space>
     <Space wrap align="start">{access ? <>
       {select('principal_kind','主体类型',[['member','成员'],['app','应用'],['system','系统']])}{field('principal_id','主体编号')}
       {select('channel','渠道',[['web','页面'],['sql','SQL'],['agent','智能体'],['dashboard','面板'],['open_api','数据接口'],['job','任务']])}
@@ -60,18 +53,26 @@ function AuditFilters({access, values, onChange, submit, error}: {access:boolean
     </> : <>{field('actor_id','执行人编号')}{field('action','操作类型')}{field('target','对象 类型:编号')}{field('outcome','结果')}</>}
     </Space><Button type="primary" htmlType="submit">查询审计</Button>{error && <Alert type="warning" message={error}/>}</Form></Card>;
 }
-function useAuditFilters(): {draft:Filters; setDraft:(values:Filters)=>void; active:Filters; page:number; setPage:(page:number)=>void; submit:()=>void; error:string} {
-  const [draft,setDraft] = useState<Filters>(initial);
+function useAuditFilters(timezone: string): {draft:Filters; setDraft:(values:Filters)=>void; query:string|null; page:number; setPage:(page:number)=>void; submit:()=>void; error:string} {
+  const [draft,setDraft] = useState<Filters>(()=>{try{return initialAuditRange(timezone);}catch{return {};}});
   const [active,setActive] = useState(draft); const [page,setPage] = useState(1); const [error,setError] = useState('');
-  const submit=():void=>{try{filterQuery(draft,1);setActive({...draft});setPage(1);setError('');}catch(err){setError(err instanceof Error ? err.message : '时间范围不合法');}};
-  return {draft,setDraft,active,page,setPage,submit,error};
+  let query: string | null = null;
+  try { query = filterQuery(active,page,timezone); } catch { /* Keep a read disabled without a usable business timezone and range. */ }
+  const submit=():void=>{
+    try {
+      const range=auditRange(draft.from ?? '',draft.to ?? '',timezone);
+      const applied={...draft,...range};
+      setActive(applied);setDraft(applied);setPage(1);setError('');
+    }catch(err){setError(err instanceof Error ? err.message : '时间范围不合法');}
+  };
+  return {draft,setDraft,query,page,setPage,submit,error:error || (query===null?'无法确定业务时区或时间范围。':'')};
 }
 function Meta({title,value}: {title:string;value:unknown}): ReactElement {
   return <Card size="small" title={title}><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',margin:0}}>{value === null || value === undefined ? '—' : JSON.stringify(value,null,2)}</pre></Card>;
 }
 export function AccessAudit(): ReactElement {
-  const { me } = useSession(); const f=useAuditFilters();
-  const list=useRequest<AccessPage>('/audit/access?'+filterQuery(f.active,f.page));
+  const { me } = useSession(); const f=useAuditFilters(me.timezone);
+  const list=useRequest<AccessPage>(f.query===null?null:'/audit/access?'+f.query);
   const [selected,setSelected]=useState<AccessLog|null>(null); const [detail,setDetail]=useState<AccessDetail|null>(null);
   const [detailError,setDetailError]=useState<unknown>(null);const [busy,setBusy]=useState(false);const ctrl=useRef<AbortController|null>(null);
   useEffect(()=>()=>ctrl.current?.abort(),[]);
@@ -82,7 +83,7 @@ export function AccessAudit(): ReactElement {
     catch(err){if(!requestCtrl.signal.aborted)setDetailError(err);}finally{if(!requestCtrl.signal.aborted)setBusy(false);}
   }
   return <Space direction="vertical" size={16} style={{width:'100%'}}><Typography.Title level={2}>访问审计</Typography.Title><AuditIntegrity/>
-    <AuditExportControl kind="access" query={filterQuery(f.active,f.page)}/><AuditFilters access values={f.draft} onChange={f.setDraft} submit={()=>{close();f.submit();}} error={f.error}/>
+    {f.query!==null&&<AuditExportControl kind="access" query={f.query}/>}<AuditFilters timezone={me.timezone} access values={f.draft} onChange={f.setDraft} submit={()=>{close();f.submit();}} error={f.error}/>
     {list.error !== null ? <RequestError error={list.error} retry={list.retry}/> : <Loading busy={list.busy}><Table rowKey="id" size="small" pagination={false} dataSource={list.data?.items ?? []} scroll={{x:'max-content'}} columns={[
       {title:'时间',render:(_:unknown,row:AccessLog)=>businessTime(row.occurred_at,me.timezone,true)},
       {title:'主体',render:(_:unknown,row:AccessLog)=>row.principal.name || row.principal.id}, {title:'渠道',dataIndex:'channel'}, {title:'来源',dataIndex:'origin'},
@@ -101,10 +102,10 @@ export function AccessAudit(): ReactElement {
   </Space>;
 }
 export function OperationsAudit(): ReactElement {
-  const {me}=useSession();const f=useAuditFilters(); const list=useRequest<OperationsPage>('/audit/operations?'+filterQuery(f.active,f.page));
+  const {me}=useSession();const f=useAuditFilters(me.timezone); const list=useRequest<OperationsPage>(f.query===null?null:'/audit/operations?'+f.query);
   const [selected,setSelected]=useState<Operation|null>(null);
   return <Space direction="vertical" size={16} style={{width:'100%'}}><Typography.Title level={2}>操作审计</Typography.Title><AuditIntegrity/>
-    <AuditExportControl kind="operations" query={filterQuery(f.active,f.page)}/><AuditFilters access={false} values={f.draft} onChange={f.setDraft} submit={()=>{setSelected(null);f.submit();}} error={f.error}/>
+    {f.query!==null&&<AuditExportControl kind="operations" query={f.query}/>}<AuditFilters timezone={me.timezone} access={false} values={f.draft} onChange={f.setDraft} submit={()=>{setSelected(null);f.submit();}} error={f.error}/>
     {list.error!==null?<RequestError error={list.error} retry={list.retry}/>:<Loading busy={list.busy}><Table size="small" rowKey="id" dataSource={list.data?.items ?? []} pagination={false} scroll={{x:'max-content'}} columns={[
       {title:'时间',render:(_:unknown,row:Operation)=>businessTime(row.occurred_at,me.timezone,true)}, {title:'执行人',render:(_:unknown,row:Operation)=>row.actor.name||row.actor.id||row.actor.kind},
       {title:'动作',dataIndex:'action'}, {title:'对象',render:(_:unknown,row:Operation)=>row.target.name||`${row.target.type}:${row.target.id}`},{title:'结果',dataIndex:'outcome'},
