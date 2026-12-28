@@ -1,8 +1,9 @@
 """Initial date-only single-source logical metric compiler.
 
 Trusted checked document and actual current catalog/actor only. No joins,
-filters, ratio/derived/time offsets, restricted metric grants, or query
-execution. The existing gateway still applies real row/column policies.
+ratio/derived/time offsets, restricted metric grants, or query execution.
+Only a bounded AND of string equalities on checked categorical columns is
+supported; the existing gateway still applies real row/column policies.
 """
 
 from __future__ import annotations
@@ -27,6 +28,12 @@ from datafoundation.semantic.simple_document import (
 
 
 @dataclass(frozen=True)
+class SimpleEquality:
+    left: str
+    value: str = field(repr=False)
+
+
+@dataclass(frozen=True)
 class SimpleOrder:
     by: str
     dir: Literal["asc", "desc"]
@@ -40,6 +47,7 @@ class SimpleQuery:
     end: date
     max_rows: int = 1000
     order: tuple[SimpleOrder, ...] = ()
+    where: tuple[SimpleEquality, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True)
@@ -80,10 +88,26 @@ def compile_simple(
             or item.dir not in {"asc", "desc"}
             for item in query.order
         )
+        or type(query.where) is not tuple
+        or len(query.where) > 10
+        or any(
+            type(term) is not SimpleEquality
+            or type(term.left) is not str
+            or not 3 <= len(term.left) <= 129
+            or type(term.value) is not str
+            or not 1 <= len(term.value) <= 1000
+            or "\x00" in term.value
+            for term in query.where
+        )
         or type(query.max_rows) is not int
         or not 1 <= query.max_rows <= (200 if actor.channel == "agent" else 10_000)
     ):
         raise DocInvalid("metric_query_invalid")
+    try:
+        for term in query.where:
+            term.value.encode("utf-8")
+    except UnicodeError:
+        raise DocInvalid("metric_query_invalid") from None
     try:
         doc = SimpleDocument.model_validate_json(checked.canonical_json)
     except ValidationError:
@@ -125,6 +149,8 @@ def compile_simple(
         else list(metric.dimensions)
     )
     if any(ref not in allowed for ref in query.dimensions):
+        raise DocInvalid("unknown_dimension")
+    if any(term.left not in allowed for term in query.where):
         raise DocInvalid("unknown_dimension")
     if any(ref.split(".")[0] != model_key or ref.split(".")[-1] not in dims for ref in allowed):
         raise DocInvalid("unknown_metric")
@@ -171,6 +197,23 @@ def compile_simple(
         raise DocInvalid("semantic_source_drift")
     if time_col.engine_type != "DATE":
         raise DocInvalid("metric_type_unsupported")
+    equality_filters: list[exp.Expression] = []
+    for term in query.where:
+        dimension = dims[term.left.split(".")[-1]]
+        column = cols[dimension.column]
+        if (
+            dimension.hidden
+            or dimension.type != "categorical"
+            or column.engine_type != "VARCHAR"
+            or (term.left, column.id) not in binding.dimensions
+        ):
+            raise DocInvalid("unknown_dimension")
+        equality_filters.append(
+            exp.EQ(
+                this=exp.column(column.name, quoted=True),
+                expression=exp.Literal.string(term.value),
+            )
+        )
     # Direct-column aggregates still require the checks above and the existing gateway below.
     col = exp.column(source_col.name, quoted=True) if source_col is not None else exp.Star()
     agg: exp.Expression
@@ -229,6 +272,14 @@ def compile_simple(
             )
         )
     )
+    if equality_filters:
+        clause = logical.args.get("where")
+        if not isinstance(clause, exp.Where):
+            raise DocInvalid("metric_query_invalid")
+        condition: exp.Expression = clause.this
+        for predicate in equality_filters:
+            condition = exp.And(this=condition, expression=predicate)
+        logical.set("where", exp.Where(this=condition))
     if groups:
         logical = logical.group_by(*groups)
     ordering = query.order or ((SimpleOrder(metric.key, "desc"),) if groups else ())
