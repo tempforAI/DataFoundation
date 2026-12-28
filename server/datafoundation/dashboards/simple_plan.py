@@ -1,7 +1,7 @@
 """Reserved initial dashboard planning; no data execution, persistence or subscription.
 
 Only absolute DATE ranges, one simple metric per card, time-range filters,
-and a bounded AND of categorical string equalities and membership.
+and a bounded AND of categorical string equalities, membership and secondary DATE ranges.
 Each request is compiled against the *current* actor and catalog; saved structure
 is not a permission. Unsupported query, chart and filter semantics fail closed.
 """
@@ -21,6 +21,7 @@ from datafoundation.gateway.rewrite import CatalogEntry
 from datafoundation.policy.decision import Grant, PolicyPrincipal
 from datafoundation.semantic.simple_compile import (
     CompiledSimple,
+    SimpleDateWindow,
     SimpleEquality,
     SimpleMembership,
     SimpleOrder,
@@ -84,10 +85,16 @@ class CategoricalMembership(_Shape):
     value: list[CategoryValue] = Field(min_length=1, max_length=1000, repr=False)
 
 
-CategoricalCondition = Annotated[
-    CategoricalEquality | CategoricalMembership, Field(discriminator="op")
+class TimeRangeCondition(_Shape):
+    left: str = Field(min_length=3, max_length=129)
+    op: Literal["in_range"]
+    value: DateRange = Field(repr=False)
+
+
+WhereCondition = Annotated[
+    CategoricalEquality | CategoricalMembership | TimeRangeCondition, Field(discriminator="op")
 ]
-EqualityGroup = Annotated[list[CategoricalCondition], Field(min_length=1, max_length=10)]
+EqualityGroup = Annotated[list[WhereCondition], Field(min_length=1, max_length=10)]
 
 
 class Order(_Shape):
@@ -150,6 +157,22 @@ def _days(value: DateRange, path: str) -> tuple[date, date]:
         raise DashboardInvalid(path) from None
 
 
+def _where_terms(
+    query: Query, path: str
+) -> tuple[SimpleEquality | SimpleMembership | SimpleDateWindow, ...]:
+    terms: list[SimpleEquality | SimpleMembership | SimpleDateWindow] = []
+    for j, group in enumerate(query.where):
+        for k, term in enumerate(group):
+            if isinstance(term, CategoricalEquality):
+                terms.append(SimpleEquality(term.left, term.value))
+            elif isinstance(term, CategoricalMembership):
+                terms.append(SimpleMembership(term.left, tuple(term.value)))
+            else:
+                start, end = _days(term.value, f"{path}.where[{j}][{k}].value")
+                terms.append(SimpleDateWindow(term.left, start, end))
+    return tuple(terms)
+
+
 def _parse(raw: object) -> Dashboard:
     try:
         _bounded_document(raw)
@@ -187,6 +210,7 @@ def _parse(raw: object) -> Dashboard:
         ):
             raise DashboardInvalid(path + ".query.group_by")
         _days(query.time_range, path + ".query.time_range")
+        _where_terms(query, path + ".query")
         r = w.layout
         if r.x + r.w > 24 or any(
             r.x < p.x + p.w and p.x < r.x + r.w and r.y < p.y + p.h and p.y < r.y + r.h
@@ -251,13 +275,7 @@ def _compile(
                     end,
                     query.limit,
                     order=tuple(SimpleOrder(item.by, item.dir) for item in query.order),
-                    where=tuple(
-                        SimpleEquality(term.left, term.value)
-                        if isinstance(term, CategoricalEquality)
-                        else SimpleMembership(term.left, tuple(term.value))
-                        for group in query.where
-                        for term in group
-                    ),
+                    where=_where_terms(query, f"widgets[{i}].query"),
                 ),
                 catalog=catalog,
                 actor=actor,

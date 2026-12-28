@@ -2,7 +2,7 @@
 
 No app authentication, credential, publication, quota, pagination executor, SQL,
 or outbound call. This is a deliberately narrow pure first shape: one static
-metric, fixed dimensions, absolute DATE boundaries, required date parameters.
+metric, fixed dimensions and grouped order, absolute DATE boundaries, required date parameters.
 A later real app authorizer must not substitute the publisher's identity.
 """
 
@@ -16,7 +16,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from datafoundation.semantic.simple_compile import SimpleQuery
+from datafoundation.semantic.simple_compile import SimpleOrder, SimpleQuery
 
 _KEY = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 _REF = re.compile(r"[a-z][a-z0-9_]{0,63}\.[a-z][a-z0-9_]{0,63}\Z")
@@ -40,13 +40,18 @@ class RangeShape(_Shape):
     end: DateText = Field(alias="to")
 
 
+class OrderShape(_Shape):
+    by: str = Field(min_length=1, max_length=129)
+    dir: Literal["asc", "desc"]
+
+
 class QueryShape(_Shape):
     metrics: list[Annotated[str, Field(max_length=64)]] = Field(min_length=1, max_length=1)
     group_by: list[Annotated[str, Field(max_length=129)]] = Field(
         default_factory=list, max_length=4
     )
     where: list[object] = Field(default_factory=list, max_length=0)
-    order: list[object] = Field(default_factory=list, max_length=0)
+    order: list[OrderShape] = Field(default_factory=list, max_length=3)
     compare: None = None
     time_range: RangeShape
     limit: int = Field(default=1000, ge=1, le=10_000)
@@ -78,6 +83,7 @@ class SimpleMetricTemplate:
     parameters: tuple[str, ...]
     query_limit: int
     page_size_max: int
+    order: tuple[SimpleOrder, ...] = ()
 
 
 def _day(value: object, path: str) -> date:
@@ -119,6 +125,9 @@ def parse_metric_template(
         not _KEY.fullmatch(metric)
         or any(not _REF.fullmatch(d) for d in q.group_by)
         or len(set(q.group_by)) != len(q.group_by)
+        or bool(q.order)
+        and not q.group_by
+        or any(item.by != metric and item.by not in q.group_by for item in q.order)
     ):
         raise TemplateInvalid("definition.query")
     start = _boundary(q.time_range.start, "definition.query.time_range.from")
@@ -142,6 +151,7 @@ def parse_metric_template(
         tuple(sorted(declared)),
         q.limit,
         page_size_max,
+        tuple(SimpleOrder(item.by, item.dir) for item in q.order),
     )
 
 
@@ -182,4 +192,6 @@ def bind_metric_template(
         raise TemplateInvalid("params")
 
     start, end = _range(resolve(template.start), resolve(template.end))
-    return SimpleQuery(template.metric, template.dimensions, start, end, limit)
+    return SimpleQuery(
+        template.metric, template.dimensions, start, end, limit, order=template.order
+    )
