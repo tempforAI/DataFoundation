@@ -1,0 +1,164 @@
+name: Maintenance CLI verification before loading
+'on':
+  push:
+    branches: ['codex/public-fixture-cli-c11-f76c58c']
+    paths:
+      - .github/workflows/public-fixture-cli-c11.yml
+      - server/tests/fixtures/maintenance/generate.py
+      - server/tests/fixtures/test_maintenance_verify_before_load.py
+permissions:
+  contents: read
+jobs:
+  verify-cli:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CI: 'true'
+      TZ: UTC
+      PYTHONDONTWRITEBYTECODE: '1'
+      BASE: 'f76c58ca93f2aa73bad853a63cc5843935d56695'
+      BASE_TREE: '36ee4e4caafd091d6ff8316dbbec521315f86d04'
+      GENERATOR: 'server/tests/fixtures/maintenance/generate.py'
+      TEST_FILE: 'server/tests/fixtures/test_maintenance_verify_before_load.py'
+      TEST_SHA: '054eddbb3a9b6723842f157ad139d0d9a952b6d7'
+      FIXED_GENERATOR_SHA: 'af6aa1199bbe4d5d2034a97eccb4d28ea0d4982e'
+      FLOW: '.github/workflows/public-fixture-cli-c11.yml'
+    steps:
+      - name: Check out the exact public commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify sole-parent ancestry, full public source scope and locked inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+          def filetree(ref):
+              out = {}
+              for rec in git("ls-tree", "-rlz", ref).split(b"\0"):
+                  if not rec:
+                      continue
+                  meta, path = rec.split(b"\t", 1)
+                  mode, typ, sha, size = meta.split()
+                  assert typ == b"blob"
+                  out[path.decode()] = (mode.decode(), sha.decode(), int(size))
+              return out
+          def parents(ref):
+              return git("show", "-s", "--format=%P", ref).decode().strip().split()
+          head, base = os.environ["GITHUB_SHA"], os.environ["BASE"]
+          src, test, flow = (os.environ[k] for k in ("GENERATOR", "TEST_FILE", "FLOW"))
+          fixed, testsha = (os.environ[k] for k in ("FIXED_GENERATOR_SHA", "TEST_SHA"))
+          assert git("rev-parse","HEAD").decode().strip() == head
+          assert git("rev-parse",base+"^{tree}").decode().strip() == os.environ["BASE_TREE"]
+          before, now = filetree(base), filetree(head)
+          assert len(before)==1318 and len(now)==1320
+          assert before[src][:2] == ("100755","101dab8350f4a175dd39beba74e855ed762ac03a")
+          assert before["server/requirements-dev.lock"][:2] == ("100644","8f9d43149dc7c471e772897b6435081ac193b255")
+          assert set(now)-set(before) == {test,flow} and not set(before)-set(now)
+          assert now[test][:2] == ("100644",testsha) and now[flow][0] == "100644"
+          changed = {p for p in before if before[p]!=now[p]}
+          parent = parents(head)
+          assert len(parent)==1
+          if parent == [base]:
+              assert not changed
+              stage = "regression against unmodified C10"
+          else:
+              assert parents(parent[0]) == [base] and changed == {src}
+              assert now[src][:2] == ("100755",fixed)
+              prior = filetree(parent[0])
+              assert set(prior)==set(now)
+              assert {p for p in prior if prior[p]!=now[p]} == {src}
+              assert prior[src]==before[src]
+              stage = "same regression against controlled fix"
+          for p in (src,test,flow):
+              assert git("hash-object","--",p).decode().strip() == now[p][1]
+          print(stage + "; 1,318 base files, exact mode/blob/size and frozen generation inputs checked")
+          PY
+      - name: Check runner budget and reserve private temporary working directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(nproc)" -ge 2
+          test "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -ge 6291456
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'END{print $4}')" -ge 10485760
+          own="$RUNNER_TEMP/df-fixture-cli-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"
+          mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+      - name: Set up Python 3.12
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install unchanged hash-locked development wheels
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$OWN/venv"
+          "$OWN/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$OWN/venv/bin/python" -m pip check
+          "$OWN/venv/bin/python" -c "import duckdb; assert duckdb.__version__=='2.0.1'"
+      - name: Check formatting, lint and repository-configured Python types
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$OWN/venv/bin/ruff" format --check --no-cache server scripts
+          "$OWN/venv/bin/ruff" check --no-cache server scripts
+          ( cd server; "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy" )
+      - name: Use the real CLI to verify and write a job-local offline stub
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 120s "$OWN/venv/bin/python" "$GENERATOR" --profile s10k --seed 20261216 --tenant T1 --verify --load stub --out "$OWN/manual"
+          test -s "$OWN/manual/manifest.json"
+          test -s "$OWN/manual/stub/extend-t1.json"
+          echo 'Real CLI verified and created its job-local stub file; no URL or database target.'
+      - name: Run CLI regression cases and six unchanged fixture checks
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          test "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -ge 4194304
+          test "$(df -Pk "$OWN" | awk 'END{print $4}')" -ge 6291456
+          originals=tests/fixtures/test_maintenance_generator.py
+          set +e
+          timeout 360s "$OWN/venv/bin/pytest" -q --tb=line --show-capture=no --basetemp="$OWN/pytest" --junitxml="$OWN/cli.xml" \
+            "tests/fixtures/test_maintenance_verify_before_load.py" \
+            "$originals::test_verify_reports_drift" "$originals::test_cli_refuses_expected_for_other_seed" \
+            "$originals::test_two_generations_identical_and_match_expected" "$originals::test_large_profiles_match_expected"
+          rc=$?
+          set -e
+          "$OWN/venv/bin/python" - "$rc" <<'PY'
+          import os, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          p=Path(os.environ["OWN"], "cli.xml"); rc=int(sys.argv[1])
+          if p.exists():
+              r=ET.parse(p).getroot()
+              cases=r.findall(".//testcase")
+              counts={k:sum(c.find(k) is not None for c in cases) for k in ("failure","error","skipped")}
+              print("Observed test cases:",len(cases),"nonpasses:",counts,"pytest exit:",rc)
+              if rc==0:
+                  assert len(cases)==10 and not any(counts.values())
+          else:
+              assert rc!=0, "pytest returned success without its report"
+          PY
+          exit "$rc"
+      - name: Check unchanged tracked source and remove only this job's synthetic output
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-fixture-cli-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [ -e "$own" ]; then
+            test -d "$own" && test ! -L "$own"
+            rm -rf -- "$own"
+          fi
+          test ! -e "$own"
+          git diff --exit-code
+          git diff --cached --exit-code
