@@ -1,0 +1,106 @@
+name: Verify ordinary CSV encoding and delimiter options
+'on':
+  push:
+    branches: ['codex/public-csv-parser-options-49cecfa']
+permissions:
+  contents: read
+jobs:
+  csv:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out the isolated public test branch
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - name: Check every original file, its mode and the two allowed additions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import os,subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          def entries(ref):
+              values={}
+              for row in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if row:
+                      meta,path=row.split(b"\t",1); mode,kind,sha,size=meta.decode().split()
+                      assert kind=="blob" and mode in {"100644","100755"}
+                      values[path.decode()]=(mode,sha,int(size))
+              return values
+          base="49cecfa5fe2f153e2f7520ae649920f3fcceef3f"; head=os.environ["GITHUB_SHA"]
+          test="server/tests/connect/test_csv_reparse_options_contract.py"; flow=".github/workflows/public-csv-parser-options.yml"
+          assert git("rev-parse","HEAD").decode().strip()==head
+          assert git("rev-parse",base+"^{tree}").decode().strip()=="d069d6e10684cb950bc99c02beb8a088a81fe48f"
+          old=entries(base); assert len(old)==1354 and not {test,flow}&set(old)
+          hist=git("rev-list","--first-parent",base+".."+head).decode().splitlines()
+          assert 1<=len(hist)<=3 and hist[0]==head
+          for n,ref in enumerate(hist):
+              assert git("show","-s","--format=%P",ref).decode().split()==[hist[n+1] if n+1<len(hist) else base]
+              new=entries(ref); assert len(new)==1356 and set(new)-set(old)=={test,flow}
+              assert all(new[k]==v for k,v in old.items())
+              assert new[test][0]==new[flow][0]=="100644"
+          assert entries(head)[test]==("100644","021649daff6393744522e14028aa918a69bb4cb0",8657)
+          print("1354 unchanged original files; one ordinary test module and one workflow; no product changes.")
+          PY
+      - name: Set up the existing Python version
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install the repository's hash-locked, binary-only Python dependencies
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-csv-parser-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+      - name: Check Python formatting, lint and configured types
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! "$OWN/venv/bin/ruff" format --check --no-cache server scripts; then
+            "$OWN/venv/bin/ruff" format --diff --no-cache server/tests/connect/test_csv_reparse_options_contract.py || true
+            exit 1
+          fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy")
+      - name: Read only fixed, job-owned synthetic CSV examples through the original option and parser functions
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        working-directory: server
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          DF_TEST_GATE=1 timeout 90s "$OWN/venv/bin/pytest" -q --tb=line --show-capture=no --basetemp="$OWN/examples" --junitxml="$OWN/results.xml" "tests/connect/test_csv_reparse_options_contract.py"
+          status=$?
+          set -e
+          "$OWN/venv/bin/python" - "$status" <<'PY'
+          import os,sys
+          from xml.etree import ElementTree as ET
+          expected=["test_explicit_encoding_preserves_six_options_and_csv_values[utf-8]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-8-sig]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-16]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-16-le]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-16-be]","test_explicit_encoding_preserves_six_options_and_csv_values[gb18030]","test_explicit_encoding_preserves_six_options_and_csv_values[big5]","test_explicit_encoding_preserves_six_options_and_csv_values[latin-1]","test_gb18030_semicolon_skip_seven_without_header","test_utf8_tab_header_and_skip_preserve_null_format","test_auto_encoding_delimiter_and_null_format_round_trip","test_changing_only_delimiter_changes_columns_not_other_options"]
+          rows=ET.parse(os.path.join(os.environ["OWN"],"results.xml")).getroot().findall(".//testcase")
+          names=[r.attrib["name"] for r in rows]
+          assert sorted(names)==sorted(expected)
+          failures=sum(r.find("failure") is not None for r in rows)
+          errors=sum(r.find("error") is not None for r in rows)
+          skipped=sum(r.find("skipped") is not None for r in rows)
+          print("Ordinary CSV parser cases:",len(rows),"passed:",len(rows)-failures-errors-skipped,"failed:",failures,"errors:",errors,"skipped:",skipped)
+          assert int(sys.argv[1])==failures==errors==skipped==0
+          PY
+      - name: Prove tracked source and its original lock remain unchanged
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object server/requirements-dev.lock)" = 8f9d43149dc7c471e772897b6435081ac193b255
+          git diff --exit-code
+          git diff --cached --exit-code
