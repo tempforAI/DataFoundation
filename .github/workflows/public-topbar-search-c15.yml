@@ -1,0 +1,145 @@
+name: Visible dataset preview in the top search bar
+'on':
+  push:
+    branches: ['codex/public-topbar-search-c15-97783b4']
+    paths:
+      - '.github/workflows/public-topbar-search-c15.yml'
+      - 'web/src/app/TopbarDatasetSearch.test.tsx'
+      - 'web/src/app/App.tsx'
+      - 'web/src/app/TopbarDatasetSearch.tsx'
+permissions:
+  contents: read
+jobs:
+  topbar-preview:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CI: 'true'
+      TZ: UTC
+      BASE: '97783b464b472125b899c8fea7d356c5954ee332'
+      CODE_BASE: 'afdf3283fca0e0ded8aa1393137cf0aeac1e530c'
+      PARENT: '97783b464b472125b899c8fea7d356c5954ee332'
+    steps:
+      - name: Check out the reviewed public frontend
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify the documentation-only parent and exact public product scope
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list -n1 --parents HEAD)" = "$GITHUB_SHA $PARENT"
+          test "$(git rev-list -n1 --parents "$BASE")" = "$BASE $CODE_BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = '47003562729b2c33eae27e5715cd478fadf07f5d'
+          test "$(git rev-parse "$CODE_BASE^{tree}")" = 'b2f986743ccb63e9545094e08566f1fd6d382bdb'
+          python3 - <<'PY'
+          import os, subprocess
+          def read(ref):
+              records={}
+              for item in subprocess.check_output(["git","ls-tree","-rlz",ref]).split(b"\0"):
+                  if item:
+                      meta,path=item.split(b"\t",1)
+                      mode,kind,sha,size=meta.decode().split()
+                      assert kind=="blob"
+                      records[path.decode()]=(mode,sha,int(size))
+              return records
+          code,old,now=read(os.environ["CODE_BASE"]),read(os.environ["BASE"]),read("HEAD")
+          assert (len(code),len(old),len(now))==(1328,1329,1332)
+          assert set(old)-set(code)=={"docs/progress/2026-12-29-public-c9-c14.md"} and not set(code)-set(old)
+          assert {p for p in code if code[p]!=old[p]}=={"docs/progress/README.md"}
+          assert old["docs/progress/README.md"]==("100644","536aa23a12c5058027318c816292557cb391ad7a",12840)
+          assert old["docs/progress/2026-12-29-public-c9-c14.md"]==("100644","53ca82a50210efde6e4354a7d078e48e7cdeb5b8",5586)
+          app,flow="web/src/app/App.tsx",".github/workflows/public-topbar-search-c15.yml"
+          candidates={"web/src/app/TopbarDatasetSearch.test.tsx":["dd7768b9f019ef47d1da00e5a001a606afb837e0",17731],"web/src/app/App.tsx":["5ce9e1a11643ec806b1a49caf494534b12feda87",3283],"web/src/app/TopbarDatasetSearch.tsx":["559a99f3d892f3e3da735653e14dac2dc77045b5",5596]}
+          assert not set(old)-set(now)
+          assert set(now)-set(old)==(set(candidates)-{app})|{flow}
+          assert {p for p in old if old[p]!=now[p]}=={app}
+          assert old[app]==("100644","b26a8ea9d2eb1f93d24fa7c83174feaf7f17af05",3324)
+          for p,(sha,size) in candidates.items():
+              assert now[p]==("100644",sha,size),p
+          assert now[flow][0]=="100644"
+          assert now["web/package-lock.json"][1]=="0f653ffe0b91994b6090f4a6482cf3ad01eeb583"
+          assert now["web/src/app/router.tsx"]==code["web/src/app/router.tsx"]
+          assert now["web/src/features/sql/workspace.tsx"]==code["web/src/features/sql/workspace.tsx"]
+          assert now["server/datafoundation/connect/catalog_routes.py"]==code["server/datafoundation/connect/catalog_routes.py"]
+          print("Verified unchanged C14 product under the documentation parent, one existing App change, two new web files and a single CI workflow. No API, authorization, data source, router, SQL workspace or dependency lock changed.")
+          PY
+      - name: Set up the established Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install the existing locked web dependencies
+        id: install
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck the application and tests
+        working-directory: web
+        run: npm run typecheck
+      - name: Run the repository lint and architecture guard
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run lint
+      - name: Build the normal web application without deploying
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run build
+      - name: Exercise the real search bar, route clicks and unchanged editor/catalog regressions
+        id: component
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          set -u
+          failed=0
+          run_group() {
+            group="$1"; shift
+            npm test -- "$@" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/df-c15-$group.json" || failed=1
+          }
+          run_group search src/app/TopbarDatasetSearch.test.tsx
+          run_group handoff src/features/catalog/CatalogSqlDraft.test.tsx
+          run_group detail src/features/catalog/DatasetOverview.test.tsx src/features/catalog/DatasetColumns.test.tsx
+          run_group catalog src/features/catalog/Catalog.test.tsx src/features/catalog/CatalogSort.test.tsx src/features/catalog/CatalogSpace.test.tsx
+          run_group filters src/features/catalog/CatalogEmptyFilters.test.tsx src/features/catalog/CatalogQuality.test.tsx
+          run_group store src/shared/draftStore.test.ts
+          run_group restore src/features/sql/model.test.ts -t 'uses UUIDv4 and restores only known SQL text tabs'
+          run_group shell src/app/App.test.tsx -t 'fetches me before rendering shell'
+          exit "$failed"
+      - name: Check every selected test name and actual result
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const expected={"src/features/catalog/Catalog.test.tsx":["shows returned catalog descriptions freshness and drift on the same paged GET"],"src/features/catalog/CatalogSort.test.tsx":["restores the server sort from the URL and keeps returned order through paging and history","resets only the offset when changing sort and preserves the default request when restored"],"src/features/catalog/CatalogSpace.test.tsx":["restores the visible space from the URL and changes server pages without losing other filters","keeps the all-spaces option with an empty visible tree and honest empty dataset result"],"src/features/catalog/CatalogEmptyFilters.test.tsx":["clears all empty-result filters in one navigation while retaining sort page size and other URL values","does not offer clearing for the successful empty unfiltered catalog","waits for a successful response before offering clearing","does not offer clearing when the filtered request fails","does not confuse an empty out-of-range page with zero matches","does not offer clearing when the filtered page contains returned datasets","offers clearing for a successful zero-match q=missing filter","offers clearing for a successful zero-match kind=lake filter","offers clearing for a successful zero-match space=raw filter"],"src/features/catalog/CatalogQuality.test.tsx":["keeps the original tier-one request and hides quality even when a shared URL contains a quality choice","restores the quality URL and preserves the server-filtered page total through paging and history","resets only the offset for a new quality choice and removes the optional API field when all qualities are selected","does not send an unsupported quality query value or treat it as an active filter","shows only the returned quality metadata at tier 2 without requiring pipeline management or lake access","shows only the returned quality metadata at tier 3 without requiring pipeline management or lake access","clears empty quality_status=failed together with existing filters and restores it on back navigation","clears empty q=missing&kind=lake&space=raw&quality_status=unknown together with existing filters and restores it on back navigation"],"src/features/catalog/DatasetColumns.test.tsx":["shows the returned column dictionary and actual current masking metadata","keeps missing labels and classifications unfilled while reporting the returned mask rule"],"src/features/catalog/DatasetOverview.test.tsx":["shows only current returned logical key and required-filter names in their declared order","describes a visibility-projected key as returned metadata rather than a proven complete key","keeps empty projected lists explicitly unreturned instead of claiming no keys or restrictions","shows a large-table notice from the returned flag even when the row estimate is absent","does not infer a large-table notice from the displayed estimate when the returned flag is false","uses only the new detail response after normal navigation to another dataset"],"src/shared/draftStore.test.ts":["按租户、用户、编辑器分键;取回即删"],"src/features/sql/model.test.ts":["uses UUIDv4 and restores only known SQL text tabs"],"src/app/App.test.tsx":["fetches me before rendering shell and never displays undelivered/unauthorized navigation"],"src/features/catalog/CatalogSqlDraft.test.tsx":["creates only the fixed visible-dataset draft on a real click and never auto-runs it","quotes both valid logical identifier parts for an ordinary reserved-word name","preserves two unsaved editors, their order and active tab across catalog navigation and back/forward without replay","does not consume SSO text while browsing and restores every old editor before appending a clicked dataset","keeps an initialized ten-tab workspace unchanged and stays in the catalog when there is no room","restores ten SSO editors only after entering the console and shows the limit without replacing any of them","does not persist the in-memory workspace when the actual App instance is remounted","preserves the original bare Console restore and edit path without a workspace provider","destroys old editor memory when the actual session tenant scope changes","destroys old editor memory when the actual session user scope changes","destroys old editor memory when the actual session feature scope changes","does not offer an SQL draft for an unsupported returned feature row or session","does not offer an SQL draft for an unsupported returned query row or session","does not offer an SQL draft for an unsupported returned api-only row or session","does not offer an SQL draft for an unsupported returned identifier row or session","does not offer an SQL draft for an unsupported returned full-name row or session"],"src/app/TopbarDatasetSearch.test.tsx":["previews five actual visible dataset names and descriptions, then opens the real returned detail route on click","keeps ordinary Enter navigation to the catalog with the unchanged keyword","debounces rapid ordinary typing and requests only the final dataset keyword","aborts an outdated request and never displays its late response for a newer word","does not request blank or overlong words and applies the existing 200 Unicode-code-point limit without truncation","offers keyboard focus through result links and Escape dismisses the preview without navigating","distinguishes loading and cancels a cleared word without exposing the old result","shows a distinct empty state from the existing lawful empty search response","shows a distinct read failure and does not fabricate dataset results","does not render a search field or send a search request without the existing catalog feature","keeps the search text and result memory out of a new App instance","reopens the same pending word after Escape and ignores the earlier canceled response","clears through the actual search clear button without navigating away from the current page","destroys old input and pending results on an actual session tenant change","destroys old input and pending results on an actual session user change","destroys old input and pending results on an actual session feature change"]};
+          const excluded={"src/app/App.test.tsx":["preserves benign return path/query, stops third redirect in 60s, removes only markers","rejects foreign/traversal links and never presents javascript credentials as main links","uses one permission/tier guard for navigation and direct paths"],"src/features/sql/model.test.ts":["copies only the current shown page and protects formula cells","only exposes actual eligible export and same-ID one-time download"]};
+          const seen=new Set(),bad=[];let passed=0,failed=0,notRun=0;
+          for(const group of ['search','handoff','detail','catalog','filters','store','restore','shell']){
+            const fpath=path.join(process.env.RUNNER_TEMP,'df-c15-'+group+'.json');
+            if(!fs.existsSync(fpath)){bad.push(group+': missing result');continue;}
+            const result=JSON.parse(fs.readFileSync(fpath,'utf8'));
+            if(!result.success)bad.push(group+': suite failed');
+            for(const file of result.testResults){
+              const name=path.relative(process.cwd(),file.name);
+              assert.ok(Object.hasOwn(expected,name)&&!seen.has(name),name);seen.add(name);
+              const selected=[],other=[];
+              for(const a of file.assertionResults){
+                if(a.status==='passed'){passed++;selected.push(a.title);}
+                else if(a.status==='failed'){failed++;selected.push(a.title);bad.push(name+': '+a.title);}
+                else {notRun++;other.push(a.title);}
+              }
+              assert.deepEqual(selected.sort(),[...expected[name]].sort(),name+': selected');
+              assert.deepEqual(other.sort(),[...(excluded[name]||[])].sort(),name+': intentionally unselected');
+            }
+          }
+          console.log(JSON.stringify({files:seen.size,passed,failed,notRun,issues:bad}));
+          assert.equal(seen.size,12);assert.equal(passed,65);assert.equal(failed,0);assert.equal(notRun,5);assert.deepEqual(bad,[]);
+          JS
+      - name: Recheck tracked source and original dependency lock
+        if: always() && steps.source.outcome == 'success'
+        run: git diff --exit-code HEAD --

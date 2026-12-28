@@ -1,4 +1,4 @@
-import { Button, Input, Layout, Menu, Space, Tag, Typography } from 'antd';
+import { Button, Layout, Menu, Space, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
@@ -8,6 +8,7 @@ import { useWorkCounts } from '../features/tasks/useWorkCounts';
 import { SqlWorkspaceProvider } from '../features/sql/workspace';
 import { SessionProvider, useSession } from './session';
 import { mainLink } from './sessionUrl';
+import { TopbarDatasetSearch } from './TopbarDatasetSearch';
 
 function Shell(): ReactElement {
   const { me, logout } = useSession();
@@ -25,7 +26,7 @@ function Shell(): ReactElement {
       <Space><Typography.Title level={4} style={{ margin: 0 }}>数据基座</Typography.Title>
         <Tag>{me.deployment.tier === 1 ? '连接版' : me.deployment.tier === 2 ? '留存版' : '企业版'}</Tag></Space>
       <Space wrap>
-        {me.features.includes('df.catalog.view') && <Input.Search aria-label="全局搜索" placeholder="搜索数据集" onSearch={(q) => { void navigate('/catalog?q='+encodeURIComponent(q)); }} style={{width:180}}/>}
+        {me.features.includes('df.catalog.view') && <TopbarDatasetSearch key={JSON.stringify([me.tenant.id,me.user.id])}/>}
         <Typography.Text>{me.tenant.name} · {me.user.name}</Typography.Text>
         <Link to="/tasks">任务中心{counts.running!==null&&counts.running>0&&<Tag color="processing">{counts.running}</Tag>}</Link>
         <Link to="/notifications">通知中心{counts.unread!==null&&counts.unread>0&&<Tag color="blue">{counts.unread}</Tag>}</Link>
