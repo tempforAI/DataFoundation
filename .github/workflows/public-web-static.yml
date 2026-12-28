@@ -1,0 +1,55 @@
+name: Public DataFoundation Web static and build
+
+'on':
+  push:
+    branches:
+      - codex/public-ci-web-static-3e2870e
+    paths:
+      - .github/workflows/public-web-static.yml
+
+permissions:
+  contents: read
+
+jobs:
+  web-static-build:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-ci-web-static-3e2870e'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+    steps:
+      - name: Check out only this public commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the public baseline and workflow-only change
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD^)" = "3e2870e4569312579b2dabb0accdfb55a3a0dd29"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/public-web-static.yml"
+          git diff --quiet HEAD^ HEAD -- web/package.json web/package-lock.json
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install locked public Web dependencies
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          npm ci --no-audit --no-fund
+      - name: Typecheck
+        working-directory: web
+        run: npm run -s typecheck
+      - name: Build
+        working-directory: web
+        run: npm run -s build
+      - name: Verify tracked Web source and lock did not change
+        shell: bash
+        run: git diff --quiet HEAD -- web
