@@ -1,0 +1,222 @@
+name: Verify explicit XLSX sheet selection and its matching parse preview
+'on':
+  push:
+    branches: ["codex/public-xlsx-reparse-c25-393be75"]
+permissions:
+  contents: read
+jobs:
+  web:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the candidate and its public parent
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - name: Verify the exact public base and allow only the reviewed workbook page and tests
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import os, subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          def blobs(ref):
+              rows={}
+              for obj in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if obj:
+                      meta,path=obj.split(b"\t",1); mode,kind,sha,size=meta.decode().split()
+                      assert kind=="blob" and mode in {"100644","100755"}
+                      rows[path.decode()]=(mode,sha,int(size))
+              return rows
+          base="393be7513b4f2b6e7ff8fb0da7154b344ed2e34a"; head=os.environ["GITHUB_SHA"]; page="web/src/features/sources/FileVersion.tsx"
+          flow=".github/workflows/public-xlsx-reparse-c25.yml"; test="web/src/features/sources/FileVersion.xlsxReparse.test.tsx"
+          frozen={"web/src/features/sources/FileVersion.tsx":["100644","0575bc3cc7333116ddccfea4f0de6b01bb29503a",15936],"web/src/features/sources/csvReparse.ts":["100644","a9e75e7607ea0a01514bfaab29357beb59424338",3207],"web/src/features/sources/CsvReparseDialog.tsx":["100644","21036f4e4c7b6587e7a726cb90762b307f3eee20",3652],"web/src/features/sources/fileLanding.ts":["100644","2f4ca87aa4241c6651bb2d83af7848b28253889e",2902],"web/src/api/client.ts":["100644","82ba5441f056ef18ea227c740737714feb1da9b0",6903],"web/src/app/router.tsx":["100644","89adc7413e48a2f0badd85eccbe7b91eadbc17a3",6404],"web/src/app/session.tsx":["100644","28dd71b760178ef9951b17e53f5225a5ae9e8252",7378],"web/package-lock.json":["100644","0f653ffe0b91994b6090f4a6482cf3ad01eeb583",175214],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255",99129],"server/datafoundation/connect/files/routes.py":["100644","77bfa598e6fec1d74206017c5de3519210c93c60",9824],"server/datafoundation/connect/files/service.py":["100644","66a67cefcf47d0879aa079c68cee2467c367efb6",15089],"server/datafoundation/connect/files/task.py":["100644","fa63b4c9584be3d27661023006d3f79185fe021d",18030],"server/datafoundation/connect/files/preflight.py":["100644","88f28e911a23ba0a81f7a3a71ce106f8c9236939",11800],"web/src/features/sources/FileVersion.test.tsx":["100644","ed8c327d26ad599561b0582408771442a94c84ad",4013],"web/src/features/sources/FileVersion.metadata.test.tsx":["100644","2d6dc64380313c77ba8f8e6f590d54bf750ff718",5921],"web/src/features/sources/SourceDetail.test.tsx":["100644","d2e56a693e1f548d929f3953b76384915f65f0d8",2610],"web/src/features/sources/FileVersion.landing.test.tsx":["100644","a706ea548da6001dba0c58a8b8cb27974cfc9e8a",25630],"web/src/features/sources/FileVersion.reparse.test.tsx":["100644","63dc12f6de84237eaeb15807044e0d812e2c21e7",31112]}
+          reviewed={"web/src/features/sources/FileVersion.tsx":["100644","3ac6e92816531d876b31bf6cb477548688f31256",22534],"web/src/features/sources/xlsxReparse.ts":["100644","e2e65e75f4416f28788c3f9f39850eca7851651c",6302],"web/src/features/sources/XlsxReparseDialog.tsx":["100644","0c2c85ff674cee270becf860b0f2f7a8b7c157d1",3431]}
+          testcase=["100644","42956672bd000c007595a6fdb538292e695db1f9",38966]
+          old=blobs(base); assert len(old)==1358
+          assert git("rev-parse",base+"^{tree}").decode().strip()=="e3ecdfaff90fa0c9e72a61b1c47586794cd862c1"
+          assert git("rev-parse","HEAD").decode().strip()==head
+          assert all(old[p]==tuple(v) for p,v in frozen.items())
+          assert not {flow,test}.intersection(old) and set(reviewed).intersection(old)=={page}
+          chain=[b.decode() for b in git("rev-list","--first-parent",base+".."+head).splitlines()]
+          assert 1<=len(chain)<=6 and chain[0]==head
+          for index,sha in enumerate(chain):
+              parent=chain[index+1] if index+1<len(chain) else base
+              assert git("show","-s","--format=%P",sha).decode().strip().split()==[parent]
+              rows=blobs(sha)
+              assert all(rows.get(p)==v for p,v in old.items() if p!=page)
+              assert page in rows and rows[flow][0]=="100644" and rows[test]==tuple(testcase)
+              fixed_base=rows[page]==old[page]
+              if parent==base: assert fixed_base
+              if fixed_base:
+                  assert set(rows)-set(old)=={test,flow}
+              else:
+                  assert set(rows)-set(old)=={test,flow}|(set(reviewed)-{page})
+                  assert all(rows[p]==tuple(v) for p,v in reviewed.items())
+                  prev=blobs(parent); assert rows[test]==prev[test] and rows[flow]==prev[flow]
+          now=blobs(head)
+          print("Public base files:",len(old),"; synthetic test files plus candidate:",len(now))
+          print("Unchanged source under baseline test" if now[page]==old[page] else "Only the reviewed workbook-selection UI is changed")
+          with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf-8") as out:
+              print("product="+("false" if now[page]==old[page] else "true"),file=out)
+          PY
+      - name: Set up the established Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install the unchanged locked frontend dependencies
+        id: install
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck the application and tests
+        working-directory: web
+        run: npm run typecheck
+      - name: Lint the application and check the original architecture boundaries
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run lint
+      - name: Build the normal frontend without deploying
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run build
+      - name: Exercise the real file-version route with synthetic workbook responses and the original 92 cases
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          set -u
+          failed=0
+          run_group() {
+            group="$1"; shift
+            timeout 240s npm test -- "$@" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/df-c25-$group.json" || failed=1
+          }
+          run_group workbooks src/features/sources/FileVersion.xlsxReparse.test.tsx
+          run_group reparse src/features/sources/FileVersion.reparse.test.tsx
+          run_group mapping src/features/sources/FileVersion.landing.test.tsx
+          run_group previews src/features/sources/FileVersion.test.tsx src/features/sources/FileVersion.metadata.test.tsx
+          run_group source src/features/sources/SourceDetail.test.tsx
+          exit "$failed"
+      - name: Check every selected test name and actual result without turning skips into passes
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const expected={"src/features/sources/FileVersion.test.tsx":["shows returned logical types and keeps legacy file preview metadata without guessing precision"],"src/features/sources/FileVersion.metadata.test.tsx":["shows the returned CSV encoding and sheet dimensions on the file-version route without landing","shows XLSX sheet dimensions including zero columns and retains the hidden-sheet label","does not invent CSV encoding or column totals when metadata was not returned"],"src/features/sources/SourceDetail.test.tsx":["shows distinct lifecycle, connectivity and discovery, but no write controls to discover-only user","only exposes real write controls after effective server manage is present"],"src/features/sources/FileVersion.landing.test.tsx":["previews every chosen mapping through the production route and submits once only after explicit confirmation","does not silently omit a checked sheet whose logical name is still empty","refuses two selected sheets mapped to the same logical name","refuses twenty-one selected mappings instead of truncating the visible selection","cancels a complete preview without sending a landing request","previews the newly edited complete selection rather than replaying a cancelled mapping","closes and freezes an old confirmation during a same-path delayed metadata refresh","refuses the entire old selection when a selected sheet disappears in the refreshed metadata","keeps submission frozen after a failed refresh instead of restoring an old confirmation","does not carry a selection to another file version or replay it on return","does not enable landing when the returned file identity does not match the route","keeps an unparsed returned sheet read-only without inventing selectable column metadata","does not describe a rejected occupied target as overwrite success or automatically retry it","ignores a previous version acceptance after navigation without submitting the new version","confirms exactly the returned single CSV mapping without putting raw in the request","keeps contradictory parse metadata read-only rather than inferring a parsed sheet","keeps an untrackable acceptance from being treated as a completed job or submitted again","keeps the returned sheet selected but refuses the invalid target name with uppercase","keeps the returned sheet selected but refuses the invalid target name with punctuation","keeps the returned sheet selected but refuses the invalid target name with reserved prefix","keeps the returned sheet selected but refuses the invalid target name with over 63 characters","keeps the returned sheet selected but refuses the invalid target name with surrounding spaces","clears the pending selection after the current user changes","clears the pending selection after the current tenant changes","does not enable landing when tier 2, while preserving the returned read-only preview","does not enable landing when tier 3, while preserving the returned read-only preview","does not enable landing when worker unavailable, while preserving the returned read-only preview","does not enable landing when source-management feature absent, while preserving the returned read-only preview","does not enable landing when returned source not manageable, while preserving the returned read-only preview","does not enable landing when source response belongs to another source, while preserving the returned read-only preview","does not enable landing when file not ready, while preserving the returned read-only preview","does not enable landing when original file removed, while preserving the returned read-only preview","does not enable landing when tenant identity absent, while preserving the returned read-only preview","does not enable landing when user identity absent, while preserving the returned read-only preview"],"src/features/sources/FileVersion.reparse.test.tsx":["uses the production route to preserve all six stored options, confirm once and manually view only the matching new preview","starts from stored null encoding rather than the detected preview and forbids a no-change submission","changes only delimiter while preserving stored auto encoding, null format and non-default header and skipped rows","changes only encoding while retaining explicit CSV format and the unchanged tab delimiter","keeps a cancelled edit read-only and leaves the original preview and saved options untouched","does not submit a cancelled confirmation or replay its edited draft on the next edit","requires the user to clear an existing landing mapping instead of silently discarding it during reparse editing","closes the confirmation and freezes editing while a same-path refresh waits for its new metadata","does not show retained old columns as a new preview while the accepted task is merely uploaded","does not enable a matching new preview until the newly requested response really arrives","keeps a failed accepted parse from regaining landing or resubmitting automatically","distinguishes an explicit backend rejection and requires a fresh read before the user may confirm new options","treats an uncertain network result as unconfirmed and never invents a task link or resubmits it","can submit a reparse from an identified failed CSV while preserving the six stored fields","does not carry an edited confirmation to another version or replay it on return","ignores a delayed previous-version acceptance and does not attach it to the current version","does not promote stale fields to this task preview for wrong task","does not promote stale fields to this task preview for different options","does not promote stale fields to this task preview for different source","does not promote stale fields to this task preview for different format","warns about an invalid or previous task receipt synthetic-invalid-id without a fake link or a second submission","warns about an invalid or previous task receipt 00000000-0000-4000-8000-000000000705 without a fake link or a second submission","clears the draft when the current user changes","clears the draft when the current tenant changes","ignores an accepted old-session receipt after the current user changes","ignores an accepted old-session receipt after the current tenant changes","does not reconstruct or default stored options with missing encoding","does not reconstruct or default stored options with missing delimiter","does not reconstruct or default stored options with missing skip_rows","does not reconstruct or default stored options with missing header","does not reconstruct or default stored options with missing format_hint","does not reconstruct or default stored options with missing sheets","does not reconstruct or default stored options with extra saved field","does not reconstruct or default stored options with input-only auto stored as an encoding","does not reconstruct or default stored options with unsupported delimiter","does not reconstruct or default stored options with non-boolean saved header","does not reconstruct or default stored options with non-integral skipped rows","does not reconstruct or default stored options with skipped rows above the saved bound","does not reconstruct or default stored options with XLSX hint in CSV metadata","does not reconstruct or default stored options with nonempty CSV sheet selection","keeps the ordinary preview read-only for unidentified .csv suffix instead of inventing reparse eligibility","keeps the ordinary preview read-only for XLSX file instead of inventing reparse eligibility","keeps the ordinary preview read-only for an active parse instead of inventing reparse eligibility","keeps the ordinary preview read-only for previous job identity missing instead of inventing reparse eligibility","keeps the ordinary preview read-only for previous job identity malformed instead of inventing reparse eligibility","keeps the ordinary preview read-only for deleted original instead of inventing reparse eligibility","keeps the ordinary preview read-only for tier 2 instead of inventing reparse eligibility","keeps the ordinary preview read-only for worker unavailable instead of inventing reparse eligibility","keeps the ordinary preview read-only for management feature absent instead of inventing reparse eligibility","keeps the ordinary preview read-only for returned source not manageable instead of inventing reparse eligibility","keeps the ordinary preview read-only for tenant identity absent instead of inventing reparse eligibility","keeps the ordinary preview read-only for user identity absent instead of inventing reparse eligibility"],"src/features/sources/FileVersion.xlsxReparse.test.tsx":["uses the production route to select visible sheet 21, preserve five options and manually view only the matching fresh workbook","treats default empty sheets and the first twenty checked visible sheets as the same effective selection","does not call a different historical explicit sheet order a selection change","emits changed selections in workbook order even when the user checks the later sheet first","does not silently remove one of twenty selected sheets when the user temporarily checks a twenty-first","does not submit an empty selection or reinterpret it as the default first twenty sheets","cancels an edit without altering the stored workbook or starting a task","cancels the confirmation and restores the actual old selection on the next edit","requires manual clearance of an existing landing draft before opening workbook selection","closes a confirmation and freezes the old selection during a delayed same-path metadata refresh","does not reuse a vanished sheet from the previous confirmation after refresh","does not promote retained workbook structures while the accepted parse is only uploaded","waits for the actual matching new metadata response before offering this preview","does not expose the retained old workbook after the accepted reparse fails","reports an explicit not-ready rejection as unaccepted and requires manual refresh before editing again","keeps an uncertain outcome unconfirmed without inventing a task link or automatically resubmitting","does not reopen uncertain submission after a failed refresh and a later return of the same old ready workbook","does not carry an edited confirmation to another workbook or replay it on return","ignores a delayed previous-workbook receipt after navigation","does not attribute a receipt to a newly returned different source on the same route","does not display or edit another returned file identity under the current route","does not call old or mismatched structures this task preview for another job","does not call old or mismatched structures this task preview for another format","does not call old or mismatched structures this task preview for a changed retained header","does not call old or mismatched structures this task preview for a changed submitted sheet order","does not call old or mismatched structures this task preview for a missing workbook entry","does not call old or mismatched structures this task preview for a changed hidden flag","does not call old or mismatched structures this task preview for a reordered workbook catalogue","does not call old or mismatched structures this task preview for the old actual selected set","does not call old or mismatched structures this task preview for a newly selected sheet without parsed columns","keeps the invalid or previous task receipt untrackable-receipt from permitting another submission","keeps the invalid or previous task receipt 00000000-0000-4000-8000-000000000905 from permitting another submission","keeps the invalid or previous task receipt null from permitting another submission","clears the workbook draft when the current user changes","clears the workbook draft when the current tenant changes","does not show a previous user receipt to the new session","does not show a previous tenant receipt to the new session","keeps the workbook read-only rather than reconstructing options with missing encoding","keeps the workbook read-only rather than reconstructing options with missing delimiter","keeps the workbook read-only rather than reconstructing options with missing skip_rows","keeps the workbook read-only rather than reconstructing options with missing header","keeps the workbook read-only rather than reconstructing options with missing format_hint","keeps the workbook read-only rather than reconstructing options with missing sheets","keeps the workbook read-only rather than reconstructing options with an extra saved field","keeps the workbook read-only rather than reconstructing options with request-only auto stored as encoding","keeps the workbook read-only rather than reconstructing options with a CSV format hint","keeps the workbook read-only rather than reconstructing options with an unknown saved sheet","keeps the workbook read-only rather than reconstructing options with a hidden saved sheet","keeps the workbook read-only rather than reconstructing options with a duplicate saved sheet","does not infer a safe worksheet inventory from a duplicate workbook name","does not infer a safe worksheet inventory from a hidden selected item","does not infer a safe worksheet inventory from a selected item with no parsed columns","does not infer a safe worksheet inventory from a contradictory unselected parsed item","does not invent workbook-editing eligibility for an unidentified xlsx suffix","does not invent workbook-editing eligibility for a failed parse retaining an old workbook","does not invent workbook-editing eligibility for an uploaded parse retaining an old workbook","does not invent workbook-editing eligibility for a missing previous job","does not invent workbook-editing eligibility for a malformed previous job","does not invent workbook-editing eligibility for a deleted original","does not invent workbook-editing eligibility for tier 2","does not invent workbook-editing eligibility for an unavailable worker","does not invent workbook-editing eligibility for no source-management feature","does not invent workbook-editing eligibility for a read-only returned source","does not invent workbook-editing eligibility for a missing tenant identity","does not invent workbook-editing eligibility for a missing user identity"]};
+          const seen=new Set(),issues=[];let passed=0,failed=0,notRun=0;
+          for(const group of ['workbooks','reparse','mapping','previews','source']){
+            const report=path.join(process.env.RUNNER_TEMP,'df-c25-'+group+'.json');
+            if(!fs.existsSync(report)){issues.push(group+': missing result');continue;}
+            const result=JSON.parse(fs.readFileSync(report,'utf8'));if(!result.success)issues.push(group+': suite failed');
+            for(const file of result.testResults){
+              const name=path.relative(process.cwd(),file.name);assert.ok(Object.hasOwn(expected,name)&&!seen.has(name));seen.add(name);
+              const titles=[];let fp=0,ff=0,fu=0;
+              for(const a of file.assertionResults){
+                titles.push(a.title);
+                if(a.status==='passed'){fp++;passed++;}else if(a.status==='failed'){ff++;failed++;issues.push(name+': '+a.title);}
+                else{fu++;notRun++;issues.push(name+': '+a.status+': '+a.title);}
+              }
+              console.log(name,JSON.stringify({passed:fp,failed:ff,notRun:fu}));
+              assert.deepEqual(titles.sort(),[...expected[name]].sort(),name+': complete case names');
+            }
+          }
+          console.log(JSON.stringify({files:seen.size,passed,failed,notRun,issues}));
+          assert.equal(seen.size,6);assert.equal(passed,157);assert.equal(failed,0);assert.equal(notRun,0);assert.deepEqual(issues,[]);
+          JS
+      - name: Exercise the other 159 previously selected ordinary cases on this same product checkout
+        id: cumulative_tests
+        if: success() && steps.source.outputs.product == 'true'
+        shell: bash
+        working-directory: web
+        run: |
+          set -u
+          failed=0
+          run_group() {
+            group="$1"; shift
+            timeout 240s npm test -- "$@" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/df-c25-ordinary-$group.json" || failed=1
+          }
+          run_group receipt src/features/catalog/CatalogTaskHandoff.test.tsx
+          run_group tracking src/features/tasks/TaskTracking.test.tsx src/features/tasks/TaskElapsed.test.tsx
+          run_group review src/features/catalog/DatasetSuggestionReview.test.tsx
+          run_group paging src/features/catalog/SuggestionsPaging.test.tsx
+          run_group search src/app/TopbarDatasetSearch.test.tsx
+          run_group handoff src/features/catalog/CatalogSqlDraft.test.tsx
+          run_group detail src/features/catalog/DatasetOverview.test.tsx src/features/catalog/DatasetColumns.test.tsx
+          run_group catalog src/features/catalog/Catalog.test.tsx src/features/catalog/CatalogSort.test.tsx src/features/catalog/CatalogSpace.test.tsx
+          run_group filters src/features/catalog/CatalogEmptyFilters.test.tsx src/features/catalog/CatalogQuality.test.tsx
+          run_group store src/shared/draftStore.test.ts
+          run_group restore src/features/sql/model.test.ts -t 'uses UUIDv4 and restores only known SQL text tabs'
+          run_group shell src/app/App.test.tsx -t 'fetches me before rendering shell'
+          run_group owner src/features/catalog/CatalogOwner.test.tsx
+          run_group notifications src/features/notifications/NotificationsPageRecovery.test.tsx src/features/notifications/NotificationsUrl.test.tsx
+          exit "$failed"
+      - name: Verify unique case names and the cumulative result on this runner only
+        if: always() && !cancelled() && (steps.cumulative_tests.outcome == 'success' || steps.cumulative_tests.outcome == 'failure')
+        shell: bash
+        working-directory: web
+        run: |
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const selected=new Map(),unselected=new Map(),issues=[],seen=new Set();
+          // These are frozen JSON name manifests, not executable code.
+          function readManifest(file,key,required=true){
+            const body=fs.readFileSync(path.join('..',file),'utf8');
+            const prefix='const '+key+'=';
+            const lines=body.split('\n').map(s=>s.trim()).filter(s=>s.startsWith(prefix+'{')&&s.endsWith('};'));
+            if(!required&&lines.length===0)return {};
+            assert.equal(lines.length,1,file+': '+key+' literal');
+            return JSON.parse(lines[0].slice(prefix.length,-1));
+          }
+          function add(target,table){
+            for(const [file,names]of Object.entries(table)){
+              assert.ok(Array.isArray(names)&&names.every(n=>typeof n==='string'));
+              const arr=[...names].sort();assert.equal(new Set(arr).size,arr.length,file+': unique source names');
+              if(target.has(file))assert.deepEqual(target.get(file),arr,file+': overlapping frozen suite');
+              else target.set(file,arr);
+            }
+          }
+          const historical=[".github/workflows/public-catalog-task-c19.yml",".github/workflows/public-csv-reparse-c22.yml",".github/workflows/public-catalog-owner-c23.yml",".github/workflows/public-notification-page-c24.yml"];
+          for(const p of historical){add(selected,readManifest(p,'expected'));add(unselected,readManifest(p,'excluded',false));}
+          assert.equal(selected.size,25);
+          assert.equal([...selected.values()].flat().length,251);
+          assert.equal([...unselected.values()].flat().length,5);
+          add(selected,readManifest(".github/workflows/public-xlsx-reparse-c25.yml",'expected'));
+          assert.equal(selected.size,26);assert.equal(selected.get("src/features/sources/FileVersion.xlsxReparse.test.tsx").length,65);
+          assert.equal([...selected.values()].flat().length,316);
+          const groups=[...['workbooks','reparse','mapping','previews','source'].map(g=>'df-c25-'+g),
+            ...["receipt","tracking","review","paging","search","handoff","detail","catalog","filters","store","restore","shell","owner","notifications"].map(g=>'df-c25-ordinary-'+g)];
+          let passed=0,failed=0,notRun=0;
+          for(const group of groups){
+            const report=path.join(process.env.RUNNER_TEMP,group+'.json');
+            if(!fs.existsSync(report)){issues.push(group+': missing report');continue;}
+            const result=JSON.parse(fs.readFileSync(report,'utf8'));if(!result.success)issues.push(group+': suite failed');
+            for(const file of result.testResults){
+              const name=path.relative(process.cwd(),file.name);assert.ok(selected.has(name)&&!seen.has(name),name+': exactly one current result per file');seen.add(name);
+              const actual=[],skipped=[];
+              for(const a of file.assertionResults){
+                if(a.status==='passed'){passed++;actual.push(a.title);}
+                else if(a.status==='failed'){failed++;actual.push(a.title);issues.push(name+': '+a.title);}
+                else {notRun++;skipped.push(a.title);if(!['pending','skipped'].includes(a.status))issues.push(name+': unexpected '+a.status);}
+              }
+              assert.deepEqual(actual.sort(),selected.get(name),name+': selected');
+              assert.deepEqual(skipped.sort(),unselected.get(name)||[],name+': only the five named old exclusions');
+            }
+          }
+          console.log('Cumulative current checkout '+JSON.stringify({files:seen.size,passed,failed,notRun,issues}));
+          assert.equal(seen.size,26);assert.equal(passed,316);assert.equal(failed,0);assert.equal(notRun,5);assert.deepEqual(issues,[]);
+          JS
+      - name: Recheck the original lock and all tracked code
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object web/package-lock.json)" = "0f653ffe0b91994b6090f4a6482cf3ad01eeb583"
+          git diff --exit-code
+          git diff --cached --exit-code
