@@ -1,0 +1,128 @@
+name: Verify notification page recovery and read selection
+'on':
+  push:
+    branches: ['codex/public-notification-page-c24-80aea0d']
+permissions:
+  contents: read
+jobs:
+  web:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Check out the candidate and its public parents
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - name: Verify the exact public starting tree and the notification-only change
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import os,subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          def entries(ref):
+              result={}
+              for row in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if row:
+                      meta,path=row.split(b"\t",1); mode,kind,sha,size=meta.decode().split()
+                      assert kind=="blob" and mode in {"100644","100755"}
+                      result[path.decode()]=(mode,sha,int(size))
+              return result
+          base="80aea0dff81973a67c0f26f476238e3df982e531"; head=os.environ["GITHUB_SHA"]
+          page="web/src/features/notifications/Notifications.tsx"
+          test="web/src/features/notifications/NotificationsPageRecovery.test.tsx"; flow=".github/workflows/public-notification-page-c24.yml"; fixed={"web/src/features/notifications/Notifications.tsx":["100644","d5cf720640e75297a819d4f8fdb23d9cadf3823d",5240],"web/src/features/notifications/NotificationsUrl.test.tsx":["100644","3c02043173c3c627d52ff0a1835f583b52681bd9",7109],"web/src/features/notifications/Notifications.test.tsx":["100644","2f993b990faf41fff1e6b9d3c06816a0cea2e50e",1779],"web/src/shared/useRequest.ts":["100644","ebd62f391146f27ba41bd1b5f6650130c4da6964",1121],"web/src/shared/RequestState.tsx":["100644","4235b9b39dc105c9114877679565d55341337ad1",1057],"web/src/features/tasks/workModel.ts":["100644","64bf98f138c5d77e110490402d2dfba58be04c1f",2062],"web/src/api/client.ts":["100644","82ba5441f056ef18ea227c740737714feb1da9b0",6903],"web/src/app/router.tsx":["100644","89adc7413e48a2f0badd85eccbe7b91eadbc17a3",6404],"web/src/app/session.tsx":["100644","28dd71b760178ef9951b17e53f5225a5ae9e8252",7378],"web/package.json":["100644","8c5f0f840f91eac285d5eb8f7c3662f410354b74",1516],"web/package-lock.json":["100644","0f653ffe0b91994b6090f4a6482cf3ad01eeb583",175214]}
+          assert git("rev-parse","HEAD").decode().strip()==head and git("rev-parse",base+"^{tree}").decode().strip()=="5b556fe0584eafdfb3d6c963c49897a6da7ae1fd"
+          old=entries(base); assert len(old)==1356 and page in old and not {test,flow}&set(old)
+          assert all(old[path]==tuple(record) for path,record in fixed.items())
+          reviewed={"web/src/features/notifications/Notifications.tsx":["100644","21fe020867c70b5579b2db5124f4706958ea359b",7833]}; expected_test=["100644","0a07ca55bb2fbd52c8436b31d721c2a2f953dcbd",23544]; touched=set(reviewed)
+          assert page in touched and (touched&set(old))=={page}
+          history=git("rev-list","--first-parent",base+".."+head).decode().splitlines()
+          assert 1<=len(history)<=6 and history[0]==head
+          for index,ref in enumerate(history):
+              parent=git("show","-s","--format=%P",ref).decode().split()
+              assert parent==[history[index+1] if index+1<len(history) else base]
+              current=entries(ref)
+              assert all(current.get(path)==record for path,record in old.items() if path not in touched)
+              assert not set(old)-set(current) and current[test]==tuple(expected_test) and current[flow][0]=="100644"
+              if current[page]==old[page]:
+                  assert set(current)-set(old)=={test,flow}
+              else:
+                  assert set(current)-set(old)=={test,flow}|(touched-set(old))
+                  if ref==head: assert all(current.get(path)==tuple(record) for path,record in reviewed.items())
+              if parent==[base]: assert current[page]==old[page]
+          print("Frozen public base files:",len(old),"; current files:",len(entries(head)),"; only notification rendering and its ordinary read states may change.")
+          PY
+      - name: Set up the established Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install the unchanged locked frontend dependencies
+        id: install
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck the application and tests
+        working-directory: web
+        run: npm run typecheck
+      - name: Lint the application and check the original architecture boundaries
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run lint
+      - name: Build the normal frontend without deploying
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run build
+      - name: Exercise the normal notification route with synthetic notifications
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          set -u
+          failed=0
+          run_group() {
+            group="$1"; shift
+            timeout 240s npm test -- "$@" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/df-c24-$group.json" || failed=1
+          }
+          run_group recovery src/features/notifications/NotificationsPageRecovery.test.tsx
+          run_group navigation src/features/notifications/NotificationsUrl.test.tsx
+          exit "$failed"
+      - name: Check every selected test name and actual result without turning skips into passes
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const expected={"src/features/notifications/NotificationsPageRecovery.test.tsx":["recovers the unread last row through the real app route without a stale history page or automatic writes","does not move a still-valid middle page","does not move a still-valid final page with a remaining row","does not infer an out-of-range page merely from empty items when the returned total still contains it","does not correct a pending initial page or allow writes before its successful response","freezes an existing selection and all old mark controls during a same-path manual refresh","keeps the page frozen after a manual mark succeeds until the new GET returns","does not recover an offset from a failed same-path refresh","does not turn a failed initial GET into an empty successful page or automatic correction","ignores the old page GET after the person changes the unread filter","does not carry a selection into a new page while that page is still loading","does not navigate or clear the new page when an old manual mark completes after a filter change","does not follow an old manual mark result into another identity","recovers an all-notifications page from its filtered total rather than the unread count","uses the last valid page from a fresh successful response with zero remaining","uses the last valid page from a fresh successful response with a smaller multi-page total","does not apply the old refresh or selection after a normal user change","does not apply the old refresh or selection after a normal tenant change","keeps a negative total unverified without navigating or marking anything read","keeps a fractional total unverified without navigating or marking anything read"],"src/features/notifications/NotificationsUrl.test.tsx":["restores unread notification paging from the URL and keeps browser history","resets the notification offset when toggling unread and keeps the default GET shape"]};
+          const seen=new Set(),issues=[];let passed=0,failed=0,notRun=0;
+          for(const group of ['recovery','navigation']){
+            const report=path.join(process.env.RUNNER_TEMP,'df-c24-'+group+'.json');
+            if(!fs.existsSync(report)){issues.push(group+': missing result');continue;}
+            const result=JSON.parse(fs.readFileSync(report,'utf8'));if(!result.success)issues.push(group+': suite failed');
+            for(const file of result.testResults){
+              const name=path.relative(process.cwd(),file.name);assert.ok(Object.hasOwn(expected,name)&&!seen.has(name));seen.add(name);
+              const titles=[];let fp=0,ff=0,fu=0;
+              for(const a of file.assertionResults){
+                titles.push(a.title);
+                if(a.status==='passed'){fp++;passed++;}else if(a.status==='failed'){ff++;failed++;issues.push(name+': '+a.title);}
+                else{fu++;notRun++;issues.push(name+': '+a.status+': '+a.title);}
+              }
+              console.log(name,JSON.stringify({passed:fp,failed:ff,notRun:fu}));
+              assert.deepEqual(titles.sort(),[...expected[name]].sort(),name+': complete case names');
+            }
+          }
+          console.log(JSON.stringify({files:seen.size,passed,failed,notRun,issues}));
+          assert.equal(seen.size,2);assert.equal(passed,22);assert.equal(failed,0);assert.equal(notRun,0);assert.deepEqual(issues,[]);
+          JS
+      - name: Recheck the original lock and all tracked code
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object web/package-lock.json)" = "0f653ffe0b91994b6090f4a6482cf3ad01eeb583"
+          git diff --exit-code
+          git diff --cached --exit-code
