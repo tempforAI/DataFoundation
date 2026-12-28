@@ -1,0 +1,144 @@
+name: Public home recent own jobs ordinary checks
+'on':
+  push:
+    branches:
+      - codex/public-home-recent-jobs-v1-8c67712
+    paths:
+      - .github/workflows/public-home-recent-jobs.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  HOME_BASE: '8c677120aa74757a6e42afc565cb490b530836a2'
+  HOME_BASE_TREE: '09402ec02d4c49816b76fb30bdbef6235ef84549'
+  HOME_WORKFLOW: '.github/workflows/public-home-recent-jobs.yml'
+  HOME_SOURCES: |
+    ab98a09a6397d69a2ee50f55711188bbb9be06e5 web/src/app/Home.tsx
+    75de4b9ba4a64553102010728d645aeaeb8001cb web/src/app/HomeRecentJobs.test.tsx
+  HOME_FIXED: |
+    0f653ffe0b91994b6090f4a6482cf3ad01eeb583 web/package-lock.json
+    8c5f0f840f91eac285d5eb8f7c3662f410354b74 web/package.json
+    58ec6ef3518356c7c916c33bbbfa898165678940 web/tsconfig.json
+    03a666686cb0335b8311edf1b53503b9c5c3dafa web/vite.config.ts
+    4ded14860402274adf58defb1a7c376a3cd49c7f web/eslint.config.js
+    af6d10662551785a785504d8b6de902035bdc898 web/scripts/arch-check.mjs
+    57c88ffd67f3791f60134ff6662070e00659eec3 web/src/api/schema.d.ts
+    e2ade31d6d7e852cc5ba38cb4b26512a78ae6147 web/src/api/openapi.json
+    82ba5441f056ef18ea227c740737714feb1da9b0 web/src/api/client.ts
+    8543a3fa522cfda23155a4df37b827c2a1e7983b web/src/api/errors.ts
+    ebd62f391146f27ba41bd1b5f6650130c4da6964 web/src/shared/useRequest.ts
+    4235b9b39dc105c9114877679565d55341337ad1 web/src/shared/RequestState.tsx
+    28dd71b760178ef9951b17e53f5225a5ae9e8252 web/src/app/session.tsx
+    7326ed5d35c14477fa314006af36ba6a240ede26 web/src/app/navigation.ts
+    8600f4ec21528d8a6183a18e981e55b7a4d0361b web/src/app/App.tsx
+    a83e39e60b2874cdb80812f51224ba168d5644b3 web/src/app/App.test.tsx
+    64bf98f138c5d77e110490402d2dfba58be04c1f web/src/features/tasks/workModel.ts
+    e306ba394cc3f174f4a45c43c47f596ec4e908ce web/src/features/sources/types.ts
+    23e9709b15637b4786863845b8bf3c2239466456 server/datafoundation/api/work_routes.py
+    f9f9ac17a93cb0be6554ea657d05010c9a6a1725 docs/12-数据基座接口契约.md
+    d8a8f942631603c3b97c7136a9a763822e0e9afa docs/13-前端页面规范.md
+    ede435d2c314a70c4811e42ac1ac3661529bd959 .github/workflows/public-integrated-cohort1.yml
+    2ddcbaa9b06843df924fbb92ec2cd0dfb7433142 .github/workflows/public-integrated-cohort2.yml
+    9e55abc5bd220f22895ed270647990d72054724f .github/workflows/public-integrated-cohort3.yml
+    a25cc6150a9aa64e7699d64fae1556f80f62189c .github/workflows/public-integrated-cohort4.yml
+jobs:
+  home-recent-jobs:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false && github.ref == 'refs/heads/codex/public-home-recent-jobs-v1-8c67712'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out only this public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact public source and lock preimages
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$HOME_BASE"
+          test "$(git rev-parse "$HOME_BASE^{tree}")" = "$HOME_BASE_TREE"
+          test "$(git rev-list --parents -n1 HEAD | awk '{print NF}')" -eq 2
+          expected="$( { printf '%s\n' "$HOME_WORKFLOW"; printf '%s\n' "$HOME_SOURCES" | awk 'NF == 2 { print $2 }'; } | LC_ALL=C sort)"
+          test "$(git diff --name-only --no-renames "$HOME_BASE" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git -c core.quotepath=false ls-tree -r --name-only "$HOME_BASE" | wc -l)" -eq 1291
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD | wc -l)" -eq 1293
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD -- .github/workflows | LC_ALL=C sort)" = "$(printf '%s\n' '.github/workflows/public-integrated-cohort1.yml' '.github/workflows/public-integrated-cohort2.yml' '.github/workflows/public-integrated-cohort3.yml' '.github/workflows/public-integrated-cohort4.yml' "$HOME_WORKFLOW" | LC_ALL=C sort)"
+          test "$(git rev-parse "$HOME_BASE:web/src/app/Home.tsx")" = 7bf5f8d2b9bc62b7318da367860fc02a3f4b394e
+          test -z "$(git -c core.quotepath=false ls-tree "$HOME_BASE" -- web/src/app/HomeRecentJobs.test.tsx "$HOME_WORKFLOW")"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$HOME_SOURCES"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+            test "$(git rev-parse "$HOME_BASE:$file")" = "$sha"
+          done <<< "$HOME_FIXED"
+          git diff --quiet HEAD --
+          printf 'Verified public home recent jobs commit %s; one product path, one ordinary test and one workflow differ.\n' "$GITHUB_SHA"
+      - name: Set up pinned Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install locked public Web dependencies
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          test "$(node --version)" = v24.22.3
+          npm --version
+          npm ci --no-audit --no-fund
+      - name: Typecheck Web
+        working-directory: web
+        run: npm run typecheck
+      - name: Original ESLint check
+        working-directory: web
+        run: ./node_modules/.bin/eslint . --max-warnings 0
+      - name: Original static architecture check
+        working-directory: web
+        run: npm run arch-check
+      - name: Production build without deployment
+        working-directory: web
+        run: npm run build
+      - name: Run only two reviewed ordinary home recent jobs cases
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test -- src/app/HomeRecentJobs.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/home-recent-jobs.json"
+          node --input-type=commonjs - "$RUNNER_TEMP/home-recent-jobs.json" <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const r = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          const expected = [
+            'shows the ten returned own jobs in server order without changing the existing home cards',
+            'shows an honest empty recent jobs card while keeping the task centre link',
+          ];
+          assert.equal(r.success, true);
+          assert.equal(r.numTotalTests, 2);
+          assert.equal(r.numPassedTests, 2);
+          assert.equal(r.numFailedTests, 0);
+          assert.equal(r.numPendingTests, 0);
+          assert.equal(r.numTodoTests ?? 0, 0);
+          assert.equal(r.testResults.length, 1);
+          const f = r.testResults[0];
+          assert.equal(path.relative(process.cwd(), f.name), 'src/app/HomeRecentJobs.test.tsx');
+          assert.equal(f.assertionResults.length, 2);
+          assert.ok(f.assertionResults.every(test => test.status === 'passed'));
+          assert.deepEqual(f.assertionResults.map(test => test.title).sort(), expected.slice().sort());
+          console.log('Home recent own jobs ordinary selected: 2 passed, 0 failure, 0 selected skip; other Web tests not run.');
+          NODE
+      - name: Verify tracked source and locks did not change
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
