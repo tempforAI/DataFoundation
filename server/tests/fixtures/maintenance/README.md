@@ -12,6 +12,17 @@ python3 server/tests/fixtures/maintenance/generate.py --profile eval --load pg,m
 python3 server/tests/fixtures/maintenance/generate.py --profile eval --seed 20261217 --tenant T2 --load pg
 ```
 
+### 输出目录保全
+
+`--out` 请选专用的新目录或空目录，使用不经符号链接、没有 `..` 上级段的路径。已有目录只有在全部路径和文件内容与某个原冻结档的清单完全一致时，
+才允许同档或跨档重跑；清理范围仅限这批已证明归属的旧产物，不会递归清理不明文件。
+混入无关文件、原产物被改动或缺失、目录来源无法确认时，命令在生成、写校验基准和装载之前拒绝，
+返回 1 并提示「请使用新空目录」。原目录保留，不提供 `--force` 绕过。
+
+任何已有的非空 `stub/`，即使含同名 `extend-t1.json`，也会保全并拒绝重用；需要再次生成或装载时请换新空目录。
+T2 或自定义种子的旧目录没有原冻结凭据，同样应换新空目录；在新空目录生成这些数据仍支持。
+不要为绕过拒绝或消除不明差异而重写 `expected/`。此保全检查不提供并发写入或崩溃恢复的事务保证。
+
 系统 `python3` 没装 DuckDB 时脚本自己换到 `server/.venv` 的解释器。用例里直接调用:
 `generate.generate(档, 种子, 目录, 租户)` 返回清单,`generate.verify(档, 目录)` 返回差异列表,
 `loaders.load_all(档, 目录, [去处], 租户, stub_url, dsns)` 装载。

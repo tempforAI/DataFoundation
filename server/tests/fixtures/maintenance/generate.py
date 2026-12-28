@@ -43,6 +43,10 @@ import duckdb  # noqa: E402
 
 from tests.fixtures.maintenance import quirks  # noqa: E402
 from tests.fixtures.maintenance.core import PROFILES, TODAY, Builder, Profile  # noqa: E402
+from tests.fixtures.maintenance.output_guard import (  # noqa: E402
+    OutputDirectoryError,
+    reusable_outputs,
+)
 from tests.fixtures.maintenance.source import SourceTables  # noqa: E402
 
 GENERATOR_VERSION = "1.0.0"
@@ -138,10 +142,11 @@ def write_json(path: str, doc: Any) -> None:
 
 
 def generate(profile_name: str, seed: int, out_dir: str, tenant: str = "T1") -> dict[str, Any]:
-    """生成一档数据到 `out_dir`(先清掉旧的产出文件);返回 manifest。"""
+    """生成一档数据到 `out_dir`(先确认并清掉原冻结产出);返回 manifest。"""
     profile = PROFILES[profile_name]
+    previous = reusable_outputs(out_dir, EXPECTED_DIR)
     os.makedirs(out_dir, exist_ok=True)
-    for rel in listing(out_dir):
+    for rel in previous:
         os.remove(os.path.join(out_dir, rel))
     con = duckdb.connect()
     try:
@@ -227,9 +232,14 @@ def main(argv: list[str] | None = None) -> int:
     if (args.verify or args.write_expected) and (args.seed != DEFAULT_SEED or args.tenant != "T1"):
         # expected/ 只登记缺省种子、T1 的产出(17 §6.2);别的种子没有可比的基准
         parser.error("--verify/--write-expected 只用于缺省种子与 --tenant T1")
-    out_dir = os.path.abspath(args.out or os.path.join(DATA_DIR, args.profile))
+    # Preserve the requested path components until the destination check has accepted them.
+    out_dir = os.path.join(os.getcwd(), args.out or os.path.join(DATA_DIR, args.profile))
     started = time.monotonic()
-    manifest = generate(args.profile, args.seed, out_dir, args.tenant)
+    try:
+        manifest = generate(args.profile, args.seed, out_dir, args.tenant)
+    except OutputDirectoryError as exc:
+        print(f"产出目录未通过保全检查:{exc};请使用新空目录", file=sys.stderr)
+        return 1
     rows = sum(t["rows"] for t in manifest["tables"].values())
     print(
         f"生成 {args.profile}:{len(manifest['tables'])} 张表 {rows} 行,"
