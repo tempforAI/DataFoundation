@@ -2,8 +2,8 @@
 
 Trusted checked document and actual current catalog/actor only. No joins,
 ratio/derived/time offsets, restricted metric grants, or query execution.
-Only a bounded AND of string equalities on checked categorical columns is
-supported; the existing gateway still applies real row/column policies.
+Only a bounded AND of string equalities and membership on checked categorical
+columns is supported; the existing gateway still applies real row/column policies.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from sqlglot import exp
 
 from datafoundation.gateway.rewrite import CatalogEntry, GatewayError, Rewritten, rewrite
+from datafoundation.gateway.syntax import MAX_SQL_CHARS
 from datafoundation.policy.decision import ColumnRule, Grant, PolicyError, PolicyPrincipal, decide
 from datafoundation.semantic.simple_document import (
     CheckedSimpleDocument,
@@ -34,6 +35,12 @@ class SimpleEquality:
 
 
 @dataclass(frozen=True)
+class SimpleMembership:
+    left: str
+    values: tuple[str, ...] = field(repr=False)
+
+
+@dataclass(frozen=True)
 class SimpleOrder:
     by: str
     dir: Literal["asc", "desc"]
@@ -47,7 +54,7 @@ class SimpleQuery:
     end: date
     max_rows: int = 1000
     order: tuple[SimpleOrder, ...] = ()
-    where: tuple[SimpleEquality, ...] = field(default=(), repr=False)
+    where: tuple[SimpleEquality | SimpleMembership, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True)
@@ -90,22 +97,37 @@ def compile_simple(
         )
         or type(query.where) is not tuple
         or len(query.where) > 10
-        or any(
-            type(term) is not SimpleEquality
-            or type(term.left) is not str
-            or not 3 <= len(term.left) <= 129
-            or type(term.value) is not str
-            or not 1 <= len(term.value) <= 1000
-            or "\x00" in term.value
-            for term in query.where
-        )
         or type(query.max_rows) is not int
         or not 1 <= query.max_rows <= (200 if actor.channel == "agent" else 10_000)
     ):
         raise DocInvalid("metric_query_invalid")
+    total_chars = 0
     try:
         for term in query.where:
-            term.value.encode("utf-8")
+            if type(term) is SimpleEquality:
+                values: tuple[str, ...] = (term.value,)
+            elif type(term) is SimpleMembership:
+                values = term.values
+            else:
+                raise DocInvalid("metric_query_invalid")
+            if (
+                type(term.left) is not str
+                or not 3 <= len(term.left) <= 129
+                or type(values) is not tuple
+                or not 1 <= len(values) <= 1000
+            ):
+                raise DocInvalid("metric_query_invalid")
+            for filter_value in values:
+                if (
+                    type(filter_value) is not str
+                    or not 1 <= len(filter_value) <= 1000
+                    or "\x00" in filter_value
+                ):
+                    raise DocInvalid("metric_query_invalid")
+                filter_value.encode("utf-8")
+                total_chars += len(filter_value)
+                if total_chars > MAX_SQL_CHARS:
+                    raise DocInvalid("metric_query_invalid")
     except UnicodeError:
         raise DocInvalid("metric_query_invalid") from None
     try:
@@ -197,7 +219,7 @@ def compile_simple(
         raise DocInvalid("semantic_source_drift")
     if time_col.engine_type != "DATE":
         raise DocInvalid("metric_type_unsupported")
-    equality_filters: list[exp.Expression] = []
+    categorical_filters: list[exp.Expression] = []
     for term in query.where:
         dimension = dims[term.left.split(".")[-1]]
         column = cols[dimension.column]
@@ -208,12 +230,18 @@ def compile_simple(
             or (term.left, column.id) not in binding.dimensions
         ):
             raise DocInvalid("unknown_dimension")
-        equality_filters.append(
-            exp.EQ(
-                this=exp.column(column.name, quoted=True),
-                expression=exp.Literal.string(term.value),
+        predicate_column = exp.column(column.name, quoted=True)
+        if isinstance(term, SimpleEquality):
+            categorical_filters.append(
+                exp.EQ(this=predicate_column, expression=exp.Literal.string(term.value))
             )
-        )
+        else:
+            categorical_filters.append(
+                exp.In(
+                    this=predicate_column,
+                    expressions=[exp.Literal.string(value) for value in term.values],
+                )
+            )
     # Direct-column aggregates still require the checks above and the existing gateway below.
     col = exp.column(source_col.name, quoted=True) if source_col is not None else exp.Star()
     agg: exp.Expression
@@ -272,12 +300,12 @@ def compile_simple(
             )
         )
     )
-    if equality_filters:
+    if categorical_filters:
         clause = logical.args.get("where")
         if not isinstance(clause, exp.Where):
             raise DocInvalid("metric_query_invalid")
         condition: exp.Expression = clause.this
-        for predicate in equality_filters:
+        for predicate in categorical_filters:
             condition = exp.And(this=condition, expression=predicate)
         logical.set("where", exp.Where(this=condition))
     if groups:

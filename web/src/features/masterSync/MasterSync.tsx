@@ -125,11 +125,18 @@ function MasterSyncDetailBody({id}:{id:string}):ReactElement{
       </Space>
     </Card>}</Loading>
     {runs.error!==null&&<RequestError error={runs.error} retry={runs.retry}/>}
-    <Card title="运行历史"><Table<Run> rowKey="id" loading={runs.busy} pagination={false} dataSource={runs.data?.items??[]} columns={[
+    <Card title="运行历史"><Table<Run> rowKey="id" loading={runs.busy} pagination={false} dataSource={runs.data?.items??[]} scroll={{x:'max-content'}} columns={[
       {title:'开始',render:(_,r)=>r.started_at?businessTime(r.started_at,me.timezone):'—'},
+      {title:'完成',render:(_,r)=>r.finished_at?businessTime(r.finished_at,me.timezone):'—'},
+      {title:'触发方式',render:(_,r)=>r.trigger==='schedule'?'周期':r.trigger==='manual'?'手动':r.trigger==='retry'?'重试':'未确认'},
+      {title:'运行类型',render:(_,r)=>r.full_reconcile?'完整对账':'普通同步'},
       {title:'状态',render:(_,r)=><Tag>{r.status}</Tag>},
       {title:'源行数',dataIndex:'source_rows'}, {title:'发送',dataIndex:'sent'},
       {title:'创建 / 更新',render:(_,r)=>r.created+' / '+r.updated},
+      {title:'源端跳过未变',dataIndex:'unchanged_skipped'},
+      {title:'目标判定未变',dataIndex:'unchanged_by_target'},
+      {title:'来源缺失',dataIndex:'missing_in_source'},
+      {title:'已标记删除',dataIndex:'marked_deleted'},
       {title:'无效 / 重复 / 失败',render:(_,r)=>r.invalid_rows+' / '+r.duplicate_rows+' / '+r.failed},
       {title:'错误',render:(_,r)=>r.error_code||'—'},
       {title:'问题清单',render:(_,r)=>{const href=problemsPath(id,r);return href?<a href={href} download>下载 CSV（{r.problems_count}）</a>:'—';}}

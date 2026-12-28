@@ -1,0 +1,561 @@
+name: Public DataFoundation integrated cohort 5 ordinary checks
+'on':
+  push:
+    branches:
+      - codex/public-integrated-cohort5-8c67712
+    paths:
+      - .github/workflows/public-integrated-cohort5.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  PYTHONDONTWRITEBYTECODE: '1'
+  COHORT_BASE: '8c677120aa74757a6e42afc565cb490b530836a2'
+  COHORT_BASE_TREE: '09402ec02d4c49816b76fb30bdbef6235ef84549'
+  COHORT_WORKFLOW: '.github/workflows/public-integrated-cohort5.yml'
+  COHORT_SOURCES: |
+    02bd66e423140b9c538c919e604bd2e58e95af95 server/datafoundation/dashboards/simple_plan.py
+    62ef98a15637c8992555f8382815b725d1d15457 server/datafoundation/semantic/simple_compile.py
+    302c3e5ad8744cfcc09250de66ec102dea5f5b02 server/tests/dashboards/test_native_category_membership.py
+    dd7573ccbf1334907157de15de7da7664b46abc4 server/tests/live/gateway/test_owner_csv_query_export.py
+    ab98a09a6397d69a2ee50f55711188bbb9be06e5 web/src/app/Home.tsx
+    75de4b9ba4a64553102010728d645aeaeb8001cb web/src/app/HomeRecentJobs.test.tsx
+    2cba8761a0a1f522f857a946b86139ef4c1cdbea web/src/features/masterSync/MasterSync.tsx
+    5de38a26e18dcffdf5b0a11aad66dd7ec6dd043c web/src/features/masterSync/MasterSyncHistory.test.tsx
+  COHORT_FIXED: |
+    ede435d2c314a70c4811e42ac1ac3661529bd959 .github/workflows/public-integrated-cohort1.yml
+    2ddcbaa9b06843df924fbb92ec2cd0dfb7433142 .github/workflows/public-integrated-cohort2.yml
+    9e55abc5bd220f22895ed270647990d72054724f .github/workflows/public-integrated-cohort3.yml
+    a25cc6150a9aa64e7699d64fae1556f80f62189c .github/workflows/public-integrated-cohort4.yml
+    f1d0d09277903634e2a2b2febf5da0074bb8d35b docs/05-数据模型.md
+    8e5278349447c4848cd607207dcdf5b869f0c8c8 docs/06-连接器规范.md
+    f0c47acf15ad135403b84146998c1b315be47950 docs/07-SQL网关与数据权限.md
+    43d1e34479d8072c2b764fe6c7bd84c2f71cdeaa docs/09-指标与语义层.md
+    f9f9ac17a93cb0be6554ea657d05010c9a6a1725 docs/12-数据基座接口契约.md
+    d8a8f942631603c3b97c7136a9a763822e0e9afa docs/13-前端页面规范.md
+    23e9709b15637b4786863845b8bf3c2239466456 server/datafoundation/api/work_routes.py
+    52b15114fc3dd7639776c990d2f63e58387a11fe server/datafoundation/connect/catalog_read.py
+    6aa9147a568afce1823c545f54bf390441b413f1 server/datafoundation/connect/catalog_routes.py
+    88f28e911a23ba0a81f7a3a71ce106f8c9236939 server/datafoundation/connect/files/preflight.py
+    69bef5bd47347685d3220bd2186855b85526ff0a server/datafoundation/connect/files/snapshot.py
+    fa63b4c9584be3d27661023006d3f79185fe021d server/datafoundation/connect/files/task.py
+    d4fbd8808540d74dfb15e92c4c8fc1d4265b809f server/datafoundation/connect/master_sync/coordinator.py
+    c81fe4927b6c1d74c54dbccbbede16e33e88a1f3 server/datafoundation/connect/master_sync/cron.py
+    afd9ecabc19692c763483f50a91408b44da35c1c server/datafoundation/connect/master_sync/mapping.py
+    be378173556fa07d4b604a6e45705e4dabf5fa2f server/datafoundation/connect/master_sync/planner.py
+    f98eebc43e28f6386469ec7507e254b25183125f server/datafoundation/connect/master_sync/repository.py
+    b12950fbdd3e6374d9dc201ec4ea1bb0f543163d server/datafoundation/connect/master_sync/routes.py
+    c594a5fc434d0bc973d761f6dd65d560c3d09801 server/datafoundation/engine/factory.py
+    5e7a61eb40510260d67444c15b8f9caf7b58ae7c server/datafoundation/gateway/lineage.py
+    edd85bd064b525068cbcda30476cb95590ff24d7 server/datafoundation/gateway/rewrite.py
+    e458efa1c45ba773a934a32ed5bd875018020089 server/datafoundation/gateway/syntax.py
+    4cded82cfa3c3f9390aafdd98e6278d423072f9c server/datafoundation/policy/decision.py
+    874eec0737ec35f2f8a5cbe62011ebcddeabf79a server/datafoundation/policy/filters.py
+    4f3e2ecb63a13a020863b720ecb24c0e9ad73c88 server/datafoundation/semantic/simple_document.py
+    4dc522adcba641a2ecc3ae7f7867258094affb7e server/pyproject.toml
+    8f9d43149dc7c471e772897b6435081ac193b255 server/requirements-dev.lock
+    8715f1d6a98e44898f924381a493d9bb86cc045a server/requirements.lock
+    acdb96605d5134c5f1bd9fd199212d002ba8504e server/tests/bridge/test_semantic_inputs.py
+    3491daf33bcb7a95e40188d18619396c44b94d63 server/tests/conftest.py
+    b7f3dfb69c2b6196a9be82b0124f84316384fe7c server/tests/connect/test_file_task_unit.py
+    eaf25dfafe4ddb0ee90efbf210151307be34eb60 server/tests/dashboards/test_native_category_equalities.py
+    22af6ffd0018bd487207562d204c90c61a52601e server/tests/dashboards/test_native_distribution_metrics.py
+    49fa3d428bd85fd765bf9bcf25d53e022878ecbf server/tests/dashboards/test_native_filter_binding.py
+    580197f4fddb0fca03419370098689d3463883b7 server/tests/dashboards/test_native_topn_order.py
+    443dd17e7c69277fb061ecc024d98d5c2069176e server/tests/dashboards/test_simple_plan.py
+    b95274b0789570b300088f85bf1f733493052b81 server/tests/engine/test_cache_query.py
+    2fe69ec31e21658604fd13cfe34a02a900df0b0f server/tests/engine/test_runtime.py
+    f3defdbe006743130c95271d907b75b14dd917e8 server/tests/live/connect/test_file_owner_csv.py
+    5aca46761354b453c4f1bbe8e223021a72d316ad server/tests/openapi/test_simple_metric_template.py
+    5ff77ddb11421508ac57abe83802e7af1db574ae server/tests/semantic/test_metric_display_metadata.py
+    1f4695dc8c53a93eac95ce0477bfb2fcfb1cfbb5 server/tests/semantic/test_simple_compile.py
+    c9e64bc8e363b62e9028611843fba5963e278c44 server/tests/semantic/test_simple_document.py
+    4ded14860402274adf58defb1a7c376a3cd49c7f web/eslint.config.js
+    0f653ffe0b91994b6090f4a6482cf3ad01eeb583 web/package-lock.json
+    8c5f0f840f91eac285d5eb8f7c3662f410354b74 web/package.json
+    af6d10662551785a785504d8b6de902035bdc898 web/scripts/arch-check.mjs
+    82ba5441f056ef18ea227c740737714feb1da9b0 web/src/api/client.ts
+    8543a3fa522cfda23155a4df37b827c2a1e7983b web/src/api/errors.ts
+    e2ade31d6d7e852cc5ba38cb4b26512a78ae6147 web/src/api/openapi.json
+    57c88ffd67f3791f60134ff6662070e00659eec3 web/src/api/schema.d.ts
+    a83e39e60b2874cdb80812f51224ba168d5644b3 web/src/app/App.test.tsx
+    8600f4ec21528d8a6183a18e981e55b7a4d0361b web/src/app/App.tsx
+    7326ed5d35c14477fa314006af36ba6a240ede26 web/src/app/navigation.ts
+    28dd71b760178ef9951b17e53f5225a5ae9e8252 web/src/app/session.tsx
+    465712f77a25eaf719d6f8d528bfc7044bd098e7 web/src/features/actions/ActionRuns.tsx
+    54cdf64ac56984534e339930d662ad86920609ac web/src/features/actions/ActionRunsBusinessTime.test.tsx
+    7508ce6689eb8c7bcda4995a23d3b0920e2bdc37 web/src/features/audit/Audit.tsx
+    de14b5748b2aac87cfca2d628e4579bb24c7a1ed web/src/features/audit/AuditBusinessTime.test.tsx
+    c464bc031679d90d566274a9179a2fd6bae66db9 web/src/features/audit/auditTime.ts
+    5e62d0ead4bdb13d5610d7c7fac84bab530700a3 web/src/features/catalog/Catalog.test.tsx
+    b406fccc5a1da940729be09081e105b0eacb1876 web/src/features/catalog/Catalog.tsx
+    5060b62cba1138781dd3dad8528c6e26809bb02f web/src/features/catalog/CatalogSort.test.tsx
+    55e540603a035b06548faa94b68b9f2e6e397f68 web/src/features/catalog/Dataset.tsx
+    3c4518202e8d469d6ca08be1f598058d92afb6e6 web/src/features/catalog/DatasetColumns.test.tsx
+    433845de83b1df125831e5d007d36f8997a9d8ba web/src/features/catalog/DatasetLineage.test.tsx
+    a707310a3cdc08330248ac7d86c5361eeb372b9c web/src/features/catalog/DatasetLineage.tsx
+    eac61009c06bf9df01ff73311d2d163d8a327981 web/src/features/catalog/DatasetRefresh.tsx
+    905590cccb3ed6ab7a4eef05eecf2d6b88f9181c web/src/features/catalog/DatasetRetire.tsx
+    f00befec6afd8b4e501896730ad4c1a0e00c9189 web/src/features/masterSync/MappingForm.tsx
+    f65788401c6fd53e1dc2582040c35542e11adb02 web/src/features/masterSync/MasterSync.test.tsx
+    d77c2987ddcf595d023fb43e34b45c223c0e284e web/src/features/masterSync/model.ts
+    2f993b990faf41fff1e6b9d3c06816a0cea2e50e web/src/features/notifications/Notifications.test.tsx
+    d5cf720640e75297a819d4f8fdb23d9cadf3823d web/src/features/notifications/Notifications.tsx
+    3c02043173c3c627d52ff0a1835f583b52681bd9 web/src/features/notifications/NotificationsUrl.test.tsx
+    ed8c327d26ad599561b0582408771442a94c84ad web/src/features/sources/FileVersion.test.tsx
+    7174bafb73bd710d1bcae5c58b105e7467c07f43 web/src/features/sources/FileVersion.tsx
+    f79a4fba4aea0f76016fc11c5e1689cb61e9c99e web/src/features/sources/SourceObjects.test.tsx
+    e306ba394cc3f174f4a45c43c47f596ec4e908ce web/src/features/sources/types.ts
+    4f64ac225388a5c121c4fdd46d7d91423210e67a web/src/features/sql/Console.test.tsx
+    7c6adc4028af554efa604332e0ef0eb2bc8b6824 web/src/features/sql/Console.tsx
+    d24cea4e37d9e3be7da6e3bff68bc5bdfd949e9a web/src/features/sql/model.ts
+    872e2e4c25cb2052f38e3569bc09deddbd5d57c8 web/src/features/sql/ResultValue.test.tsx
+    c0da26cabb8d9998404cd31574c5d088a7691f30 web/src/features/sql/ResultValue.tsx
+    b7eac46e69ba041b4d0806347c8edd250ac3b7c4 web/src/features/tasks/ElapsedJob.tsx
+    8f7e7dce889e5a644dfdcb890798eaabc291c0bd web/src/features/tasks/TaskBusinessTime.test.tsx
+    3a86b4dfc2af75e245a06a6a5b5d56c0cf5cee70 web/src/features/tasks/TaskElapsed.test.tsx
+    d638480375065d828dd7acc9b604b4d0071f19cb web/src/features/tasks/Tasks.test.tsx
+    584c807246417ba9c03116475c84218c7c4b3c9b web/src/features/tasks/Tasks.tsx
+    5777277316decd2d2ccab5cd9186bd02a4dfbf9f web/src/features/tasks/TaskTracking.test.tsx
+    a2c71affc6df1ff6484dd4dcecd0abf3d6092c38 web/src/features/tasks/useTrackedJob.ts
+    64bf98f138c5d77e110490402d2dfba58be04c1f web/src/features/tasks/workModel.ts
+    5c3b0343a2bb621d8b75b8719dfd871fe972112e web/src/features/tasks/workTimeQuery.ts
+    8365c017dc0009a129f61bb11854f878a52cac57 web/src/shared/businessDateTime.ts
+    5db2cd753ebadf2f344e460fd222e1063d1d054e web/src/shared/format.test.tsx
+    115bdbf7025dd349d2ab47d56b8aa3305d89e9d1 web/src/shared/format.tsx
+    4235b9b39dc105c9114877679565d55341337ad1 web/src/shared/RequestState.tsx
+    ebd62f391146f27ba41bd1b5f6650130c4da6964 web/src/shared/useRequest.ts
+    58ec6ef3518356c7c916c33bbbfa898165678940 web/tsconfig.json
+    03a666686cb0335b8311edf1b53503b9c5c3dafa web/vite.config.ts
+jobs:
+  python-cohort:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-integrated-cohort5-8c67712'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out only this public cohort commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify identical public cohort source and exact inputs
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$COHORT_BASE"
+          test "$(git rev-parse "$COHORT_BASE^{tree}")" = "$COHORT_BASE_TREE"
+          test "$(git rev-list --parents -n1 HEAD | awk '{print NF}')" -eq 2
+          expected="$( { printf '%s\n' "$COHORT_WORKFLOW"; printf '%s\n' "$COHORT_SOURCES" | awk 'NF == 2 { print $2 }'; } | LC_ALL=C sort)"
+          test "$(git diff --name-only --no-renames "$COHORT_BASE" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git -c core.quotepath=false ls-tree -r --name-only "$COHORT_BASE" | wc -l)" -eq 1291
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD | wc -l)" -eq 1296
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD -- .github/workflows | LC_ALL=C sort)" = "$(printf '%s\n' .github/workflows/public-integrated-cohort1.yml .github/workflows/public-integrated-cohort2.yml .github/workflows/public-integrated-cohort3.yml .github/workflows/public-integrated-cohort4.yml "$COHORT_WORKFLOW" | LC_ALL=C sort)"
+          test -z "$(git -c core.quotepath=false ls-tree "$COHORT_BASE" -- "$COHORT_WORKFLOW" server/tests/dashboards/test_native_category_membership.py server/tests/live/gateway/test_owner_csv_query_export.py web/src/features/masterSync/MasterSyncHistory.test.tsx web/src/app/HomeRecentJobs.test.tsx)"
+          test "$(git rev-parse "$COHORT_BASE:server/datafoundation/dashboards/simple_plan.py")" = "01768fc5ee3204113d7dcfead25abb43974679b8"
+          test "$(git rev-parse "$COHORT_BASE:server/datafoundation/semantic/simple_compile.py")" = "e7aa2d3ada76ad4fa53831dd8f3e040d070b2a02"
+          test "$(git rev-parse "$COHORT_BASE:web/src/features/masterSync/MasterSync.tsx")" = "4a8792e8c6cf202ecc15bed4472ce0d8d8c8b1eb"
+          test "$(git rev-parse "$COHORT_BASE:web/src/app/Home.tsx")" = "7bf5f8d2b9bc62b7318da367860fc02a3f4b394e"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$COHORT_SOURCES"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$COHORT_FIXED"
+          git diff --quiet HEAD --
+          printf 'Verified public cohort commit %s (8 new cohort changes to source/test paths, one new workflow, tracked 1296)\n' "$GITHUB_SHA"
+      - name: Set up the repository-supported Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install hash-locked public Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python --version
+          python -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+      - name: Original Ruff format check
+        run: server/.venv/bin/ruff format --check server scripts
+      - name: Original Ruff lint check
+        run: server/.venv/bin/ruff check server scripts
+      - name: Original configured mypy check
+        working-directory: server
+        run: .venv/bin/mypy
+      - name: Strict typing of the metric sources and ordinary fixtures
+        working-directory: server
+        run: .venv/bin/mypy --strict datafoundation/semantic/simple_compile.py datafoundation/dashboards/simple_plan.py tests/dashboards/test_native_distribution_metrics.py tests/dashboards/test_native_topn_order.py tests/dashboards/test_native_category_equalities.py tests/dashboards/test_native_category_membership.py
+      - name: Verify original unfiltered and equality scalar and grouped bytes and plans
+        shell: bash
+        run: |
+          set -euo pipefail
+          python="$GITHUB_WORKSPACE/server/.venv/bin/python"
+          tmp="$(mktemp -d "$RUNNER_TEMP/category-membership.XXXXXX")"
+          trap 'rm -rf -- "$tmp"' EXIT
+          mkdir "$tmp/base"
+          git archive --format=tar "$COHORT_BASE" server | tar -xf - -C "$tmp/base"
+          cat > "$tmp/baseline.py" <<'PY'
+          import hashlib
+          
+          from datafoundation.dashboards.simple_plan import check_dashboard, plan_dashboard
+          from tests.dashboards.test_native_category_equalities import _context, _eq, _planned
+          from tests.dashboards.test_simple_plan import ACTOR, _semantic, _spec
+          from tests.semantic.test_simple_document import CATALOG, NOW
+          
+          semantic = _semantic()
+          for label, index in (("scalar", 0), ("grouped", 1)):
+              panel = _spec()
+              panel["widgets"] = [panel["widgets"][index]]
+              saved = check_dashboard(panel, semantic, catalog=CATALOG, actor=ACTOR, grants=(), now=NOW)
+              plans = plan_dashboard(saved, semantic, catalog=CATALOG, actor=ACTOR, grants=(), now=NOW, filters={})
+              assert len(plans) == 1 and plans[0].error is None
+              compiled = plans[0].compiled
+              assert compiled is not None
+              assert compiled.columns == (("sales",) if index == 0 else ("orders__line", "total"))
+              for name, value in (
+                  ("canonical", saved.canonical_json),
+                  ("logical", compiled.logical_sql),
+                  ("rewritten", compiled.rewritten.sql),
+              ):
+                  print(label + "." + name + " " + hashlib.sha256(value.encode("utf-8")).hexdigest())
+          eq_semantic, eq_catalog = _context()
+          for label, index in (("eq-scalar", 0), ("eq-grouped", 1)):
+              panel = _spec()
+              panel["widgets"] = [panel["widgets"][index]]
+              query = panel["widgets"][0]["query"]
+              conditions = [_eq("orders.channel", "Dealer's branch")]
+              if index == 0:
+                  conditions.append(_eq("orders.line", "North"))
+              else:
+                  query["order"] = [{"by": "total", "dir": "desc"}, {"by": "orders.line", "dir": "asc"}]
+                  query["limit"] = 2
+              query["where"] = [conditions]
+              saved, (compiled,) = _planned(panel, eq_semantic, eq_catalog)
+              assert compiled.columns == (("sales",) if index == 0 else ("orders__line", "total"))
+              for name, value in (
+                  ("canonical", saved.canonical_json),
+                  ("logical", compiled.logical_sql),
+                  ("rewritten", compiled.rewritten.sql),
+              ):
+                  print(label + "." + name + " " + hashlib.sha256(value.encode("utf-8")).hexdigest())
+          PY
+          (cd "$tmp/base/server" && PYTHONPATH="$tmp/base/server" "$python" "$tmp/baseline.py") > "$tmp/base.txt"
+          (cd "$GITHUB_WORKSPACE/server" && PYTHONPATH="$GITHUB_WORKSPACE/server" "$python" "$tmp/baseline.py") > "$tmp/current.txt"
+          cmp "$tmp/base.txt" "$tmp/current.txt"
+          "$python" - "$tmp/current.txt" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+          value = Path(sys.argv[1]).read_text()
+          expected = [f"{label}.{name}" for label in ("scalar", "grouped", "eq-scalar", "eq-grouped")
+                      for name in ("canonical", "logical", "rewritten")]
+          lines = value.splitlines()
+          assert [line.split(" ", 1)[0] for line in lines] == expected
+          assert all(re.fullmatch(r"(scalar|grouped|eq-scalar|eq-grouped)\.(canonical|logical|rewritten) [0-9a-f]{64}", line)
+                     for line in lines)
+          print("Original unfiltered and equality scalar and grouped canonical and both SQL hashes are unchanged.")
+          print(value, end="")
+          PY
+          rm -rf -- "$tmp"
+          trap - EXIT
+          test ! -e "$tmp"
+      - name: Run twenty-three deduplicated reviewed ordinary Python nodes
+        working-directory: server
+        env:
+          DF_TEST_GATE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv/bin/python -c 'import duckdb; from importlib.metadata import version; assert duckdb.__version__ == "2.0.1"; assert version("sqlglot") == "30.40.0"; print("DuckDB", duckdb.__version__, "SQLGlot", version("sqlglot"))'
+          .venv/bin/python -m pytest -q -x -p no:cacheprovider --junitxml="$RUNNER_TEMP/cohort-python.xml" \
+            tests/semantic/test_metric_display_metadata.py \
+            tests/semantic/test_simple_document.py::test_deterministic_semantic_binding_and_fingerprint \
+            tests/semantic/test_simple_compile.py::test_real_gateway_compiles_direct_metric \
+            tests/connect/test_file_task_unit.py::test_land_recorded_metadata_and_real_parquet \
+            tests/connect/test_file_task_unit.py::test_land_observed_decimal_precision_and_metadata \
+            tests/connect/test_file_task_unit.py::test_preview_recorded_xlsx_logical_types \
+            tests/dashboards/test_native_distribution_metrics.py::test_native_median_uses_direct_decimal_metric \
+            tests/dashboards/test_native_distribution_metrics.py::test_native_percentile_uses_continuous_direct_decimal_metric \
+            tests/dashboards/test_native_topn_order.py::test_default_grouped_metric_orders_by_value_and_keeps_null_last \
+            tests/dashboards/test_native_topn_order.py::test_explicit_metric_and_dimension_order_precedes_the_topn_sentinel \
+            tests/dashboards/test_native_category_equalities.py::test_checked_equalities_filter_native_metrics_and_an_unprojected_dimension \
+            tests/dashboards/test_native_category_equalities.py::test_empty_where_preserves_unfiltered_cards_and_independent_card_filters \
+            tests/dashboards/test_native_category_membership.py::test_checked_memberships_filter_native_metrics_and_topn \
+            tests/dashboards/test_native_category_membership.py::test_membership_singleton_and_mixed_equalities_keep_other_cards_independent \
+            tests/dashboards/test_native_filter_binding.py::test_only_opted_in_card_uses_native_date_filter \
+            tests/engine/test_runtime.py::test_server_settings_activate_real_snapshot \
+            tests/engine/test_cache_query.py::test_streaming_result_is_bounded_with_exact_truncation \
+            tests/openapi/test_simple_metric_template.py::test_exact_typed_dates_and_inclusive_contract \
+            tests/bridge/test_semantic_inputs.py::test_exact_supported_query_has_exclusive_end_and_no_execution
+          .venv/bin/python - "$RUNNER_TEMP/cohort-python.xml" <<'PY'
+          import sys
+          from collections import Counter
+          from xml.etree import ElementTree as ET
+          expected = Counter([
+              *[("tests.semantic.test_metric_display_metadata", f"test_metric_display_metadata_round_trip[{kind}]")
+                for kind in ("number", "percent", "currency", "duration")],
+              ("tests.semantic.test_metric_display_metadata", "test_default_display_metadata_preserves_legacy_bytes"),
+              ("tests.semantic.test_simple_document", "test_deterministic_semantic_binding_and_fingerprint"),
+              ("tests.semantic.test_simple_compile", "test_real_gateway_compiles_direct_metric"),
+              ("tests.connect.test_file_task_unit", "test_land_recorded_metadata_and_real_parquet"),
+              ("tests.connect.test_file_task_unit", "test_land_observed_decimal_precision_and_metadata"),
+              ("tests.connect.test_file_task_unit", "test_preview_recorded_xlsx_logical_types"),
+              ("tests.dashboards.test_native_distribution_metrics", "test_native_median_uses_direct_decimal_metric"),
+              ("tests.dashboards.test_native_distribution_metrics", "test_native_percentile_uses_continuous_direct_decimal_metric"),
+              ("tests.dashboards.test_native_topn_order", "test_default_grouped_metric_orders_by_value_and_keeps_null_last"),
+              ("tests.dashboards.test_native_topn_order", "test_explicit_metric_and_dimension_order_precedes_the_topn_sentinel"),
+              ("tests.dashboards.test_native_category_equalities", "test_checked_equalities_filter_native_metrics_and_an_unprojected_dimension"),
+              ("tests.dashboards.test_native_category_equalities", "test_empty_where_preserves_unfiltered_cards_and_independent_card_filters"),
+              ("tests.dashboards.test_native_category_membership", "test_checked_memberships_filter_native_metrics_and_topn"),
+              ("tests.dashboards.test_native_category_membership", "test_membership_singleton_and_mixed_equalities_keep_other_cards_independent"),
+              ("tests.dashboards.test_native_filter_binding", "test_only_opted_in_card_uses_native_date_filter"),
+              ("tests.engine.test_runtime", "test_server_settings_activate_real_snapshot"),
+              ("tests.engine.test_cache_query", "test_streaming_result_is_bounded_with_exact_truncation"),
+              ("tests.openapi.test_simple_metric_template", "test_exact_typed_dates_and_inclusive_contract"),
+              ("tests.bridge.test_semantic_inputs", "test_exact_supported_query_has_exclusive_end_and_no_execution"),
+          ])
+          root = ET.parse(sys.argv[1]).getroot()
+          cases = root.findall(".//testcase")
+          assert len(cases) == 23
+          assert Counter((case.attrib["classname"], case.attrib["name"]) for case in cases) == expected
+          assert all(len(list(case)) == 0 for case in cases), "Failure, error, skip or unexpected metadata"
+          suites = root.findall(".//testsuite")
+          assert len(suites) == 1
+          assert int(suites[0].attrib["tests"]) == 23
+          assert all(int(suites[0].attrib[field]) == 0 for field in ("failures", "errors", "skipped"))
+          print("Cohort Python selected ordinary: 23 passed, 0 failure/error/skip; full suite not run.")
+          PY
+      - name: Verify tracked source and lock files did not change
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
+  web-cohort:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-integrated-cohort5-8c67712'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out only this public cohort commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify identical public cohort source and exact inputs
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$COHORT_BASE"
+          test "$(git rev-parse "$COHORT_BASE^{tree}")" = "$COHORT_BASE_TREE"
+          test "$(git rev-list --parents -n1 HEAD | awk '{print NF}')" -eq 2
+          expected="$( { printf '%s\n' "$COHORT_WORKFLOW"; printf '%s\n' "$COHORT_SOURCES" | awk 'NF == 2 { print $2 }'; } | LC_ALL=C sort)"
+          test "$(git diff --name-only --no-renames "$COHORT_BASE" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git -c core.quotepath=false ls-tree -r --name-only "$COHORT_BASE" | wc -l)" -eq 1291
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD | wc -l)" -eq 1296
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD -- .github/workflows | LC_ALL=C sort)" = "$(printf '%s\n' .github/workflows/public-integrated-cohort1.yml .github/workflows/public-integrated-cohort2.yml .github/workflows/public-integrated-cohort3.yml .github/workflows/public-integrated-cohort4.yml "$COHORT_WORKFLOW" | LC_ALL=C sort)"
+          test -z "$(git -c core.quotepath=false ls-tree "$COHORT_BASE" -- "$COHORT_WORKFLOW" server/tests/dashboards/test_native_category_membership.py server/tests/live/gateway/test_owner_csv_query_export.py web/src/features/masterSync/MasterSyncHistory.test.tsx web/src/app/HomeRecentJobs.test.tsx)"
+          test "$(git rev-parse "$COHORT_BASE:server/datafoundation/dashboards/simple_plan.py")" = "01768fc5ee3204113d7dcfead25abb43974679b8"
+          test "$(git rev-parse "$COHORT_BASE:server/datafoundation/semantic/simple_compile.py")" = "e7aa2d3ada76ad4fa53831dd8f3e040d070b2a02"
+          test "$(git rev-parse "$COHORT_BASE:web/src/features/masterSync/MasterSync.tsx")" = "4a8792e8c6cf202ecc15bed4472ce0d8d8c8b1eb"
+          test "$(git rev-parse "$COHORT_BASE:web/src/app/Home.tsx")" = "7bf5f8d2b9bc62b7318da367860fc02a3f4b394e"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$COHORT_SOURCES"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$COHORT_FIXED"
+          git diff --quiet HEAD --
+          printf 'Verified public cohort commit %s (8 new cohort changes to source/test paths, one new workflow, tracked 1296)\n' "$GITHUB_SHA"
+      - name: Set up pinned Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install locked public Web dependencies
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          npm ci --no-audit --no-fund
+      - name: Typecheck Web
+        working-directory: web
+        run: npm run typecheck
+      - name: ESLint and static architecture check
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/eslint . --max-warnings 0
+          npm run arch-check
+      - name: Production build (no deployment)
+        working-directory: web
+        run: npm run build
+      - name: Run only reviewed ordinary Web tests
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test -- src/features/tasks/TaskElapsed.test.tsx src/features/tasks/TaskBusinessTime.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/elapsed.json"
+          npm test -- src/features/tasks/TaskTracking.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/tracking.json"
+          npm test -- src/features/tasks/Tasks.test.tsx --testNamePattern '^\s*uses own jobs and only actual cancelable task then reports confirmed cancellation\s*$' --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/existing-task.json"
+          npm test -- src/features/actions/ActionRunsBusinessTime.test.tsx src/features/audit/AuditBusinessTime.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/business-time.json"
+          npm test -- src/features/catalog/Catalog.test.tsx src/features/catalog/CatalogSort.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/catalog-metadata.json"
+          npm test -- src/shared/format.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/format.json"
+          npm test -- \
+            src/features/masterSync/MasterSync.test.tsx \
+            src/features/catalog/DatasetLineage.test.tsx \
+            src/features/sources/SourceObjects.test.tsx \
+            --testNamePattern '^\s*(list has actual route and deployment guard, not fabricated mappings|loads the real encoded route only when opened, shows only returned visible nodes and hidden count|registers the actual discovered object at the displayed source version only after explicit submit)\s*$' \
+            --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/existing-web.json"
+          npm test -- src/features/sql/ResultValue.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/result-values.json"
+          npm test -- src/features/sql/Console.test.tsx --testNamePattern 'uses generated query shape, real UUID and server permission summary without guessing total\s*$' --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/existing-console.json"
+          npm test -- src/features/sources/FileVersion.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/file-preview-web.json"
+          npm test -- src/features/notifications/NotificationsUrl.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/notification-url.json"
+          npm test -- src/features/catalog/DatasetColumns.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/dataset-columns.json"
+          npm test -- src/features/masterSync/MasterSyncHistory.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/master-sync-history.json"
+          npm test -- src/app/HomeRecentJobs.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/home-recent-jobs.json"
+          node --input-type=commonjs - "$RUNNER_TEMP/elapsed.json" "$RUNNER_TEMP/tracking.json" "$RUNNER_TEMP/existing-task.json" "$RUNNER_TEMP/business-time.json" "$RUNNER_TEMP/catalog-metadata.json" "$RUNNER_TEMP/format.json" "$RUNNER_TEMP/existing-web.json" "$RUNNER_TEMP/result-values.json" "$RUNNER_TEMP/existing-console.json" "$RUNNER_TEMP/file-preview-web.json" "$RUNNER_TEMP/notification-url.json" "$RUNNER_TEMP/dataset-columns.json" "$RUNNER_TEMP/master-sync-history.json" "$RUNNER_TEMP/home-recent-jobs.json" <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const specs = [
+            [
+              ['src/features/tasks/TaskBusinessTime.test.tsx', [
+                'keeps Shanghai task time bounds and target through server pagination',
+                'interprets an optional New York task end using its actual winter offset',
+                'keeps task winter and summer offsets and clears optional bounds',
+              ], 0],
+              ['src/features/tasks/TaskElapsed.test.tsx', [
+                'shows real elapsed running time and switches to the returned progress or terminal status',
+                'pauses only the elapsed timer while hidden and releases it on unmount',
+                'does not invent an elapsed duration before an available real start time',
+              ], 0],
+            ], [
+              ['src/features/tasks/TaskTracking.test.tsx', [
+                'tracks the opened job until its returned terminal status and progress are shown',
+                'pauses the open tracker while hidden and backs off at thirty seconds and five minutes',
+                'allows only one pending read and releases the active request on hide or unmount',
+              ], 0],
+            ], [
+              ['src/features/tasks/Tasks.test.tsx', ['uses own jobs and only actual cancelable task then reports confirmed cancellation'], 1],
+            ], [
+              ['src/features/actions/ActionRunsBusinessTime.test.tsx', [
+                'keeps optional Shanghai start and the selected action through pagination',
+                'sends an optional end without inventing a start',
+                'keeps a two-sided winter-to-summer interval and clears both bounds',
+              ], 0],
+              ['src/features/audit/AuditBusinessTime.test.tsx', [
+                'keeps the last 24 actual hours across a tenant clock change',
+                'uses the offset on the selected winter and summer dates',
+                'applies Shanghai wall time to the access audit GET',
+                'applies Shanghai wall time to the operations audit GET',
+              ], 0],
+            ], [
+              ['src/features/catalog/Catalog.test.tsx', ['shows returned catalog descriptions freshness and drift on the same paged GET'], 0],
+              ['src/features/catalog/CatalogSort.test.tsx', [
+                'restores the server sort from the URL and keeps returned order through paging and history',
+                'resets only the offset when changing sort and preserves the default request when restored',
+              ], 0],
+            ], [
+              ['src/shared/format.test.tsx', ['uses the supplied business timezone, not browser timezone'], 0],
+            ], [
+              ['src/features/masterSync/MasterSync.test.tsx', ['list has actual route and deployment guard, not fabricated mappings'], 15],
+              ['src/features/catalog/DatasetLineage.test.tsx', ['loads the real encoded route only when opened, shows only returned visible nodes and hidden count'], 2],
+              ['src/features/sources/SourceObjects.test.tsx', ['registers the actual discovered object at the displayed source version only after explicit submit'], 1],
+            ], [
+              ['src/features/sql/ResultValue.test.tsx', [
+                'displays returned zoned instants in business time and keeps dates and local timestamps unchanged',
+                'labels only real float wire sentinels and preserves ordinary and masked strings',
+                'keeps exact numeric strings and distinguishes the returned null from an empty string',
+              ], 0],
+            ], [
+              ['src/features/sql/Console.test.tsx', ['uses generated query shape, real UUID and server permission summary without guessing total'], 2],
+            ], [
+              ['src/features/sources/FileVersion.test.tsx', ['shows returned logical types and keeps legacy file preview metadata without guessing precision'], 0],
+            ], [
+              ['src/features/notifications/NotificationsUrl.test.tsx', [
+                'restores unread notification paging from the URL and keeps browser history',
+                'resets the notification offset when toggling unread and keeps the default GET shape',
+              ], 0],
+            ], [
+              ['src/features/catalog/DatasetColumns.test.tsx', [
+                'shows the returned column dictionary and actual current masking metadata',
+                'keeps missing labels and classifications unfilled while reporting the returned mask rule',
+              ], 0],
+            ], [
+              ['src/features/masterSync/MasterSyncHistory.test.tsx', [
+                'shows all returned ordinary run counters and business time without recomputing them',
+                'keeps an unfinished run and older reconciliation history on their returned pages',
+              ], 0],
+            ], [
+              ['src/app/HomeRecentJobs.test.tsx', [
+                'shows the ten returned own jobs in server order without changing the existing home cards',
+                'shows an honest empty recent jobs card while keeping the task centre link',
+              ], 0],
+            ],
+          ];
+          const reports = process.argv.slice(2);
+          assert.equal(reports.length, specs.length);
+          const evidence = [];
+          const seen = new Set();
+          let passed = 0, notSelected = 0, original = 0;
+          for (const [i, filename] of reports.entries()) {
+            const r = JSON.parse(fs.readFileSync(filename, 'utf8'));
+            const expected = specs[i];
+            const wantPassed = expected.reduce((sum, [, titles]) => sum + titles.length, 0);
+            const wantPending = expected.reduce((sum, [, , pending]) => sum + pending, 0);
+            assert.equal(r.numTotalTests, wantPassed + wantPending);
+            assert.equal(r.numPassedTests, wantPassed);
+            assert.equal(r.numFailedTests, 0);
+            assert.equal(r.numPendingTests, wantPending);
+            assert.equal(r.numTodoTests ?? 0, 0);
+            assert.equal(r.testResults.length, expected.length);
+            const remaining = new Map(expected.map(([name, titles, pending]) => [name, { titles, pending }]));
+            for (const f of r.testResults) {
+              const name = path.relative(process.cwd(), f.name);
+              const wanted = remaining.get(name);
+              assert.ok(wanted, 'Unexpected or duplicate report file');
+              assert.ok(!seen.has(name), 'Duplicate file across reports');
+              seen.add(name);
+              remaining.delete(name);
+              const ok = f.assertionResults.filter(t => t.status === 'passed').map(t => t.title);
+              const excluded = f.assertionResults.filter(t => t.status !== 'passed');
+              assert.deepEqual(ok.slice().sort(), wanted.titles.slice().sort());
+              assert.equal(excluded.length, wanted.pending);
+              assert.ok(excluded.every(t => t.status === 'pending' || t.status === 'skipped'));
+              assert.equal(f.assertionResults.length, wanted.titles.length + wanted.pending);
+              evidence.push({ file: name, passed: ok, notSelected: excluded.map(t => t.title) });
+            }
+            assert.equal(remaining.size, 0);
+            passed += r.numPassedTests;
+            notSelected += r.numPendingTests;
+            original += r.numTotalTests;
+          }
+          assert.equal(seen.size, 19);
+          assert.equal(passed, 37);
+          assert.equal(notSelected, 21);
+          assert.equal(original, 58);
+          console.log(JSON.stringify({ selectedPassed: passed, selectedFailed: 0, selectedSkipped: 0,
+            originalCasesInReviewedFiles: original, notSelected, files: evidence }, null, 2));
+          NODE
+      - name: Verify tracked source and lock files did not change
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
