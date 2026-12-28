@@ -1,0 +1,58 @@
+name: Public DataFoundation Python static
+'on':
+  push:
+    branches:
+      - codex/public-ci-python-static-3e2870e
+    paths:
+      - .github/workflows/public-python-static.yml
+permissions:
+  contents: read
+jobs:
+  python-static:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-ci-python-static-3e2870e'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out only this public commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the public baseline and workflow-only change
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD^)" = "3e2870e4569312579b2dabb0accdfb55a3a0dd29"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/public-python-static.yml"
+          test "$(git rev-parse HEAD:server/pyproject.toml)" = "4dc522adcba641a2ecc3ae7f7867258094affb7e"
+          test "$(git rev-parse HEAD:server/requirements-dev.lock)" = "8f9d43149dc7c471e772897b6435081ac193b255"
+          test "$(git rev-parse HEAD:server/requirements.lock)" = "8715f1d6a98e44898f924381a493d9bb86cc045a"
+          git diff --quiet HEAD^ HEAD -- server scripts
+      - name: Set up the repository-supported Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install hash-locked public Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python --version
+          python -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+      - name: Original Ruff format check
+        run: server/.venv/bin/ruff format --check server scripts
+      - name: Original Ruff lint check
+        run: server/.venv/bin/ruff check server scripts
+      - name: Original configured mypy check
+        working-directory: server
+        run: .venv/bin/mypy
+      - name: Verify tracked source and lock files did not change
+        shell: bash
+        run: git diff --quiet HEAD --
