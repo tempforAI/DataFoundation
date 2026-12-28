@@ -1,0 +1,134 @@
+name: Public push append exact decimal ordinary checks
+'on':
+  push:
+    branches:
+      - codex/public-push-append-decimal-v1-929ac0d
+    paths:
+      - .github/workflows/public-push-append-decimal.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  PYTHONDONTWRITEBYTECODE: '1'
+  APPEND_BASE: '929ac0d3990151ba6cfbc4e0846dc43083172980'
+  APPEND_BASE_TREE: 'd078e37e0a1cae63d9ca2aef1abef381b63b91ff'
+  APPEND_WORKFLOW: '.github/workflows/public-push-append-decimal.yml'
+  APPEND_SOURCES: |
+    2a0cce7433bc8a8d9b72da7e5499b7624fb8abe9 server/datafoundation/openapi/push_append_shape.py
+    d2ee5b8dfac2d76fef45df5fa85d875885bfa0b7 server/tests/openapi/test_push_append_decimal.py
+  APPEND_FIXED: |
+    5ab5f529268e95e5bb647bdd8fe19d43c199d0ab server/tests/openapi/test_push_append_shape.py
+    9f6c2286f626cba0d6c12d06f8fc1bf1d540e209 server/datafoundation/openapi/__init__.py
+    3491daf33bcb7a95e40188d18619396c44b94d63 server/tests/conftest.py
+    4dc522adcba641a2ecc3ae7f7867258094affb7e server/pyproject.toml
+    8715f1d6a98e44898f924381a493d9bb86cc045a server/requirements.lock
+    8f9d43149dc7c471e772897b6435081ac193b255 server/requirements-dev.lock
+    8e5278349447c4848cd607207dcdf5b869f0c8c8 docs/06-连接器规范.md
+    48e8a5f8bfd9b46142b375bfa53c0d7de0fcbe72 docs/22-期四扩展规范.md
+    ede435d2c314a70c4811e42ac1ac3661529bd959 .github/workflows/public-integrated-cohort1.yml
+    2ddcbaa9b06843df924fbb92ec2cd0dfb7433142 .github/workflows/public-integrated-cohort2.yml
+    9e55abc5bd220f22895ed270647990d72054724f .github/workflows/public-integrated-cohort3.yml
+    a25cc6150a9aa64e7699d64fae1556f80f62189c .github/workflows/public-integrated-cohort4.yml
+    cd87bb2b2533b220b7a0c20c5ab75b81df5eaa08 .github/workflows/public-integrated-cohort5.yml
+    94bc0219cbb866e5e87b94d231c57caabf8cfdec .github/workflows/public-integrated-cohort6.yml
+jobs:
+  exact-decimal:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false && github.ref == 'refs/heads/codex/public-push-append-decimal-v1-929ac0d'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out only this public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact public source and lock preimages
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$APPEND_BASE"
+          test "$(git rev-parse "$APPEND_BASE^{tree}")" = "$APPEND_BASE_TREE"
+          test "$(git rev-list --parents -n1 HEAD | awk '{print NF}')" -eq 2
+          expected="$( { printf '%s\n' "$APPEND_WORKFLOW"; printf '%s\n' "$APPEND_SOURCES" | awk 'NF == 2 { print $2 }'; } | LC_ALL=C sort)"
+          test "$(git diff --name-only --no-renames "$APPEND_BASE" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git -c core.quotepath=false ls-tree -r --name-only "$APPEND_BASE" | wc -l)" -eq 1300
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD | wc -l)" -eq 1302
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD -- .github/workflows | LC_ALL=C sort)" = "$(printf '%s\n' '.github/workflows/public-integrated-cohort1.yml' '.github/workflows/public-integrated-cohort2.yml' '.github/workflows/public-integrated-cohort3.yml' '.github/workflows/public-integrated-cohort4.yml' '.github/workflows/public-integrated-cohort5.yml' '.github/workflows/public-integrated-cohort6.yml' "$APPEND_WORKFLOW" | LC_ALL=C sort)"
+          test "$(git rev-parse "$APPEND_BASE:server/datafoundation/openapi/push_append_shape.py")" = 4902b0f3d71f04ad70ab361dbe90afefa0c446ab
+          test -z "$(git -c core.quotepath=false ls-tree "$APPEND_BASE" -- server/tests/openapi/test_push_append_decimal.py "$APPEND_WORKFLOW")"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$APPEND_SOURCES"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+            test "$(git rev-parse "$APPEND_BASE:$file")" = "$sha"
+          done <<< "$APPEND_FIXED"
+          git diff --quiet HEAD --
+          printf 'Verified public append decimal candidate %s; one product file, one ordinary test and one workflow differ.\n' "$GITHUB_SHA"
+      - name: Set up supported Python
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install hash-locked public Python wheels only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python --version
+          python -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+      - name: Original Ruff format check
+        run: server/.venv/bin/ruff format --check server scripts
+      - name: Original Ruff lint check
+        run: server/.venv/bin/ruff check server scripts
+      - name: Original configured mypy check
+        working-directory: server
+        run: .venv/bin/mypy
+      - name: Strict typing of the two changed Python sources
+        working-directory: server
+        run: .venv/bin/mypy --strict datafoundation/openapi/push_append_shape.py tests/openapi/test_push_append_decimal.py
+      - name: Run three reviewed ordinary synthetic append nodes
+        working-directory: server
+        env:
+          DF_TEST_GATE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m pytest -q -x -p no:cacheprovider --basetemp="$RUNNER_TEMP/push-append-decimal-pytest" --junitxml="$RUNNER_TEMP/push-append-decimal.xml" \
+            tests/openapi/test_push_append_shape.py::test_valid_primitive_rows_and_original_body_digest \
+            tests/openapi/test_push_append_decimal.py::test_exact_decimal_number_and_string_keep_compact_utf8_and_raw_digest \
+            tests/openapi/test_push_append_decimal.py::test_decimal_38_digits_exact_scale_and_ordinary_mixed_primitive_rows
+          .venv/bin/python - "$RUNNER_TEMP/push-append-decimal.xml" <<'PY'
+          import sys
+          from collections import Counter
+          from xml.etree import ElementTree as ET
+          expected = Counter([
+              ("tests.openapi.test_push_append_shape", "test_valid_primitive_rows_and_original_body_digest"),
+              ("tests.openapi.test_push_append_decimal", "test_exact_decimal_number_and_string_keep_compact_utf8_and_raw_digest"),
+              ("tests.openapi.test_push_append_decimal", "test_decimal_38_digits_exact_scale_and_ordinary_mixed_primitive_rows"),
+          ])
+          root = ET.parse(sys.argv[1]).getroot()
+          cases = root.findall(".//testcase")
+          assert len(cases) == 3
+          assert Counter((c.attrib["classname"], c.attrib["name"]) for c in cases) == expected
+          assert all(len(list(c)) == 0 for c in cases), "Failure, error, skip or unexpected metadata"
+          suites = root.findall(".//testsuite")
+          assert len(suites) == 1 and int(suites[0].attrib["tests"]) == 3
+          assert all(int(suites[0].attrib[field]) == 0 for field in ("failures", "errors", "skipped"))
+          print("Append decimal ordinary selected: 3 passed, 0 failure/error/skip; 2 previous non-ordinary cases and full suite not run.")
+          print("Only fixed synthetic values were parsed; no database, native engine, API or stream calls.")
+          PY
+      - name: Verify tracked source and locks did not change
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
