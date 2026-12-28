@@ -4,7 +4,6 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import process from 'node:process';
 import { clearTimeout, setTimeout } from 'node:timers';
-import { fileURLToPath } from 'node:url';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { expect, it, vi } from 'vitest';
@@ -69,10 +68,10 @@ function parseReply(line: string): Reply {
 /** A single five-step test fixture, not a request proxy, server, or configurable runner. */
 class FixedReviewPipe {
   private readonly child: ChildProcessWithoutNullStreams;
-  private readonly completed = deferred<void>();
-  private readonly third = deferred<void>();
-  private readonly held = deferred<void>();
-  private readonly closedNotice = deferred<void>();
+  private readonly completed = deferred<undefined>();
+  private readonly third = deferred<undefined>();
+  private readonly held = deferred<undefined>();
+  private readonly closedNotice = deferred<undefined>();
   private readonly guard: ReturnType<typeof setTimeout>;
   private pending: Pending | null = null;
   private output = Buffer.alloc(0);
@@ -85,7 +84,7 @@ class FixedReviewPipe {
 
   constructor() {
     this.child = spawn('python', ['-m', 'tests.support.catalog_review_pipe'], {
-      cwd: fileURLToPath(new URL('../../../server/', import.meta.url)),
+      cwd: '../server', // This dedicated workflow always runs from the frozen web checkout.
       env: { PATH: process.env.PATH ?? '', PYTHONPATH: '.', PYTHONUNBUFFERED: '1' },
       shell: false, stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -117,14 +116,14 @@ class FixedReviewPipe {
     this.child.on('error', () => this.fail('Fixed synthetic provider could not start'));
     this.child.stdin.on('error', () => this.fail('Fixed synthetic input pipe closed unexpectedly'));
     this.child.on('close', (code, signal) => {
-      this.closed = true; this.closedNotice.resolve(); clearTimeout(this.guard);
+      this.closed = true; this.closedNotice.resolve(undefined); clearTimeout(this.guard);
       if (this.failure) { this.completed.reject(this.failure); return; }
       if (code !== 0 || signal !== null || this.requested !== 5 || this.exchanges.length !== 5 ||
           this.pending !== null || this.output.length !== 0 || this.stderrBytes !== 0 ||
           this.observedMethods.join(',') !== 'GET,POST,GET,POST,GET') {
         this.fail('Fixed synthetic provider did not finish exactly five clean exchanges'); return;
       }
-      this.completed.resolve();
+      this.completed.resolve(undefined);
     });
   }
 
@@ -132,7 +131,7 @@ class FixedReviewPipe {
     if (this.failure) return this.failure;
     this.failure = new Error(message);
     this.pending?.reject(this.failure); this.pending = null;
-    this.third.reject(this.failure); this.held.resolve();
+    this.third.reject(this.failure); this.held.resolve(undefined);
     this.completed.reject(this.failure);
     clearTimeout(this.guard);
     if (!this.closed) this.child.kill('SIGTERM');
@@ -198,7 +197,7 @@ class FixedReviewPipe {
         throw this.fail('The original handler response changed before reaching the browser');
       }
       if (seq === 3) {
-        this.third.resolve();
+        this.third.resolve(undefined);
         await this.held.promise;
       }
       if (this.failure) throw this.failure;
@@ -209,7 +208,7 @@ class FixedReviewPipe {
   get count(): number { return this.requested; }
   get postCount(): number { return this.observedMethods.filter(method => method === 'POST').length; }
   get thirdReceived(): Promise<void> { return this.third.promise; }
-  releaseThird(): void { this.held.resolve(); }
+  releaseThird(): void { this.held.resolve(undefined); }
   responseAt(seq: number): unknown {
     const exchange = this.exchanges[seq - 1];
     if (!exchange) throw new Error('Missing fixed synthetic exchange');
@@ -225,7 +224,7 @@ class FixedReviewPipe {
     }) + '\n');
   }
   async dispose(): Promise<void> {
-    clearTimeout(this.guard); this.held.resolve();
+    clearTimeout(this.guard); this.held.resolve(undefined);
     if (!this.closed) {
       this.child.stdin.end(); this.child.kill('SIGTERM');
       const timer = setTimeout(() => { if (!this.closed) this.child.kill('SIGKILL'); }, 1_000);

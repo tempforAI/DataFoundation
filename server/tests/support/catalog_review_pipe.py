@@ -36,11 +36,11 @@ from tests.ai.test_catalog_review_http import (
     FIRST,
     OTHER,
     OTHER_DATASET,
-    P,
     SECOND,
     SESSION,
     THIRD,
     MemoryCatalog,
+    P,
 )
 from tests.support.apptest import Client, make_app
 
