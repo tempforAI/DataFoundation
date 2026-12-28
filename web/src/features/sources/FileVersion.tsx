@@ -18,7 +18,7 @@ import type { Source } from './types';
 
 type FileVersionResult = components['schemas']['FileVersionResponse'];
 type Choice = components['schemas']['SheetChoice'];
-type Receipt = { id: string | null };
+type Receipt = { id: string | null; sourceId: string; previous: FileVersionResult; uncertain: boolean };
 type ReparseReceipt = { id: string | null; sourceId: string; previous: FileVersionResult; uncertain: boolean; notReady?: boolean } & (
   { format: 'csv'; options: CsvReparseOptions } |
   { format: 'xlsx'; options: XlsxReparseOptions; selection: XlsxReparse }
@@ -50,7 +50,7 @@ function FileVersionScope({ id }: { id: string }): ReactElement {
   if (currentSource && (!submittedSource || submittedSource === currentSource)
     && currentSource !== knownSource) setKnownSource(currentSource);
   // A temporary failed/invalid response does not erase a receipt or reopen submission.
-  // Keep an outstanding reparse tied to its submitted source. A contradictory read
+  // Keep a submitted operation tied to its original source. A contradictory read
   // must not reset the receipt and expose another source's columns as this result.
   return <FileVersionState key={submittedSource || currentSource || knownSource} id={id}
     result={result} rememberSubmittedSource={rememberSubmittedSource} />;
@@ -65,13 +65,16 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
     response.id.toLowerCase() === id.toLowerCase()
     && typeof response.source_id === 'string' && UUID.test(response.source_id) ? response : null;
   const sourceId = file && typeof file.source_id === 'string' && UUID.test(file.source_id) ? file.source_id : undefined;
-  const source = useRequest<Source>(sourceId ? '/sources/' + encodeURIComponent(sourceId) : null);
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const sourceForRead = receipt?.sourceId ?? sourceId;
+  const source = useRequest<Source>(sourceForRead ? '/sources/' + encodeURIComponent(sourceForRead) : null);
+  const activeSource = useRef(sourceId);
+  useLayoutEffect(() => { activeSource.current = sourceId; }, [sourceId]);
   const [choices, setChoices] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<Choice[] | null>(null);
   const [waiting, setWaiting] = useState<{ previous: FileVersionResult | null } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [editing, setEditing] = useState<FileVersionResult | null>(null);
   const [reparse, setReparse] = useState<ReparseReceipt | null>(null);
   const alive = useRef(false);
@@ -143,6 +146,18 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
     && file.sha256.toLowerCase() === reparse.previous.sha256.toLowerCase()
     && matchesXlsxReparse(reparse.selection, reparse.options, file.options, file.sheets));
   const newPreview = newCsvPreview || newXlsxPreview;
+  const landingConflict = Boolean(receipt && response !== null
+    && (!file || sourceId?.toLowerCase() !== receipt.sourceId.toLowerCase()));
+  const matchedLanding = Boolean(receipt?.id && file && response !== receipt.previous
+    && sourceId?.toLowerCase() === receipt.sourceId.toLowerCase()
+    && typeof file.job_id === 'string' && UUID.test(file.job_id)
+    && file.job_id.toLowerCase() === receipt.id.toLowerCase()
+    && !busy && !refreshing && !result.busy && result.error === null
+    && !source.busy && source.error === null && hasIdentity && manages
+    && typeof me.tenant?.id === 'string' && UUID.test(me.tenant.id)
+    && typeof me.user?.id === 'string' && UUID.test(me.user.id)
+    && source.data?.type === 'file' && ['draft', 'enabled'].includes(source.data.lifecycle)
+    && file.original_deleted_at === null && me.deployment.tier === 1 && me.deployment.worker === true);
   const plan = file ? landingPlan(file, choices) : { sheets: [], error: null };
   const previewCurrent = preview !== null && canWrite && plan.error === null
     && JSON.stringify(preview) === JSON.stringify(plan.sheets);
@@ -151,25 +166,41 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
     setChoices(next);
   }
   async function confirm(): Promise<void> {
-    if (!previewCurrent || plan.sheets.length === 0 || submitting.current) return;
+    if (!previewCurrent || !file || !sourceId || plan.sheets.length === 0 || submitting.current) return;
     submitting.current = true;
     setPreview(null);
     setBusy(true);
     setError(null);
+    rememberSubmittedSource(sourceId.toLowerCase());
+    setReceipt({ id: null, sourceId, previous: file, uncertain: false });
+    let job: { job_id?: unknown } | null;
     try {
-      const job = await request<{ job_id?: unknown } | null>('POST',
+      job = await request<{ job_id?: unknown } | null>('POST',
         '/file-versions/' + encodeURIComponent(id) + '/land',
         { body: { sheets: plan.sheets, write_mode: 'replace' } });
-      if (!alive.current) return;
-      const jobId = job?.job_id;
-      setReceipt({ id: typeof jobId === 'string' && UUID.test(jobId) ? jobId : null });
-      retry();
     } catch (err) {
-      if (alive.current) setError(err);
+      if (alive.current) {
+        if (activeSource.current?.toLowerCase() === sourceId.toLowerCase()
+          && err instanceof ApiError && err.status === 409 && err.code === 'dataset_name_taken') {
+          rememberSubmittedSource(null);
+          setReceipt(null);
+          setError(err);
+        } else {
+          setReceipt({ id: null, sourceId, previous: file, uncertain: true });
+        }
+      }
+      return;
     } finally {
       submitting.current = false;
       if (alive.current) setBusy(false);
     }
+    if (!alive.current) return;
+    const jobId = job?.job_id;
+    setReceipt({ id: typeof jobId === 'string' && UUID.test(jobId)
+      && typeof file.job_id === 'string' && UUID.test(file.job_id)
+      && jobId.toLowerCase() !== file.job_id.toLowerCase() ? jobId : null,
+      sourceId, previous: file, uncertain: false });
+    retry();
   }
   async function confirmReparse(options: CsvReparseOptions): Promise<void> {
     if (!editingCurrent || !file || !sourceId || storedOptions === null
@@ -240,15 +271,26 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
     setReparse(null);
   }
   return <Space direction="vertical" style={{ width: '100%' }}>
-    {sourceId && <Link to={'/sources/' + encodeURIComponent(sourceId)}>返回数据源</Link>}
+    {sourceId && !landingConflict && <Link to={'/sources/' + encodeURIComponent(sourceId)}>返回数据源</Link>}
     <Typography.Title level={2}>文件解析与落地</Typography.Title>
-    {response !== null && file === null && <Alert type="warning" message="文件版本与当前地址不一致，请刷新核对。"
+    {response !== null && file === null && !landingConflict && <Alert type="warning" message="文件版本与当前地址不一致，请刷新核对。"
       action={<Button onClick={retry}>刷新</Button>} />}
     {result.error !== null && <RequestError error={result.error} retry={retry} />}
     {error !== null && <RequestError error={error} />}
-    {receipt !== null && <Alert type={receipt.id ? 'success' : 'warning'}
-      message={receipt.id ? '已提交落地任务，请在任务中心核对执行结果。' : '提交回执缺少有效任务编号，请在任务中心核对，请勿重复提交。'}
-      description={receipt.id ? '任务编号：' + receipt.id : undefined} />}
+    {landingConflict && <Alert type="warning" message="返回的文件版本或来源与本次落地提交不一致。请刷新核对，请勿重复提交。"
+      action={<Button disabled={busy} onClick={retry}>刷新</Button>}
+      description={<Link to="/tasks">在任务中心核对</Link>} />}
+    {receipt !== null && !landingConflict && <Alert type={busy ? 'info' : receipt.id ? 'success' : 'warning'}
+      message={busy ? '正在提交落地任务，请勿重复提交。' : receipt.uncertain
+        ? '未能确认落地是否受理，请在任务中心核对，请勿重复提交。'
+        : receipt.id ? '已提交落地任务，请在任务中心核对执行结果。'
+          : '提交回执缺少有效任务编号，请在任务中心核对，请勿重复提交。'}
+      description={<Space direction="vertical">
+        {!busy && matchedLanding && receipt.id && <Typography.Text>{'任务编号：' + receipt.id}</Typography.Text>}
+        {!busy && (matchedLanding && receipt.id
+          ? <Link to={'/tasks?job=' + encodeURIComponent(receipt.id)}>在任务中心查看落地进度</Link>
+          : <Link to="/tasks">在任务中心核对</Link>)}
+      </Space>} />}
     {otherReparseSource && <Alert type="warning"
       message="返回的文件来源与提交时不一致。请核对文件来源；未显示本次预览，也不会重新提交。" />}
     {reparse !== null && !otherReparseSource && <Alert type={reparse.id ? 'info' : busy ? 'info' : 'warning'}
@@ -265,7 +307,7 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
         {reparse.id && !newPreview && <Typography.Text>请刷新文件核对本次任务；不会自动重新提交或落地。</Typography.Text>}
         {newPreview && <Button onClick={viewReparse}>查看本次预览</Button>}
       </Space>} />}
-    <Loading busy={result.busy || refreshing}>{file && <>
+    <Loading busy={result.busy || refreshing}>{file && !landingConflict && <>
       <Card title={file.file_name}><Space wrap><Tag>{file.status}</Tag>
         <Typography.Text>{file.format ?? '待识别'} · {file.size_bytes} 字节</Typography.Text>
         {reparse === null && file.format === 'csv' && typeof file.encoding === 'string' && file.encoding.trim() !== '' && <Typography.Text>编码：{file.encoding}</Typography.Text>}
