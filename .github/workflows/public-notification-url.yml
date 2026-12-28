@@ -1,0 +1,134 @@
+name: Public notification URL state ordinary checks
+'on':
+  push:
+    branches:
+      - codex/public-notification-url-cohort2-v2
+    paths:
+      - .github/workflows/public-notification-url.yml
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  TZ: UTC
+  NOTIFICATION_BASE: '0aa2e5338a8a4e6467dc3f239e982297107b2747'
+  NOTIFICATION_BASE_TREE: '91ae4ed593ad57ec67c10030d78fc4f2b307ef22'
+  NOTIFICATION_WORKFLOW: '.github/workflows/public-notification-url.yml'
+  NOTIFICATION_SOURCES: |
+    d5cf720640e75297a819d4f8fdb23d9cadf3823d web/src/features/notifications/Notifications.tsx
+    3c02043173c3c627d52ff0a1835f583b52681bd9 web/src/features/notifications/NotificationsUrl.test.tsx
+  NOTIFICATION_FIXED: |
+    0f653ffe0b91994b6090f4a6482cf3ad01eeb583 web/package-lock.json
+    8c5f0f840f91eac285d5eb8f7c3662f410354b74 web/package.json
+    58ec6ef3518356c7c916c33bbbfa898165678940 web/tsconfig.json
+    03a666686cb0335b8311edf1b53503b9c5c3dafa web/vite.config.ts
+    4ded14860402274adf58defb1a7c376a3cd49c7f web/eslint.config.js
+    af6d10662551785a785504d8b6de902035bdc898 web/scripts/arch-check.mjs
+    57c88ffd67f3791f60134ff6662070e00659eec3 web/src/api/schema.d.ts
+    82ba5441f056ef18ea227c740737714feb1da9b0 web/src/api/client.ts
+    ebd62f391146f27ba41bd1b5f6650130c4da6964 web/src/shared/useRequest.ts
+    64bf98f138c5d77e110490402d2dfba58be04c1f web/src/features/tasks/workModel.ts
+    2f993b990faf41fff1e6b9d3c06816a0cea2e50e web/src/features/notifications/Notifications.test.tsx
+    23e9709b15637b4786863845b8bf3c2239466456 server/datafoundation/api/work_routes.py
+    f9f9ac17a93cb0be6554ea657d05010c9a6a1725 docs/12-数据基座接口契约.md
+    d8a8f942631603c3b97c7136a9a763822e0e9afa docs/13-前端页面规范.md
+    ede435d2c314a70c4811e42ac1ac3661529bd959 .github/workflows/public-integrated-cohort1.yml
+    2ddcbaa9b06843df924fbb92ec2cd0dfb7433142 .github/workflows/public-integrated-cohort2.yml
+jobs:
+  notification-url:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-notification-url-cohort2-v2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out only this public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact public source and lock preimages
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$NOTIFICATION_BASE"
+          test "$(git rev-parse "$NOTIFICATION_BASE^{tree}")" = "$NOTIFICATION_BASE_TREE"
+          test "$(git rev-list --parents -n1 HEAD | awk '{print NF}')" -eq 2
+          expected="$( { printf '%s\n' "$NOTIFICATION_WORKFLOW"; printf '%s\n' "$NOTIFICATION_SOURCES" | awk 'NF == 2 { print $2 }'; } | LC_ALL=C sort)"
+          test "$(git diff --name-only --no-renames "$NOTIFICATION_BASE" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git -c core.quotepath=false ls-tree -r --name-only "$NOTIFICATION_BASE" | wc -l)" -eq 1283
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD | wc -l)" -eq 1285
+          test "$(git -c core.quotepath=false ls-tree -r --name-only HEAD -- .github/workflows | LC_ALL=C sort)" = "$(printf '%s\n' '.github/workflows/public-integrated-cohort1.yml' '.github/workflows/public-integrated-cohort2.yml' "$NOTIFICATION_WORKFLOW" | LC_ALL=C sort)"
+          test "$(git rev-parse "$NOTIFICATION_BASE:web/src/features/notifications/Notifications.tsx")" = e8e512859cce07d035addd28284073cb7c041ec8
+          test -z "$(git ls-tree "$NOTIFICATION_BASE" -- web/src/features/notifications/NotificationsUrl.test.tsx "$NOTIFICATION_WORKFLOW")"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+          done <<< "$NOTIFICATION_SOURCES"
+          while read -r sha file; do
+            [[ -n "$sha" ]] || continue
+            test "$(git -c core.quotepath=false ls-tree HEAD -- "$file")" = "$(printf '100644 blob %s\t%s' "$sha" "$file")"
+            test "$(git rev-parse "$NOTIFICATION_BASE:$file")" = "$sha"
+          done <<< "$NOTIFICATION_FIXED"
+          git diff --quiet HEAD --
+          printf 'Verified public notification URL commit %s; one product path, one ordinary test and one workflow differ.\n' "$GITHUB_SHA"
+      - name: Set up pinned Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install locked public Web dependencies
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          npm ci --no-audit --no-fund
+      - name: Typecheck Web
+        working-directory: web
+        run: npm run typecheck
+      - name: Original ESLint check
+        working-directory: web
+        run: ./node_modules/.bin/eslint . --max-warnings 0
+      - name: Original static architecture check
+        working-directory: web
+        run: npm run arch-check
+      - name: Production build without deployment
+        working-directory: web
+        run: npm run build
+      - name: Run only two reviewed ordinary notification URL cases
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test -- src/features/notifications/NotificationsUrl.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/notification-url.json"
+          node --input-type=commonjs - "$RUNNER_TEMP/notification-url.json" <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const r = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          const expected = [
+            'restores unread notification paging from the URL and keeps browser history',
+            'resets the notification offset when toggling unread and keeps the default GET shape',
+          ];
+          assert.equal(r.success, true);
+          assert.equal(r.numTotalTests, 2);
+          assert.equal(r.numPassedTests, 2);
+          assert.equal(r.numFailedTests, 0);
+          assert.equal(r.numPendingTests, 0);
+          assert.equal(r.numTodoTests ?? 0, 0);
+          assert.equal(r.testResults.length, 1);
+          const f = r.testResults[0];
+          assert.equal(path.relative(process.cwd(), f.name), 'src/features/notifications/NotificationsUrl.test.tsx');
+          assert.equal(f.assertionResults.length, 2);
+          assert.ok(f.assertionResults.every(test => test.status === 'passed'));
+          assert.deepEqual(f.assertionResults.map(test => test.title).sort(), expected.slice().sort());
+          console.log('Notification ordinary selected: 2 passed, 0 failure, 0 selected skip; existing mixed-scope file and full Web suite not run.');
+          NODE
+      - name: Verify tracked source and locks did not change
+        if: always() && steps.guard.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
