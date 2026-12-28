@@ -24,7 +24,7 @@ jobs:
       - name: Check out the reviewed public baseline or correction
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Guard ancestry, exact source, existing reads and unchanged tests
         shell: bash
@@ -61,30 +61,30 @@ jobs:
           changed={x for x in old if old[x]!=now[x]}
           prior=parents(head)
           assert len(prior)==1
-          if prior==[base]:
-              assert not changed and set(now)-set(old)=={test,flow} and len(now)==1336
-              print("Unmodified public product; new positive tests only.")
-          else:
-              assert parents(prior[0])==[base] and changed=={src}
-              assert set(now)-set(old)=={test,flow,helper} and len(now)==1337
-              red=read(prior[0])
-              assert set(red)-set(old)=={test,flow} and not set(old)-set(red)
-              assert all(red[x]==old[x] for x in old) and all(red[x]==now[x] for x in (test,flow))
-              assert now[helper]==("100644","d41b378d1bece72138e4d41f549407a1d8dbc663",2566)
-              assert now[src]==("100644","1168ea3deaddb17f1819171948099c9587e19f12",24436)
-              original=git("show",base+":"+src).decode()
-              current=Path(src).read_text()
-              marker="    async def search("
-              added="from datafoundation.connect.catalog_keywords import keyword_scores\n"
-              assert current.count(added)==1
-              assert original.partition(marker)[0]==current.partition(marker)[0].replace(added,"",1)
-              def reads(s):
-                  f=next(n for n in ast.walk(ast.parse(s)) if isinstance(n,ast.AsyncFunctionDef) and n.name=="search")
-                  names={"self.db.in_tenant","_snapshot","self._datasets","tx.fetch","tx.fetchval","decide_resource"}
-                  return sorted(ast.dump(n,include_attributes=False) for n in ast.walk(f) if isinstance(n,ast.Call) and ast.unparse(n.func) in names)
-              assert len(reads(original))==6 and reads(original)==reads(current)
-              assert original[original.index("            items.sort(key=lambda item:"):]==current[current.index("            items.sort(key=lambda item:"):]
-              print("Only visible metadata ranking changed; original list, eligibility calls, source SQL, tie order and limit are retained.")
+          assert prior==["b2c1085bc14b00823169ef9ccff3f0decc385879"] and parents(prior[0])==["ff26953323626c34174d7b3e657f494ccb92b9bb"] and parents("ff26953323626c34174d7b3e657f494ccb92b9bb")==[base]
+          assert changed=={src} and set(now)-set(old)=={test,flow,helper} and len(now)==1337
+          red,prefmt=read("ff26953323626c34174d7b3e657f494ccb92b9bb"),read(prior[0])
+          assert set(red)-set(old)=={test,flow} and not set(old)-set(red)
+          assert all(red[x]==old[x] for x in old) and red[test]==now[test] and red[flow]==prefmt[flow]
+          assert set(prefmt)==set(now) and {x for x in now if now[x]!=prefmt[x]}=={src,flow}
+          assert prefmt[src]==("100644","1168ea3deaddb17f1819171948099c9587e19f12",24436)
+          assert now[src]==("100644","cf6cdc8ff337c2b64c5bb7b2fc863a81c17acfb5",24466)
+          assert now[helper]==("100644","d41b378d1bece72138e4d41f549407a1d8dbc663",2566)
+          before_format=git("show",prior[0]+":"+src).decode()
+          assert ast.dump(ast.parse(before_format),include_attributes=False)==ast.dump(ast.parse(Path(src).read_text()),include_attributes=False)
+          original=git("show",base+":"+src).decode()
+          current=Path(src).read_text()
+          marker="    async def search("
+          added="from datafoundation.connect.catalog_keywords import keyword_scores\n"
+          assert current.count(added)==1
+          assert original.partition(marker)[0]==current.partition(marker)[0].replace(added,"",1)
+          def reads(s):
+              f=next(n for n in ast.walk(ast.parse(s)) if isinstance(n,ast.AsyncFunctionDef) and n.name=="search")
+              names={"self.db.in_tenant","_snapshot","self._datasets","tx.fetch","tx.fetchval","decide_resource"}
+              return sorted(ast.dump(n,include_attributes=False) for n in ast.walk(f) if isinstance(n,ast.Call) and ast.unparse(n.func) in names)
+          assert len(reads(original))==6 and reads(original)==reads(current)
+          assert original[original.index("            items.sort(key=lambda item:"):]==current[current.index("            items.sort(key=lambda item:"):]
+          print("Only visible metadata ranking changed; original list, eligibility calls, source SQL, tie order and limit are retained.")
           for path in [src,test,flow]+([helper] if helper in now else []):
               assert git("hash-object","--",path).decode().strip()==now[path][1]
           PY

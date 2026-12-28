@@ -634,7 +634,9 @@ class CatalogRead:
                             score=0.0,
                         )
                     )
-            scores = keyword_scores(q, [(item.name, item.label, item.description) for item in items])
+            scores = keyword_scores(
+                q, [(item.name, item.label, item.description) for item in items]
+            )
             for item, score in zip(items, scores, strict=True):
                 item.score = score
             items = [item for item in items if item.score > 0]
