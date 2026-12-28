@@ -20,7 +20,7 @@ jobs:
       - name: Check out the public candidate and its parents
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
       - name: Check the complete tree, original routes and the unchanged legacy view
         shell: bash
@@ -49,7 +49,7 @@ jobs:
           webtest,httptest,flow="web/src/features/catalog/DatasetSuggestionReview.test.tsx","server/tests/ai/test_catalog_review_http.py",".github/workflows/public-catalog-review-c18.yml"
           frozen={"web/src/features/catalog/Dataset.tsx":["100644","5e0026319faee010fd2cafaa1b1e2beb137f0a87",10617],"web/src/features/catalog/Suggestions.tsx":["100644","231c8e1ca588bb65117623ce273e55e260e3aa40",3626],"web/src/api/client.ts":["100644","82ba5441f056ef18ea227c740737714feb1da9b0",6903],"web/src/app/router.tsx":["100644","89adc7413e48a2f0badd85eccbe7b91eadbc17a3",6404],"server/datafoundation/ai/catalog_routes.py":["100644","ad79412e42e70507c82911bb58ea11c94e8c1d2a",5174],"server/datafoundation/ai/catalog_service.py":["100644","e59d8db688b665e7128035b6906667466d26c2f1",30714],"web/src/api/schema.d.ts":["100644","583fd42747241181700f011757bd69c85ec22a62",227896],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255",99129],"web/package-lock.json":["100644","0f653ffe0b91994b6090f4a6482cf3ad01eeb583",175214]}
           for path,record in frozen.items(): assert list(old[path])==record
-          reviewed={"web/src/features/catalog/Dataset.tsx":["3450c8dc6994289b69032e214cc99e193c2712f9",10657],"web/src/features/catalog/Suggestions.tsx":["e78c9b8ca0ec62df8c383e8b8e525ede32468b0f",8124],"web/src/features/catalog/DatasetSuggestionReview.tsx":["ba21d228da312e3f640908ecc7a4de441f6b8bfb",12800],"web/src/features/catalog/DatasetSuggestionReview.test.tsx":["872925c1e10cc249058a0b8cd9ec56b671fe1b78",26407],"server/tests/ai/test_catalog_review_http.py":["a5ebd25a26dfd2496375350a6008c38a442c3a7a",11381]}
+          reviewed={"web/src/features/catalog/Dataset.tsx":["3450c8dc6994289b69032e214cc99e193c2712f9",10657],"web/src/features/catalog/Suggestions.tsx":["e78c9b8ca0ec62df8c383e8b8e525ede32468b0f",8124],"web/src/features/catalog/DatasetSuggestionReview.tsx":["a846b1d75e2123129fe1b973c87078e591a5a8b1",13160],"web/src/features/catalog/DatasetSuggestionReview.test.tsx":["872925c1e10cc249058a0b8cd9ec56b671fe1b78",26407],"server/tests/ai/test_catalog_review_http.py":["a5ebd25a26dfd2496375350a6008c38a442c3a7a",11381]}
           for path in (webtest,httptest): assert now[path]==("100644",*reviewed[path])
           assert now[flow][0]=="100644"
           prior=parents(head); assert len(prior)==1
@@ -63,25 +63,27 @@ jobs:
           old_annotation="function writes(): [string, string, RequestOptions?][] {"
           new_annotation="function writes(): typeof fake.request.mock.calls {"
           assert previous.count(old_annotation)==1 and previous.replace(old_annotation,new_annotation,1)==Path(webtest).read_text()
-          if prior==[first]:
-              assert not changed and set(now)-set(old)=={webtest,httptest,flow} and len(now)==1340
-              assert {p for p in now if now[p]!=initial[p]}=={webtest,flow}
-              print("Unmodified C17 product again. Only a test helper's return type and its workflow guards changed.")
-          else:
-              assert parents(prior[0])==[first] and changed=={dataset,scope}
-              assert set(now)-set(old)=={webtest,httptest,flow,component} and len(now)==1341
-              corrected_baseline=read(prior[0])
-              assert set(corrected_baseline)==set(initial) and all(corrected_baseline.get(p)==v for p,v in old.items())
-              assert all(corrected_baseline[p]==now[p] for p in (webtest,httptest,flow))
-              for path in (dataset,scope,component): assert now[path]==("100644",*reviewed[path])
-              original=git("show",base+":"+scope).decode()
-              legacy=original[original.index("export function Suggestions()"):].replace("export function Suggestions()","function GlobalSuggestions()",1)
-              assert legacy in Path(scope).read_text()
-              old_detail=git("show",base+":"+dataset).decode()
-              link='<Link to="/catalog/suggestions">查看建议</Link>'
-              scoped_link="<Link to={'/catalog/suggestions?dataset_id='+encodeURIComponent(ds.id)}>查看建议</Link>"
-              assert old_detail.count(link)==1 and old_detail.replace(link,scoped_link,1)==Path(dataset).read_text()
-              print("Exact original global component, backend, client, authorizations and locks retained; scoped review only.")
+          second="e87e19a0db3fc2531889cc8e19343a563e7e4add"; product="e16ace09c32d471977ce23acfda2b9b3f3ab61b9"
+          assert prior==[product] and parents(product)==[second] and parents(second)==[first]
+          corrected_baseline=read(second)
+          assert set(corrected_baseline)==set(initial) and all(corrected_baseline[p]==v for p,v in old.items())
+          assert {p for p in initial if initial[p]!=corrected_baseline[p]}=={webtest,flow}
+          assert corrected_baseline[flow][1]=="1f843b0f5b951752bef9d63e822da7d2a755100a"
+          first_product=read(product)
+          assert set(first_product)==set(now) and len(now)==1341
+          assert set(now)-set(old)=={webtest,httptest,flow,component} and changed=={dataset,scope}
+          assert {p for p in first_product if first_product[p]!=now[p]}=={component,flow}
+          assert first_product[component]==("100644","ba21d228da312e3f640908ecc7a4de441f6b8bfb",12800)
+          assert all(first_product[p]==corrected_baseline[p] for p in (webtest,httptest,flow))
+          for path in (dataset,scope,component): assert now[path]==("100644",*reviewed[path])
+          original=git("show",base+":"+scope).decode()
+          legacy=original[original.index("export function Suggestions()"):].replace("export function Suggestions()","function GlobalSuggestions()",1)
+          assert legacy in Path(scope).read_text()
+          old_detail=git("show",base+":"+dataset).decode()
+          link='<Link to="/catalog/suggestions">查看建议</Link>'
+          scoped_link="<Link to={'/catalog/suggestions?dataset_id='+encodeURIComponent(ds.id)}>查看建议</Link>"
+          assert old_detail.count(link)==1 and old_detail.replace(link,scoped_link,1)==Path(dataset).read_text()
+          print("Only review-dialog/page selection lifetime and source guard changed from the first product run; tests, global view, backend and locks unchanged.")
           for path in reviewed:
               if path in now: assert git("hash-object","--",path).decode().strip()==now[path][1]
           PY

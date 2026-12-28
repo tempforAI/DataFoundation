@@ -1,5 +1,5 @@
 import { Alert, Button, Card, Checkbox, Input, List, Modal, Space, Tag, Typography } from 'antd';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import type { components } from '../../api/schema';
 import { request } from '../../api/client';
@@ -15,10 +15,8 @@ interface Props {
 type Outcome = 'applied' | 'failed' | 'unknown';
 interface ReportRow { item: Suggestion; outcome: Outcome; reason?: string }
 interface Report { page: number; op: 'accept' | 'reject'; rows: ReportRow[] }
-interface Choice {
-  datasetId: string;
-  page: number;
-  source: Suggestion[];
+interface PageScope { datasetId: string; page: number; source: Suggestion[] }
+interface Choice extends PageScope {
   rows: Suggestion[];
   op: 'accept' | 'reject';
   batch: boolean;
@@ -85,23 +83,22 @@ function singleReport(item: Suggestion, op: Choice['op'], value: unknown): Repor
 
 /** Only the current returned page of ordinary text suggestions can be reviewed here. */
 export function DatasetSuggestionReview({ datasetId, items, busy, page, onRefresh }: Props): ReactElement {
-  const [selected, setSelected] = useState<string[]>([]);
-  const [active, setActive] = useState<Choice | null>(null);
+  const [selection, setSelection] = useState<(PageScope & { ids: string[] }) | null>(null);
+  const [candidate, setActive] = useState<Choice | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [report, setReport] = useState<Report | null>(null);
   const [resolved, setResolved] = useState<Set<string>>(() => new Set());
   const inFlight = useRef(false);
   const alive = useRef(false);
   const latest = useRef({ datasetId, onRefresh });
-  latest.current = { datasetId, onRefresh };
-  useEffect(() => {
+  useLayoutEffect(() => { latest.current = { datasetId, onRefresh }; }, [datasetId, onRefresh]);
+  useLayoutEffect(() => {
     alive.current = true;
     return () => { alive.current = false; };
   }, []);
-  useEffect(() => {
-    setSelected([]);
-    setActive(null);
-  }, [datasetId, page, items]);
+  function samePage(scope: PageScope): boolean {
+    return scope.datasetId === datasetId && scope.page === page && scope.source === items;
+  }
 
   const counts = new Map<string, number>();
   for (const item of items) counts.set(item.id, (counts.get(item.id) ?? 0) + 1);
@@ -110,13 +107,13 @@ export function DatasetSuggestionReview({ datasetId, items, busy, page, onRefres
     counts.get(item.id) === 1 && !resolved.has(item.id));
   const byId = new Map<string, Suggestion>(eligible.map(item => [item.id, item] as const));
   const unavailable = busy || submitting;
+  const selected = selection && samePage(selection) ? selection.ids : [];
   const selectedRows = eligible.filter(item => selected.includes(item.id));
+  const active = candidate && !busy && samePage(candidate) &&
+    candidate.rows.every(item => byId.get(item.id) === item) ? candidate : null;
   const editLimit = active?.edited && active.rows[0] ? limit(active.rows[0]) : null;
   const invalidEdit = active?.edited === true &&
     (editLimit === null || Array.from(active.value).length > editLimit);
-  const staleChoice = active !== null && (active.datasetId !== datasetId ||
-    active.page !== page || active.source !== items ||
-    active.rows.some(item => byId.get(item.id) !== item));
   function choose(rows: Suggestion[], op: Choice['op'], batch: boolean, edited = false): void {
     if (unavailable || inFlight.current || rows.length === 0 ||
         rows.some(item => byId.get(item.id) !== item)) return;
@@ -124,7 +121,7 @@ export function DatasetSuggestionReview({ datasetId, items, busy, page, onRefres
       value: edited && typeof rows[0]?.suggested_value === 'string' ? rows[0].suggested_value : '' });
   }
   async function submit(): Promise<void> {
-    if (!active || unavailable || inFlight.current || staleChoice || invalidEdit) return;
+    if (!active || unavailable || inFlight.current || invalidEdit) return;
     const choice = active;
     inFlight.current = true;
     setSubmitting(true);
@@ -152,7 +149,7 @@ export function DatasetSuggestionReview({ datasetId, items, busy, page, onRefres
     setReport({ page: choice.page, op: choice.op, rows });
     setResolved(previous => new Set([...previous,
       ...rows.filter(row => row.outcome === 'applied').map(row => row.item.id)]));
-    setSelected([]);
+    setSelection(null);
     setActive(null);
     // Scope freezes the old page synchronously, including uncertain outcomes.
     latest.current.onRefresh();
@@ -198,9 +195,12 @@ export function DatasetSuggestionReview({ datasetId, items, busy, page, onRefres
             <Checkbox aria-label={'选择建议 ' + item.id} disabled={unavailable}
               checked={selected.includes(item.id)} onChange={event => {
                 if (unavailable || inFlight.current) return;
-                setSelected(previous => event.target.checked
-                  ? [...previous.filter(id => id !== item.id), item.id]
-                  : previous.filter(id => id !== item.id));
+                const checked = event.target.checked;
+                setSelection(previous => {
+                  const ids = previous && samePage(previous) ? previous.ids : [];
+                  const others = ids.filter(id => id !== item.id);
+                  return { datasetId, page, source: items, ids: checked ? [...others, item.id] : others };
+                });
               }}>选择</Checkbox>
             <Button disabled={unavailable} onClick={() => choose([item], 'accept', false, true)}>修改后采纳</Button>
             <Button disabled={unavailable} onClick={() => choose([item], 'accept', false)}>采纳原值</Button>
@@ -209,8 +209,8 @@ export function DatasetSuggestionReview({ datasetId, items, busy, page, onRefres
             ? '本次会话已确认处理，不重复提交。' : '此项不属于本页可编辑、可批量处理的普通文字建议。'}</Typography.Text>}
         </Space>
       </List.Item>} />
-    <Modal open={active !== null} title={title} okText="确认提交" cancelText="返回"
-      confirmLoading={submitting} okButtonProps={{ disabled: unavailable || invalidEdit || staleChoice }}
+    {active && <Modal open title={title} okText="确认提交" cancelText="返回"
+      confirmLoading={submitting} okButtonProps={{ disabled: unavailable || invalidEdit }}
       onCancel={() => { if (!inFlight.current) setActive(null); }}
       onOk={() => { void submit(); }}>
       <Typography.Paragraph>仅处理当前明确选中的 {active?.rows.length ?? 0} 条建议；不会自动处理其他建议。</Typography.Paragraph>
@@ -224,6 +224,6 @@ export function DatasetSuggestionReview({ datasetId, items, busy, page, onRefres
       </>}
       {active && <List size="small" dataSource={active.rows} renderItem={item =>
         <List.Item key={item.id}>{item.dataset.name} · {fieldLabel[item.field]} · {item.id}</List.Item>} />}
-    </Modal>
+    </Modal>}
   </Space>;
 }
