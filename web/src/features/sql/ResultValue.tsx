@@ -8,8 +8,18 @@ type Column = QueryResponse['columns'][number];
 
 const LOCAL_TIMESTAMPS = new Set(['TIMESTAMP', 'TIMESTAMP_S', 'TIMESTAMP_MS', 'TIMESTAMP_NS', 'TIMESTAMP WITHOUT TIME ZONE']);
 const ZONED_TIMESTAMPS = new Set(['TIMESTAMP WITH TIME ZONE', 'TIMESTAMPTZ']);
+const INTEGER_TYPES = new Set(['TINYINT', 'SMALLINT', 'INTEGER', 'BIGINT', 'UTINYINT', 'USMALLINT', 'UINTEGER']);
 const FLOAT_TYPES = new Set(['FLOAT', 'DOUBLE', 'REAL', 'DOUBLE PRECISION']);
 const NON_FINITE = new Set(['NaN', 'Infinity', '-Infinity']);
+
+function groupedNumber(value: number): string {
+  const text = String(value);
+  if (!/^-?\d+(?:\.\d+)?$/.test(text)) return text;
+  const point = text.indexOf('.');
+  const integer = point < 0 ? text : text.slice(0, point);
+  const fraction = point < 0 ? '' : text.slice(point);
+  return integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + fraction;
+}
 
 function validInstant(value: string): boolean {
   const parts = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value);
@@ -35,6 +45,10 @@ export function ResultValue({ column, value, timezone }: { column: Column; value
   }
   if (typeof value === 'string' && ZONED_TIMESTAMPS.has(column.type) && validInstant(value)) {
     return <span>{businessTime(value, timezone, true)}</span>;
+  }
+  if (typeof value === 'number' && Number.isFinite(value) &&
+      (FLOAT_TYPES.has(column.type) || (INTEGER_TYPES.has(column.type) && Number.isSafeInteger(value)))) {
+    return <span>{groupedNumber(value)}</span>;
   }
   // DATE, naive timestamps, decimal and large integer strings remain unchanged.
   return <span>{display(value)}</span>;
