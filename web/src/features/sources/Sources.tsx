@@ -9,6 +9,26 @@ import { StatusLines } from './StatusLines';
 import type { Source, Sources as SourcesResult } from './types';
 import { TYPE_NAMES } from './types';
 
+const CONNECTIVITY_FAILURE_LABELS = new Map<string, string>([
+  ['dns_failed', '主机名解析失败'],
+  ['egress_blocked', '连接被阻止'],
+  ['connect_timeout', '连接超时'],
+  ['connect_refused', '连接被拒绝'],
+  ['tls_failed', 'TLS 连接失败'],
+  ['auth_failed', '认证失败'],
+  ['database_not_found', '数据库或路径不存在'],
+  ['permission_denied', '权限不足'],
+  ['protocol_error', '协议错误'],
+  ['upstream_error', '上游错误'],
+  ['timeout', '测试超时'],
+]);
+
+function connectivityFailureLabel(connectivity: Source['connectivity']): string | null {
+  if (connectivity.status !== 'failed') return null;
+  const label = CONNECTIVITY_FAILURE_LABELS.get(connectivity.category) ?? '连通失败（未分类）';
+  return connectivity.needs_retest ? '上次测试：' + label : label;
+}
+
 export function Sources(): ReactElement {
   const { me } = useSession();
   const [params, setParams] = useSearchParams();
@@ -44,7 +64,12 @@ export function Sources(): ReactElement {
       locale={{ emptyText: <Empty description={q || type || lifecycle ? '没有符合条件的数据源' : '还没有数据源，或你无权查看'} /> }}
       pagination={{ current: Math.floor(offset/size)+1, pageSize:size, total:result.data?.total ?? 0, showSizeChanger:true, pageSizeOptions:[20,50,100], onChange:(page,nextSize)=>{ const next=new URLSearchParams(params); next.set('limit',String(nextSize)); next.set('offset',String((page-1)*nextSize)); setParams(next); } }}
       columns={[
-        { title:'名称', key:'name', render:(_,source)=><Link to={'/sources/'+encodeURIComponent(source.id)}>{source.name}<br/><Typography.Text type="secondary">{source.key}</Typography.Text></Link> },
+        { title:'名称', key:'name', render:(_,source)=>{
+          const failure = connectivityFailureLabel(source.connectivity);
+          return <div><Link to={'/sources/'+encodeURIComponent(source.id)}>{source.name}<br/><Typography.Text type="secondary">{source.key}</Typography.Text></Link>
+            {failure !== null && <div><Typography.Text type={source.connectivity.needs_retest ? 'warning' : 'danger'}>{failure}</Typography.Text></div>}
+          </div>;
+        } },
         { title:'类型', key:'type', render:(_,source)=>TYPE_NAMES[source.type] ?? source.type },
         { title:'状态', key:'status', render:(_,source)=><StatusLines source={source}/> },
         { title:'负责人', key:'owner', render:(_,source)=>source.owner.name },
