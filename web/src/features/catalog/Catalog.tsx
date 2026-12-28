@@ -10,6 +10,21 @@ import { useRequest } from '../../shared/useRequest';
 type Dataset = components['schemas']['DatasetRead'];
 type DatasetList = components['schemas']['DatasetList'];
 const KINDS:Record<string,string>={federated:'直连',lake:'留存或文件快照',api:'HTTP 接口'};
+function descriptionPreview(value:string):string{
+  const chars=Array.from(value);
+  return chars.length>80?chars.slice(0,80).join('')+'…':value||'—';
+}
+function freshnessDetails(dataset:Dataset,timezone:string):ReactElement{
+  const loaded=dataset.freshness.last_loaded_at;
+  return <Space direction="vertical" size="small">
+    {dataset.kind==='lake'&&<Typography.Text title={loaded===null?undefined:businessTime(loaded,timezone,true)+'（业务时区 '+timezone+'）'}>
+      {loaded===null?'最近写入：未提供时间':'最近写入：'+businessTime(loaded,timezone)}
+    </Typography.Text>}
+    {dataset.freshness.stale&&<Tag color="orange">数据状态过旧</Tag>}
+    {dataset.schema_drift!==null&&<Tag color="red">结构已变化</Tag>}
+    {dataset.kind!=='lake'&&!dataset.freshness.stale&&dataset.schema_drift===null&&<Typography.Text type="secondary">—</Typography.Text>}
+  </Space>;
+}
 export function Catalog():ReactElement{
   const {me}=useSession();
   const [params,setParams]=useSearchParams();
@@ -32,6 +47,8 @@ export function Catalog():ReactElement{
       columns={[
         {title:'逻辑名',key:'name',render:(_,d)=><Link to={'/datasets/'+encodeURIComponent(d.id)}>{d.full_name}<br/><Typography.Text type="secondary">{d.label}</Typography.Text></Link>},
         {title:'类型',key:'kind',render:(_,d)=><Space>{KINDS[d.kind]??d.kind}{d.api_only&&<Tag>仅接口读取</Tag>}</Space>},
+        {title:'说明',key:'description',render:(_,d)=><Typography.Text>{descriptionPreview(d.description)}</Typography.Text>},
+        {title:'新鲜度与结构',key:'freshness',render:(_,d)=>freshnessDetails(d,me.timezone)},
         {title:'我的权限',key:'actions',render:(_,d)=><Space wrap>{d.my_actions.map(a=><Tag key={a}>{a}</Tag>)}</Space>},
         {title:'更新',key:'updated',render:(_,d)=>businessTime(d.updated_at,me.timezone)},
       ]}/>
