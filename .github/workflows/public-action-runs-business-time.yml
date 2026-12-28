@@ -1,0 +1,106 @@
+name: Public action-run business-time regression
+'on':
+  push:
+    branches: ['codex/public-action-runs-business-time-v2-4ef2e90']
+    paths:
+      - '.github/workflows/public-action-runs-business-time.yml'
+      - 'web/src/features/actions/ActionRuns.tsx'
+      - 'web/src/features/audit/auditTime.ts'
+      - 'web/src/shared/businessDateTime.ts'
+      - 'web/src/features/actions/ActionRunsBusinessTime.test.tsx'
+permissions:
+  contents: read
+jobs:
+  action-run-business-time:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-action-runs-business-time-v2-4ef2e90'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      TZ: UTC
+    steps:
+      - name: Check out public feature head only
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check source scope and lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=4ef2e90a2f0186c3d7e09dc03aac89cec9776d6a
+          test "$(git rev-parse HEAD^)" = "$base"
+          expected="$(printf '%s\n' '.github/workflows/public-action-runs-business-time.yml' 'web/src/features/actions/ActionRuns.tsx' 'web/src/features/audit/auditTime.ts' 'web/src/shared/businessDateTime.ts' 'web/src/features/actions/ActionRunsBusinessTime.test.tsx' | LC_ALL=C sort)"
+          test "$(git diff --name-only "$base" HEAD | LC_ALL=C sort)" = "$expected"
+          test "$(git rev-parse "$base":web/src/features/actions/ActionRuns.tsx)" = 308edfff603882e36655309631f9e057724b72df
+          test "$(git rev-parse "$base":web/src/features/audit/auditTime.ts)" = ed01d2ab75d3ae405601043da251224001b6e6ec
+          test "$(git rev-parse HEAD:web/src/features/actions/ActionRuns.tsx)" = 465712f77a25eaf719d6f8d528bfc7044bd098e7
+          test "$(git rev-parse HEAD:web/src/features/audit/auditTime.ts)" = c464bc031679d90d566274a9179a2fd6bae66db9
+          test "$(git rev-parse HEAD:web/src/shared/businessDateTime.ts)" = 8365c017dc0009a129f61bb11854f878a52cac57
+          test "$(git rev-parse HEAD:web/src/features/actions/ActionRunsBusinessTime.test.tsx)" = 54cdf64ac56984534e339930d662ad86920609ac
+          test "$(git rev-parse HEAD:web/src/features/audit/Audit.tsx)" = 7508ce6689eb8c7bcda4995a23d3b0920e2bdc37
+          test "$(git rev-parse HEAD:web/src/features/audit/AuditBusinessTime.test.tsx)" = de14b5748b2aac87cfca2d628e4579bb24c7a1ed
+          test "$(git rev-parse HEAD:web/src/features/audit/Audit.test.tsx)" = 6f0d3c7cca484e1ce49cd84e0f7b2884e4dd9c24
+          test "$(git rev-parse HEAD:web/vite.config.ts)" = 03a666686cb0335b8311edf1b53503b9c5c3dafa
+          test "$(git rev-parse HEAD:web/package.json)" = 8c5f0f840f91eac285d5eb8f7c3662f410354b74
+          test "$(git rev-parse HEAD:web/package-lock.json)" = 0f653ffe0b91994b6090f4a6482cf3ad01eeb583
+      - name: Set up pinned Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install locked public packages
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        working-directory: web
+        run: npm run typecheck
+      - name: Lint Web sources and check architecture
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/eslint . --max-warnings 0
+          npm run arch-check
+      - name: Verify ordinary action-run and prior audit queries
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test -- src/features/actions/ActionRunsBusinessTime.test.tsx src/features/audit/AuditBusinessTime.test.tsx --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/business-time.json"
+          node - "$RUNNER_TEMP/business-time.json" <<'NODE'
+          const assert = require('node:assert/strict');
+          const path = require('node:path');
+          const report = JSON.parse(require('node:fs').readFileSync(process.argv[2], 'utf8'));
+          const expected = {
+            'src/features/actions/ActionRunsBusinessTime.test.tsx': [
+              'keeps optional Shanghai start and the selected action through pagination',
+              'sends an optional end without inventing a start',
+              'keeps a two-sided winter-to-summer interval and clears both bounds'
+            ],
+            'src/features/audit/AuditBusinessTime.test.tsx': [
+              'keeps the last 24 actual hours across a tenant clock change',
+              'uses the offset on the selected winter and summer dates',
+              'applies Shanghai wall time to the access audit GET',
+              'applies Shanghai wall time to the operations audit GET'
+            ]
+          };
+          assert.equal(report.numTotalTests,7); assert.equal(report.numPassedTests,7);
+          assert.equal(report.numFailedTests,0); assert.equal(report.numPendingTests,0);
+          assert.equal(report.testResults.length,2);
+          const actual = {};
+          for (const file of report.testResults) {
+            actual[path.relative(process.cwd(),file.name)] = file.assertionResults.map(t=>{
+              assert.equal(t.status,'passed'); return t.title;
+            }).sort();
+          }
+          for (const names of Object.values(expected)) names.sort();
+          assert.deepEqual(actual,expected);
+          console.log('7/7 positive synthetic tests: 3 action-run and 4 unchanged audit cases, only mocked GET.');
+          NODE
+      - name: Production build (no deployment)
+        working-directory: web
+        run: npm run build
+      - name: Verify tracked inputs unchanged
+        if: always()
+        run: git diff --quiet HEAD --
