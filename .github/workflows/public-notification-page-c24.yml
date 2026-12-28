@@ -37,16 +37,20 @@ jobs:
           assert git("rev-parse","HEAD").decode().strip()==head and git("rev-parse",base+"^{tree}").decode().strip()=="5b556fe0584eafdfb3d6c963c49897a6da7ae1fd"
           old=entries(base); assert len(old)==1356 and page in old and not {test,flow}&set(old)
           assert all(old[path]==tuple(record) for path,record in fixed.items())
-          reviewed={"web/src/features/notifications/Notifications.tsx":["100644","21fe020867c70b5579b2db5124f4706958ea359b",7833]}; expected_test=["100644","0a07ca55bb2fbd52c8436b31d721c2a2f953dcbd",23544]; touched=set(reviewed)
+          reviewed={"web/src/features/notifications/Notifications.tsx":["100644","21fe020867c70b5579b2db5124f4706958ea359b",7833]}; expected_test=["100644","6f0d251c34d5d134d3290a829e2ec11cb6d15929",23500]; touched=set(reviewed)
           assert page in touched and (touched&set(old))=={page}
           history=git("rev-list","--first-parent",base+".."+head).decode().splitlines()
-          assert 1<=len(history)<=6 and history[0]==head
+          initial="01afcf3d1db8a3a4ca458fe6e377bcdd7e5e7f1e"; initial_test=["100644","0a07ca55bb2fbd52c8436b31d721c2a2f953dcbd",23544]
+          assert 2<=len(history)<=6 and history[0]==head and history[-1]==initial
+          before="getByRole('button', { name: '刷新', exact: true })".encode(); after="getByRole('button', { name: /^刷新$/ })".encode()
+          first_source=git("show",initial+":"+test)
+          assert first_source.count(before)==4 and first_source.replace(before,after)==git("show",head+":"+test)
           for index,ref in enumerate(history):
               parent=git("show","-s","--format=%P",ref).decode().split()
               assert parent==[history[index+1] if index+1<len(history) else base]
               current=entries(ref)
               assert all(current.get(path)==record for path,record in old.items() if path not in touched)
-              assert not set(old)-set(current) and current[test]==tuple(expected_test) and current[flow][0]=="100644"
+              assert not set(old)-set(current) and current[test]==tuple(initial_test if ref==initial else expected_test) and current[flow][0]=="100644"
               if current[page]==old[page]:
                   assert set(current)-set(old)=={test,flow}
               else:
