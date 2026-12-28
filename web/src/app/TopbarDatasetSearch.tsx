@@ -1,3 +1,4 @@
+import { CloseCircleFilled } from '@ant-design/icons';
 import { Input, Typography } from 'antd';
 import type { InputRef } from 'antd';
 import { useEffect, useRef, useState } from 'react';
@@ -80,7 +81,8 @@ export function TopbarDatasetSearch():ReactElement {
   }
   return <div role="search" aria-label="数据集全局搜索" style={{position:'relative',width:180,lineHeight:'normal'}}
     onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))close();}}>
-    <Input.Search ref={inputRef} aria-label="全局搜索" placeholder="搜索数据集" value={input} allowClear
+    <Input.Search ref={inputRef} aria-label="全局搜索" placeholder="搜索数据集" value={input}
+      allowClear={{clearIcon:<span role="img" aria-label="清除全局搜索"><CloseCircleFilled aria-hidden="true"/></span>}}
       aria-controls={shown!==null?RESULTS_ID:undefined} aria-expanded={shown!==null}
       aria-describedby={open&&tooLong?'topbar-search-limit':undefined}
       onChange={event=>change(event.target.value)} onFocus={()=>setOpen(true)} onClick={()=>setOpen(true)}

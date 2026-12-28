@@ -303,7 +303,7 @@ it('clears through the actual search clear button without navigating away from t
   fireEvent.change(input,{target:{value:'订单'}});
   await screen.findByRole('list',{name:'数据集搜索预览'});
   const top=screen.getByRole('search',{name:'数据集全局搜索'});
-  fireEvent.click(within(top).getByRole('button',{name:/clear|清除/i}));
+  fireEvent.click(within(top).getByRole('button',{name:'清除全局搜索'}));
   await waitFor(()=>expect((input as HTMLInputElement).value).toBe(''));
   expect(screen.getByTestId('preview-route').textContent).toBe('/start');
   expect(screen.queryByRole('list',{name:'数据集搜索预览'})).toBeNull();

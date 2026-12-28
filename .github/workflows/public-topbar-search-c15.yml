@@ -19,12 +19,12 @@ jobs:
       TZ: UTC
       BASE: '97783b464b472125b899c8fea7d356c5954ee332'
       CODE_BASE: 'afdf3283fca0e0ded8aa1393137cf0aeac1e530c'
-      PARENT: '97783b464b472125b899c8fea7d356c5954ee332'
+      PARENT: 'bdc9fb470d63744847142c29d61eb99f9c8abf77'
     steps:
       - name: Check out the reviewed public frontend
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Verify the documentation-only parent and exact public product scope
         id: source
@@ -54,7 +54,7 @@ jobs:
           assert old["docs/progress/README.md"]==("100644","536aa23a12c5058027318c816292557cb391ad7a",12840)
           assert old["docs/progress/2026-12-29-public-c9-c14.md"]==("100644","53ca82a50210efde6e4354a7d078e48e7cdeb5b8",5586)
           app,flow="web/src/app/App.tsx",".github/workflows/public-topbar-search-c15.yml"
-          candidates={"web/src/app/TopbarDatasetSearch.test.tsx":["dd7768b9f019ef47d1da00e5a001a606afb837e0",17731],"web/src/app/App.tsx":["5ce9e1a11643ec806b1a49caf494534b12feda87",3283],"web/src/app/TopbarDatasetSearch.tsx":["559a99f3d892f3e3da735653e14dac2dc77045b5",5596]}
+          candidates={"web/src/app/TopbarDatasetSearch.test.tsx":["d1c518ba7a1309dea2e79632f3e091e434ae4174",17736],"web/src/app/App.tsx":["5ce9e1a11643ec806b1a49caf494534b12feda87",3283],"web/src/app/TopbarDatasetSearch.tsx":["ee87b88a782d578f57cdae24277c4f3b8ccb6f58",5767]}
           assert not set(old)-set(now)
           assert set(now)-set(old)==(set(candidates)-{app})|{flow}
           assert {p for p in old if old[p]!=now[p]}=={app}
