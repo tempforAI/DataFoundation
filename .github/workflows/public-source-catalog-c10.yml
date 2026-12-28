@@ -1,0 +1,315 @@
+name: Source status navigation and catalog quality
+on:
+  push:
+    branches: ['codex/public-source-catalog-c10-f4365af']
+    paths: ['.github/workflows/public-source-catalog-c10.yml']
+permissions:
+  contents: read
+
+jobs:
+  web:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      TZ: UTC
+      BASE: 'f4365afacd07dc3acf15d31240cd24605b908fc0'
+      BASE_TREE: '27a801951c7a43f1433ce8b73a9897bf2e50afa6'
+    steps:
+      - name: Check out the public commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify baseline, complete source scope and package lock
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list -n1 --parents HEAD)" = "$GITHUB_SHA $BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$BASE_TREE"
+          test "$(git ls-tree -r --name-only "$BASE" | wc -l)" -eq 1314
+          test "$(git ls-tree -r --name-only HEAD | wc -l)" -eq 1318
+          python3 - <<'PY'
+          import os, subprocess
+          base = os.environ["BASE"]
+          entries = {
+              "docs/12-数据基座接口契约.md": ("f9f9ac17a93cb0be6554ea657d05010c9a6a1725", "0668a37a632fae5fe4eaa053424de320b18643ca"),
+              "server/datafoundation/connect/source_routes.py": ("920097a1422e1b087d1ad51c64eb67eb4858a5d3", "cb52117891e43e8170d159bd2e7a7de663fc8195"),
+              "server/tests/connect/test_source_connectivity_filter.py": (None, "b4c179ac85a443e96513347e20462e2123499bd4"),
+              "web/src/api/openapi.json": ("e2ade31d6d7e852cc5ba38cb4b26512a78ae6147", "79c802b5e00facd77b4d7f43267e9af8f202f441"),
+              "web/src/api/schema.d.ts": ("57c88ffd67f3791f60134ff6662070e00659eec3", "583fd42747241181700f011757bd69c85ec22a62"),
+              "web/src/app/Home.tsx": ("ab98a09a6397d69a2ee50f55711188bbb9be06e5", "2fb74382e08b8d437b3e9b8639b15be055feaedd"),
+              "web/src/features/catalog/Catalog.tsx": ("957307440c809be6fc5d3da5d4a98296074e1e57", "e00d537cc256870cee8993b39754ca0a221441f9"),
+              "web/src/features/catalog/CatalogQuality.test.tsx": (None, "5321611802a1b6430a364e5c35d2563e6aae88ba"),
+              "web/src/features/sources/Sources.tsx": ("ce0ad2d0b164b714f62f37c896bf04a66ef90efa", "fe349b0ec419f9bf73a1b5e5dbc7088d06582d0e"),
+              "web/src/features/sources/SourcesConnectivityFilter.test.tsx": (None, "da4a0f62e1929cb3a6480ae7ddec0485623bea81"),
+          }
+          workflow = ".github/workflows/public-source-catalog-c10.yml"
+          changes = subprocess.check_output(["git", "-c", "core.quotepath=false", "diff", "--no-renames", "--name-status", base, "HEAD"], text=True)
+          expected_changes = {path: ("M" if old else "A") for path, (old, new) in entries.items()}
+          expected_changes[workflow] = "A"
+          assert {path: status for status, path in (r.split("\t") for r in changes.splitlines())} == expected_changes, changes
+          def blob(ref, path):
+              return subprocess.check_output(["git", "-c", "core.quotepath=false", "ls-tree", ref, "--", path], text=True).strip()
+          for path, (old, new) in entries.items():
+              if old:
+                  assert blob(base, path) == f"100644 blob {old}\t{path}", path
+              else:
+                  assert not blob(base, path), path
+              assert blob("HEAD", path) == f"100644 blob {new}\t{path}", path
+          lock = "web/package-lock.json"
+          assert blob(base, lock) == blob("HEAD", lock) == f"100644 blob 0f653ffe0b91994b6090f4a6482cf3ad01eeb583\t{lock}"
+          print("C9 parent and tree verified; 11 scoped changes, 1318 tracked files.")
+          PY
+      - name: Verify README local links
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          text = pathlib.Path("README.md").read_text(encoding="utf8")
+          paths = re.findall(r"\]\(([^\s)]+)\)", text)
+          local = [p for p in paths if not p.startswith(("#", "https://", "http://", "mailto:"))]
+          for path in local:
+              assert pathlib.Path(path.split("#", 1)[0]).exists(), path
+          assert local
+          print(f"Verified {len(local)} relative link occurrences in README.")
+          PY
+      - name: Set up locked toolchain
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install Web dependencies from the existing lock
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck the Web application
+        working-directory: web
+        run: npm run typecheck
+      - name: ESLint and original Web architecture check
+        working-directory: web
+        run: |
+          ./node_modules/.bin/eslint . --max-warnings 0
+          npm run arch-check
+      - name: Production build without deployment
+        working-directory: web
+        run: npm run build
+      - name: Exercise catalog, file preview and task center through the Web components
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_group() {
+            group="$1"; shift
+            npm test -- "$@" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/ui-$group.json"
+          }
+          run_group catalog src/features/catalog/Catalog.test.tsx src/features/catalog/CatalogSort.test.tsx src/features/catalog/CatalogSpace.test.tsx src/features/catalog/CatalogEmptyFilters.test.tsx
+          run_group catalog-quality src/features/catalog/CatalogQuality.test.tsx
+          run_group sources src/features/sources/SourcesConnectivity.test.tsx src/features/sources/SourcesConnectivityFilter.test.tsx
+          run_group preview src/features/sources/FileVersion.test.tsx src/features/sources/FileVersion.metadata.test.tsx
+          run_group tasks src/app/HomeRecentJobs.test.tsx src/features/tasks/TaskTracking.test.tsx src/features/tasks/TaskElapsed.test.tsx src/features/tasks/TaskBusinessTime.test.tsx
+          run_group cancel src/features/tasks/Tasks.test.tsx --testNamePattern '^\s*uses own jobs and only actual cancelable task then reports confirmed cancellation\s*$'
+      - name: Validate actual test reports and denominators
+        working-directory: web
+        shell: bash
+        run: |
+          node --input-type=commonjs <<'JS'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const wanted = {
+            "src/app/HomeRecentJobs.test.tsx": [
+              "shows the ten returned own jobs in server order without changing the existing home cards",
+              "shows an honest empty recent jobs card while keeping the task centre link",
+            ],
+            "src/features/catalog/Catalog.test.tsx": [
+              "shows returned catalog descriptions freshness and drift on the same paged GET",
+            ],
+            "src/features/catalog/CatalogEmptyFilters.test.tsx": [
+              "clears all empty-result filters in one navigation while retaining sort page size and other URL values",
+              "does not offer clearing for the successful empty unfiltered catalog",
+              "waits for a successful response before offering clearing",
+              "does not offer clearing when the filtered request fails",
+              "does not confuse an empty out-of-range page with zero matches",
+              "does not offer clearing when the filtered page contains returned datasets",
+              "offers clearing for a successful zero-match q=missing filter",
+              "offers clearing for a successful zero-match kind=lake filter",
+              "offers clearing for a successful zero-match space=raw filter",
+            ],
+            "src/features/catalog/CatalogQuality.test.tsx": [
+              "keeps the original tier-one request and hides quality even when a shared URL contains a quality choice",
+              "restores the quality URL and preserves the server-filtered page total through paging and history",
+              "resets only the offset for a new quality choice and removes the optional API field when all qualities are selected",
+              "does not send an unsupported quality query value or treat it as an active filter",
+              "shows only the returned quality metadata at tier 2 without requiring pipeline management or lake access",
+              "shows only the returned quality metadata at tier 3 without requiring pipeline management or lake access",
+              "clears empty quality_status=failed together with existing filters and restores it on back navigation",
+              "clears empty q=missing&kind=lake&space=raw&quality_status=unknown together with existing filters and restores it on back navigation",
+            ],
+            "src/features/catalog/CatalogSort.test.tsx": [
+              "restores the server sort from the URL and keeps returned order through paging and history",
+              "resets only the offset when changing sort and preserves the default request when restored",
+            ],
+            "src/features/catalog/CatalogSpace.test.tsx": [
+              "restores the visible space from the URL and changes server pages without losing other filters",
+              "keeps the all-spaces option with an empty visible tree and honest empty dataset result",
+            ],
+            "src/features/sources/FileVersion.metadata.test.tsx": [
+              "shows the returned CSV encoding and sheet dimensions on the file-version route without landing",
+              "shows XLSX sheet dimensions including zero columns and retains the hidden-sheet label",
+              "does not invent CSV encoding or column totals when metadata was not returned",
+            ],
+            "src/features/sources/FileVersion.test.tsx": [
+              "shows returned logical types and keeps legacy file preview metadata without guessing precision",
+            ],
+            "src/features/sources/SourcesConnectivity.test.tsx": [
+              "shows recorded connectivity categories beside source names and distinguishes historical tests",
+              "uses a generic label for unclassified recorded connectivity failures",
+            ],
+            "src/features/sources/SourcesConnectivityFilter.test.tsx": [
+              "opens the recorded home failure count, keeps its filter across pages and includes historical failures",
+              "resets the page when choosing or clearing connectivity and preserves other source filters and history",
+              "preserves the exact old default list request when no connectivity filter is present",
+              "keeps a zero recorded failure count navigable without running a connection check",
+              "restores the shareable unknown connectivity filter from its URL",
+              "restores the shareable ok connectivity filter from its URL",
+              "restores the shareable failed connectivity filter from its URL",
+            ],
+            "src/features/tasks/TaskBusinessTime.test.tsx": [
+              "keeps Shanghai task time bounds and target through server pagination",
+              "interprets an optional New York task end using its actual winter offset",
+              "keeps task winter and summer offsets and clears optional bounds",
+            ],
+            "src/features/tasks/TaskElapsed.test.tsx": [
+              "shows real elapsed running time and switches to the returned progress or terminal status",
+              "pauses only the elapsed timer while hidden and releases it on unmount",
+              "does not invent an elapsed duration before an available real start time",
+            ],
+            "src/features/tasks/TaskTracking.test.tsx": [
+              "tracks the opened job until its returned terminal status and progress are shown",
+              "pauses the open tracker while hidden and backs off at thirty seconds and five minutes",
+              "allows only one pending read and releases the active request on hide or unmount",
+            ],
+            "src/features/tasks/Tasks.test.tsx": [
+              "uses own jobs and only actual cancelable task then reports confirmed cancellation",
+            ],
+          };
+          const excluded = { 'src/features/tasks/Tasks.test.tsx': ['only known internal UUID routes and exact mine filter pass'] };
+          const seen = new Set();
+          let passed = 0, notRun = 0;
+          for (const group of ['catalog', 'catalog-quality', 'sources', 'preview', 'tasks', 'cancel']) {
+            const r = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, 'ui-' + group + '.json'), 'utf8'));
+            assert.equal(r.numFailedTests, 0);
+            assert.equal(r.numFailedTestSuites, 0);
+            assert.equal(r.numTodoTests ?? 0, 0);
+            assert.equal(r.numPassedTests + r.numPendingTests, r.numTotalTests);
+            for (const file of r.testResults) {
+              const name = path.relative(process.cwd(), file.name);
+              assert.ok(Object.hasOwn(wanted, name) && !seen.has(name), name);
+              seen.add(name);
+              const good = file.assertionResults.filter(t => t.status === 'passed').map(t => t.title).sort();
+              const rest = file.assertionResults.filter(t => t.status !== 'passed');
+              assert.deepEqual(good, [...wanted[name]].sort(), name);
+              assert.ok(rest.every(t => t.status === 'pending' || t.status === 'skipped'), name);
+              assert.deepEqual(rest.map(t => t.title).sort(), [...(excluded[name] ?? [])].sort(), name);
+              passed += good.length; notRun += rest.length;
+            }
+          }
+          assert.equal(seen.size, Object.keys(wanted).length);
+          assert.equal(notRun, 1);
+          console.log(JSON.stringify({files:seen.size, passed, notRun, totalInThoseFiles:passed+notRun, failed:0}));
+          JS
+      - name: Verify tracked inputs unchanged after CI
+        if: always() && steps.source.outcome == 'success'
+        run: git diff --exit-code HEAD --
+  api-and-backend:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CI: 'true'
+      TZ: UTC
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out the same reviewed public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Guard source and generated binding identities
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-list -n1 --parents HEAD)" = "$GITHUB_SHA f4365afacd07dc3acf15d31240cd24605b908fc0"
+          test "$(git rev-parse 'f4365afacd07dc3acf15d31240cd24605b908fc0^{tree}')" = '27a801951c7a43f1433ce8b73a9897bf2e50afa6'
+          test "$(git rev-parse HEAD:server/datafoundation/connect/source_routes.py)" = 'cb52117891e43e8170d159bd2e7a7de663fc8195'
+          test "$(git rev-parse HEAD:server/tests/connect/test_source_connectivity_filter.py)" = 'b4c179ac85a443e96513347e20462e2123499bd4'
+          test "$(git rev-parse HEAD:web/src/api/openapi.json)" = '79c802b5e00facd77b4d7f43267e9af8f202f441'
+          test "$(git rev-parse HEAD:web/src/api/schema.d.ts)" = '583fd42747241181700f011757bd69c85ec22a62'
+          test "$(git rev-parse HEAD:server/requirements-dev.lock)" = '8f9d43149dc7c471e772897b6435081ac193b255'
+          test "$(git rev-parse HEAD:web/package-lock.json)" = '0f653ffe0b91994b6090f4a6482cf3ad01eeb583'
+      - name: Set up supported Python
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install unchanged Python dependency lock
+        id: pydeps
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+      - name: Original backend format check
+        if: "!cancelled() && steps.pydeps.outcome == 'success'"
+        run: server/.venv/bin/ruff format --check server scripts
+      - name: Original backend lint check
+        if: "!cancelled() && steps.pydeps.outcome == 'success'"
+        run: server/.venv/bin/ruff check server scripts
+      - name: Backend typecheck
+        if: "!cancelled() && steps.pydeps.outcome == 'success'"
+        working-directory: server
+        run: |
+          .venv/bin/mypy
+          .venv/bin/mypy --strict datafoundation/connect/source_routes.py tests/connect/test_source_connectivity_filter.py
+      - name: Normal stored-status API tests
+        if: "!cancelled() && steps.pydeps.outcome == 'success'"
+        working-directory: server
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv/bin/pytest -q tests/connect/test_source_connectivity_filter.py --junitxml="$RUNNER_TEMP/source-status.xml"
+          .venv/bin/python - "$RUNNER_TEMP/source-status.xml" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1]).getroot()
+          suites = root.findall(".//testsuite")
+          cases = root.findall(".//testcase")
+          assert len(cases) == 7 and len(suites) == 1
+          suite = suites[0]
+          assert int(suite.attrib["tests"]) == 7
+          assert all(int(suite.attrib[k]) == 0 for k in ("errors","failures","skipped"))
+          assert all(not list(c) for c in cases)
+          print("Seven normal ASGI/typed status cases passed; synthetic already-visible sources, no database or network probes.")
+          PY
+      - name: Set up original Node toolchain for API regeneration
+        if: "!cancelled() && steps.pydeps.outcome == 'success'"
+        id: node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install frontend lock for API generation
+        if: "!cancelled() && steps.node.outcome == 'success'"
+        id: deps
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Verify committed API matches original two generators
+        if: "!cancelled() && steps.deps.outcome == 'success'"
+        working-directory: web
+        run: npm run api:check
+      - name: Verify all tracked inputs still unchanged
+        if: always() && steps.guard.outcome == 'success'
+        run: git diff --exit-code HEAD --

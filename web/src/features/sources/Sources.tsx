@@ -35,12 +35,15 @@ export function Sources(): ReactElement {
   const q = params.get('q') ?? '';
   const type = params.get('type') ?? '';
   const lifecycle = params.get('lifecycle') ?? '';
+  const connectivityValue = params.get('connectivity') ?? '';
+  const connectivity = ['unknown', 'ok', 'failed'].includes(connectivityValue) ? connectivityValue : '';
   const size = [20, 50, 100].includes(Number(params.get('limit'))) ? Number(params.get('limit')) : 20;
   const offset = Math.max(0, Math.min(100000, Number(params.get('offset')) || 0));
   const query = new URLSearchParams({ limit: String(size), offset: String(offset), sort: params.get('sort') === '-updated_at' ? '-updated_at' : 'name' });
   if (q) query.set('q', q);
   if (type) query.set('type', type);
   if (lifecycle) query.set('lifecycle', lifecycle);
+  if (connectivity) query.set('connectivity', connectivity);
   const result = useRequest<SourcesResult>('/sources?' + query.toString());
   function filter(key: string, value: string): void {
     const next = new URLSearchParams(params);
@@ -57,11 +60,14 @@ export function Sources(): ReactElement {
       <Input.Search aria-label="搜索数据源" placeholder="名称或源键" defaultValue={q} allowClear onSearch={(value) => filter('q', value)} />
       <Select aria-label="源类型" value={type} onChange={(value) => filter('type', value)} options={[{ value: '', label: '全部类型' }, ...Object.entries(TYPE_NAMES).map(([value,label]) => ({value,label}))]} style={{ width: 150 }} />
       <Select aria-label="启用状态" value={lifecycle} onChange={(value) => filter('lifecycle', value)} options={[{ value: '', label: '全部状态' },{ value: 'draft', label: '草稿' },{ value: 'enabled', label: '已启用' },{ value: 'disabled', label: '已停用' }]} style={{ width: 140 }} />
+      <Select aria-label="连通状态" value={connectivity} onChange={(value) => filter('connectivity', value)} options={[{ value: '', label: '全部连通状态' }, { value: 'unknown', label: '未知' }, { value: 'ok', label: '已记录通过' }, { value: 'failed', label: '已记录失败' }]} style={{ width: 150 }} />
+      {connectivity && <Button onClick={() => filter('connectivity', '')}>清除连通筛选</Button>}
       <Select aria-label="排序" value={query.get('sort')} onChange={(value) => filter('sort', value ?? 'name')} options={[{value:'name',label:'按名称'},{value:'-updated_at',label:'最近更新'}]} style={{width:130}} />
     </Space>
+    {connectivity && <Typography.Text type="secondary">连通筛选依据已记录的状态，包含待重测历史结果，不代表当前探测。</Typography.Text>}
     {result.error !== null && <RequestError error={result.error} retry={result.retry} />}
     <Table<Source> loading={result.busy} dataSource={result.data?.items ?? []} rowKey="id"
-      locale={{ emptyText: <Empty description={q || type || lifecycle ? '没有符合条件的数据源' : '还没有数据源，或你无权查看'} /> }}
+      locale={{ emptyText: <Empty description={q || type || lifecycle || connectivity ? '没有符合条件的数据源' : '还没有数据源，或你无权查看'} /> }}
       pagination={{ current: Math.floor(offset/size)+1, pageSize:size, total:result.data?.total ?? 0, showSizeChanger:true, pageSizeOptions:[20,50,100], onChange:(page,nextSize)=>{ const next=new URLSearchParams(params); next.set('limit',String(nextSize)); next.set('offset',String((page-1)*nextSize)); setParams(next); } }}
       columns={[
         { title:'名称', key:'name', render:(_,source)=>{

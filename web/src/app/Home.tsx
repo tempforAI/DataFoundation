@@ -24,7 +24,7 @@ export function Home(): ReactElement {
       <Col xs={24} md={8}><Card><Typography.Text type="secondary">后台执行器</Typography.Text><Typography.Title level={4}>{me.deployment.worker ? '在线' : '未连接'}</Typography.Title></Card></Col>
     </Row>
     {me.features.includes('df.source.manage') && <Card title="数据源">
-      {sources.data ? <Space wrap><Statistic title="已启用" value={sources.data.by_lifecycle.enabled}/><Statistic title="草稿" value={sources.data.by_lifecycle.draft}/><Statistic title="连通失败" value={sources.data.connectivity_failed}/><Link to="/sources">查看数据源</Link></Space> : <Typography.Text type="secondary">{sources.error!==null?'数据源概况暂不可用':'正在读取数据源概况'}</Typography.Text>}
+      {sources.data ? <Space wrap><Statistic title="已启用" value={sources.data.by_lifecycle.enabled}/><Statistic title="草稿" value={sources.data.by_lifecycle.draft}/><Link to="/sources?connectivity=failed" aria-label="查看已记录连通失败的数据源（含待重测）"><Statistic title="连通失败" value={sources.data.connectivity_failed}/></Link><Link to="/sources">查看数据源</Link></Space> : <Typography.Text type="secondary">{sources.error!==null?'数据源概况暂不可用':'正在读取数据源概况'}</Typography.Text>}
     </Card>}
     <Card title="我的最近任务" extra={<Link to="/tasks">查看任务中心</Link>}>
       {recentJobs.error !== null ? <RequestError error={recentJobs.error} retry={recentJobs.retry} /> : <Loading busy={recentJobs.busy}>

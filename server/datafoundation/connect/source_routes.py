@@ -142,6 +142,7 @@ class SourceCatalog:
         limit: int = 50,
         offset: int = 0,
         sort: str = "name",
+        connectivity: Literal["unknown", "ok", "failed"] | None = None,
     ) -> SourcesOut:
         if (
             not 1 <= limit <= 200
@@ -157,6 +158,7 @@ class SourceCatalog:
             for row in rows
             if (lifecycle is None or row.lifecycle == lifecycle)
             and (kind is None or row.type == kind)
+            and (connectivity is None or row.connectivity.status == connectivity)
             and (
                 not needle
                 or needle in row.name.casefold()
@@ -666,6 +668,7 @@ async def list_sources(
     limit: int = 50,
     offset: int = 0,
     sort: str = "name",
+    connectivity: Literal["unknown", "ok", "failed"] | None = None,
 ) -> SourcesOut:
     try:
         return await _service(request).list(
@@ -676,6 +679,7 @@ async def list_sources(
             limit=limit,
             offset=offset,
             sort=sort,
+            connectivity=connectivity,
         )
     except (SourceConflict, PolicyError) as exc:
         raise _error(exc) from None

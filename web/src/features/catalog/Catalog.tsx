@@ -11,6 +11,7 @@ type Dataset = components['schemas']['DatasetRead'];
 type DatasetList = components['schemas']['DatasetList'];
 type TreeOut = components['schemas']['TreeOut'];
 const KINDS:Record<string,string>={federated:'直连',lake:'留存或文件快照',api:'HTTP 接口'};
+const QUALITY:Record<Dataset['quality_status'],{label:string;color:string}>={ok:{label:'正常',color:'green'},warn:{label:'告警',color:'orange'},failed:{label:'失败',color:'red'},unknown:{label:'未知',color:'default'}};
 function descriptionPreview(value:string):string{
   const chars=Array.from(value);
   return chars.length>80?chars.slice(0,80).join('')+'…':value||'—';
@@ -30,6 +31,9 @@ export function Catalog():ReactElement{
   const {me}=useSession();
   const [params,setParams]=useSearchParams();
   const q=params.get('q')??'',kind=params.get('kind')??'',space=params.get('space')??'';
+  const showQuality=me.deployment.tier>=2;
+  const qualityParam=params.get('quality_status')??'';
+  const quality=showQuality&&Object.hasOwn(QUALITY,qualityParam)?qualityParam:'';
   const sort=params.get('sort')==='-updated_at'?'-updated_at':'full_name';
   const limit=[20,50,100].includes(Number(params.get('limit')))?Number(params.get('limit')):20;
   const offset=Math.max(0,Number(params.get('offset'))||0);
@@ -37,14 +41,15 @@ export function Catalog():ReactElement{
   if(q)query.set('q',q);if(kind)query.set('kind',kind);
   if(sort!=='full_name')query.set('sort',sort);
   if(space)query.set('space',space);
+  if(quality)query.set('quality_status',quality);
   const tree=useRequest<TreeOut>('/catalog/tree?purpose=query');
   const result=useRequest<DatasetList>('/datasets?'+query.toString());
   function filter(k:string,v:string):void{const next=new URLSearchParams(params);if(v)next.set(k,v);else next.delete(k); next.delete('offset');setParams(next);}
-  const hasFilters=Boolean(q||kind||space);
+  const hasFilters=Boolean(q||kind||space||quality);
   const isEmptyResult=!result.busy&&result.error===null&&result.data!==null&&result.data.total===0&&result.data.items.length===0;
   const canClearFilters=hasFilters&&isEmptyResult;
   const emptyDescription=result.busy?'正在读取数据集':result.error!==null?'暂时无法读取数据集':isEmptyResult?(hasFilters?'没有符合条件的数据集':'还没有可访问的数据集'):'当前页没有数据集';
-  function clearFilters():void{const next=new URLSearchParams(params);for(const key of ['q','kind','space','offset'])next.delete(key);setParams(next);}
+  function clearFilters():void{const next=new URLSearchParams(params);for(const key of ['q','kind','space','offset',...(showQuality?['quality_status']:[])])next.delete(key);setParams(next);}
   return <Space direction="vertical" size={16} style={{width:'100%'}}>
     <Space style={{justifyContent:'space-between',width:'100%'}}><Typography.Title level={2} style={{margin:0}}>数据目录</Typography.Title>
       {me.features.includes('df.dataset.manage')&&<Link to="/catalog/suggestions"><Button>编目建议</Button></Link>}</Space>
@@ -67,6 +72,7 @@ export function Catalog():ReactElement{
         <Space direction="vertical" size={16} style={{width:'100%'}}>
           <Space wrap><Input.Search key={q} defaultValue={q} aria-label="搜索数据集" placeholder="名称、标签或说明" onSearch={v=>filter('q',v)} allowClear/>
             <Select aria-label="数据集类型" value={kind} onChange={v=>filter('kind',v)} style={{width:180}} options={[{value:'',label:'全部类型'},...Object.entries(KINDS).map(([value,label])=>({value,label}))]}/>
+            {showQuality&&<Select aria-label="数据质量状态" value={quality} onChange={v=>filter('quality_status',v)} style={{width:170}} options={[{value:'',label:'全部质量状态'},...Object.entries(QUALITY).map(([value,state])=>({value,label:state.label}))]}/>}
             <Select aria-label="数据集排序" value={sort} onChange={v=>filter('sort',v==='full_name'?'':v)} style={{width:170}} options={[{value:'full_name',label:'逻辑名升序'},{value:'-updated_at',label:'最近更新'}]}/></Space>
           {result.error!==null&&<RequestError error={result.error} retry={result.retry}/>}
           <Table<Dataset> dataSource={result.data?.items??[]} loading={result.busy} rowKey="id" scroll={{x:'max-content'}} locale={{emptyText:<Empty description={emptyDescription}>{canClearFilters&&<Button onClick={clearFilters}>清除筛选</Button>}</Empty>}}
@@ -76,6 +82,7 @@ export function Catalog():ReactElement{
               {title:'类型',key:'kind',render:(_,d)=><Space>{KINDS[d.kind]??d.kind}{d.api_only&&<Tag>仅接口读取</Tag>}</Space>},
               {title:'说明',key:'description',render:(_,d)=><Typography.Text>{descriptionPreview(d.description)}</Typography.Text>},
               {title:'新鲜度与结构',key:'freshness',render:(_,d)=>freshnessDetails(d,me.timezone)},
+              ...(showQuality?[{title:'质量状态',key:'quality',render:(_:unknown,d:Dataset)=><Tag color={QUALITY[d.quality_status]?.color}>{QUALITY[d.quality_status]?.label??'—'}</Tag>}]:[]),
               {title:'我的权限',key:'actions',render:(_,d)=><Space wrap>{d.my_actions.map(a=><Tag key={a}>{a}</Tag>)}</Space>},
               {title:'更新',key:'updated',render:(_,d)=>businessTime(d.updated_at,me.timezone)},
             ]}/>

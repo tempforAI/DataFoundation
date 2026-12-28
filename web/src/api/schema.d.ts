@@ -1,4 +1,4 @@
-// 由 gen-api 生成,勿手改。输入 src/api/openapi.json 的 SHA-256:e08c59f042b86e10a4f3edc8f39316f9d9599d9f411b4b84c3ab13a1631af4dd
+// 由 gen-api 生成,勿手改。输入 src/api/openapi.json 的 SHA-256:d488826ade59e4da5f79ab3f9b526df7c5ff595621c9b8b21ce3ca7fa2f2b71d
 export interface paths {
     "/api/v1/action-runs": {
         parameters: {
@@ -7152,6 +7152,7 @@ export interface operations {
                 limit?: number;
                 offset?: number;
                 sort?: string;
+                connectivity?: ("unknown" | "ok" | "failed") | null;
             };
             header?: never;
             path?: never;
