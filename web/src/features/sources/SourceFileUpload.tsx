@@ -124,7 +124,8 @@ export function SourceFileUpload({ id, source, ready, busy, onBusy }: {
         setLocalError('');
         setPhase('idle');
       }} />
-    <Button type="primary" disabled={!allowed || !file || busy || phase !== 'idle'} loading={phase === 'pending'}
+    <Button type="primary" aria-label="上传并解析" aria-busy={phase === 'pending'}
+      disabled={!allowed || !file || busy || phase !== 'idle'} loading={phase === 'pending'}
       onClick={() => { void upload(); }}>上传并解析</Button>
     {localError && <Alert type="warning" message={localError} />}
     {phase === 'rejected' && <Alert type="warning" message="文件过大，请重新选择文件。" />}

@@ -40,17 +40,27 @@ jobs:
           assert all(old[p]==tuple(value) for p,value in fixed.items())
           products={"web/src/features/sources/SourceDetail.tsx":["100644","ec172f09a6992bb41096ea3724621542e4d74d7d",5000],"web/src/features/sources/SourceFileUpload.tsx":["100644","fdc58e094446c001104fb88ab93b85b415ff027c",6596]}
           assert set(products)==({page,helper} if helper else {page})
+          corrected_helper=["100644","b5b3b47acd1d803b5e286dddb7e87824a0aa8aae",6663]
           history=git("rev-list","--first-parent",base+".."+head).decode().splitlines()
-          assert len(history) in (1,2) and history[0]==head
+          assert history==[head,"f074fddf77445bc939784ed0db1d6d2448770c4f","44089451d786258da9843b1d283c6071ec503063"] and head==os.environ["GITHUB_SHA"]
           for i,ref in enumerate(history):
               parent=git("show","-s","--format=%P",ref).decode().split(); assert parent==[history[i+1] if i+1<len(history) else base]
-              now=entries(ref); baseline=parent==[base]
-              allowed=set(old)|{test,flow}|({helper} if helper and not baseline else set())
+              now=entries(ref); baseline=ref==history[2]
+              allowed=set(old)|{test,flow}|({helper} if not baseline else set())
               assert set(now)==allowed and now[flow][0]=="100644" and now[test]==tuple(["100644","7cb2eff7eff410b9477399b79738f4cb1159329d",23487])
               assert all(now[p]==v for p,v in old.items() if p!=page or baseline)
+              if ref!=head:
+                  assert now[flow]==("100644","c7bd301b2c5806033fa7f244fbc54d33b81a7e3a",10986)
               if not baseline:
-                  assert all(now[p]==tuple(v) for p,v in products.items())
-                  before=entries(parent[0]); assert now[flow]==before[flow] and now[test]==before[test]
+                  expected=dict(products)
+                  if ref==head: expected[helper]=corrected_helper
+                  assert all(now[p]==tuple(v) for p,v in expected.items())
+                  before=entries(parent[0]); assert now[test]==before[test]
+                  if ref!=head: assert now[flow]==before[flow]
+          old_button="<Button type=\"primary\" disabled={!allowed || !file || busy || phase !== 'idle'} loading={phase === 'pending'}".encode()
+          new_button="<Button type=\"primary\" aria-label=\"上传并解析\" aria-busy={phase === 'pending'}\n      disabled={!allowed || !file || busy || phase !== 'idle'} loading={phase === 'pending'}".encode()
+          previous=git("show",history[1]+":"+helper)
+          assert previous.count(old_button)==1 and git("show",head+":"+helper)==previous.replace(old_button,new_button)
           print("Frozen public C25:",len(old),"files; current tree:",len(entries(head)),"; no changes to the upload API, original permissions or lock.")
           PY
       - name: Set up the established Node version
