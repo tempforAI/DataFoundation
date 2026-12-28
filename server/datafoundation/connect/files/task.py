@@ -28,7 +28,7 @@ from .snapshot import (
     _copy_upload,
     _excel_rows,
     _open_upload,
-    _prepare,
+    _prepare_columns,
     _safe_child,
     land_confirmed,
 )
@@ -76,7 +76,7 @@ def _preview(
             raise FileFailure("file_parse_failed", "worksheet_selection")
         sheets: list[dict[str, Any]] = []
         if info.format == "csv":
-            names, kinds, count = _prepare(
+            columns, count = _prepare_columns(
                 lambda: csv_rows(raw, info, delimiter=options.delimiter),
                 skip_rows=options.skip_rows,
                 header=options.header,
@@ -87,8 +87,15 @@ def _preview(
                     "hidden": False,
                     "selected": True,
                     "rows": count,
-                    "cols": len(names),
-                    "columns": [{"name": n, "type": k} for n, k in zip(names, kinds, strict=True)],
+                    "cols": len(columns),
+                    "columns": [
+                        {
+                            "name": column.name,
+                            "type": column.kind,
+                            "logical_type": column.logical_type,
+                        }
+                        for column in columns
+                    ],
                 }
             )
         else:
@@ -108,15 +115,22 @@ def _preview(
                 }
                 if select:
                     selected += 1
-                    names, kinds, count = _prepare(
+                    columns, count = _prepare_columns(
                         partial(_excel_rows, con, raw, sheet.name),
                         skip_rows=options.skip_rows,
                         header=options.header,
                     )
                     item.update(
                         rows=count,
-                        cols=len(names),
-                        columns=[{"name": n, "type": k} for n, k in zip(names, kinds, strict=True)],
+                        cols=len(columns),
+                        columns=[
+                            {
+                                "name": column.name,
+                                "type": column.kind,
+                                "logical_type": column.logical_type,
+                            }
+                            for column in columns
+                        ],
                     )
                 sheets.append(item)
         return info.format, info.encoding or "", info.confidence, sheets
