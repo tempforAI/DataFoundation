@@ -1,0 +1,135 @@
+name: Public metric display metadata
+'on':
+  push:
+    branches:
+      - codex/public-product-metric-display-v1-3e2870e
+    paths:
+      - .github/workflows/public-metric-display-v1.yml
+      - server/datafoundation/semantic/simple_document.py
+      - server/tests/semantic/test_metric_display_metadata.py
+permissions:
+  contents: read
+jobs:
+  metric-display:
+    if: github.repository == 'tempforAI/DataFoundation' && github.ref == 'refs/heads/codex/public-product-metric-display-v1-3e2870e'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out only this public commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact public parent and candidate scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD^)" = "3e2870e4569312579b2dabb0accdfb55a3a0dd29"
+          expected="$(printf '%s\n' .github/workflows/public-metric-display-v1.yml server/datafoundation/semantic/simple_document.py server/tests/semantic/test_metric_display_metadata.py)"
+          test "$(git diff --name-only HEAD^ HEAD)" = "$expected"
+          test "$(git rev-parse HEAD^:server/datafoundation/semantic/simple_document.py)" = "d1a74be3a084f80afc4561ed05c985e451625377"
+          test "$(git rev-parse HEAD:server/datafoundation/semantic/simple_document.py)" = "4f3e2ecb63a13a020863b720ecb24c0e9ad73c88"
+          test "$(git rev-parse HEAD:server/tests/semantic/test_metric_display_metadata.py)" = "5ff77ddb11421508ac57abe83802e7af1db574ae"
+          test "$(git rev-parse HEAD:server/pyproject.toml)" = "4dc522adcba641a2ecc3ae7f7867258094affb7e"
+          test "$(git rev-parse HEAD:server/requirements-dev.lock)" = "8f9d43149dc7c471e772897b6435081ac193b255"
+          test "$(git rev-parse HEAD:server/requirements.lock)" = "8715f1d6a98e44898f924381a493d9bb86cc045a"
+          git diff --quiet HEAD^ HEAD -- server/tests/semantic/test_simple_document.py server/tests/semantic/test_simple_compile.py
+          git diff --check HEAD^ HEAD
+      - name: Set up the repository-supported Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install hash-locked public Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python --version
+          python -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+      - name: Original Ruff format check
+        run: server/.venv/bin/ruff format --check server scripts
+      - name: Original Ruff lint check
+        run: server/.venv/bin/ruff check server scripts
+      - name: Original configured mypy check
+        working-directory: server
+        run: .venv/bin/mypy
+      - name: Compare legacy synthetic canonical bytes and binding fingerprints
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d "$RUNNER_TEMP/metric-display.XXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          mkdir -p "$scratch/old" "$scratch/old-proof" "$scratch/new-proof"
+          git archive HEAD^ server | tar -x -C "$scratch/old"
+          test "$(git hash-object "$scratch/old/server/datafoundation/semantic/simple_document.py")" = "d1a74be3a084f80afc4561ed05c985e451625377"
+          py="$GITHUB_WORKSPACE/server/.venv/bin/python"
+          for version in old new; do
+            case "$version" in
+              old) source_root="$scratch/old/server" ;;
+              new) source_root="$GITHUB_WORKSPACE/server" ;;
+            esac
+            (
+              cd "$source_root"
+              "$py" - "$scratch/$version-proof" <<'PY'
+          import sys
+          from pathlib import Path
+          from datafoundation.semantic import simple_document
+          from tests.semantic.test_simple_document import _doc, _validate
+
+          assert Path(simple_document.__file__).resolve() == (
+              Path.cwd() / "datafoundation/semantic/simple_document.py"
+          )
+          result = _validate(_doc())
+          assert len(result.bindings) == 1
+          target = Path(sys.argv[1])
+          (target / "canonical.json").write_bytes(result.canonical_json.encode("utf-8"))
+          (target / "fingerprints.txt").write_bytes(
+              "".join(binding.fingerprint + "\n" for binding in result.bindings).encode("ascii")
+          )
+          PY
+            )
+          done
+          cmp -s "$scratch/old-proof/canonical.json" "$scratch/new-proof/canonical.json"
+          cmp -s "$scratch/old-proof/fingerprints.txt" "$scratch/new-proof/fingerprints.txt"
+          sha256sum "$scratch/new-proof/canonical.json" "$scratch/new-proof/fingerprints.txt"
+          echo "Legacy synthetic canonical and binding fingerprint bytes identical"
+      - name: Run seven reviewed ordinary synthetic nodes
+        working-directory: server
+        shell: bash
+        env:
+          DF_TEST_GATE: '1'
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m pytest -q --junitxml="$RUNNER_TEMP/metric-display.xml" \
+            tests/semantic/test_metric_display_metadata.py \
+            tests/semantic/test_simple_document.py::test_deterministic_semantic_binding_and_fingerprint \
+            tests/semantic/test_simple_compile.py::test_real_gateway_compiles_direct_metric
+          .venv/bin/python - "$RUNNER_TEMP/metric-display.xml" <<'PY'
+          import sys
+          from collections import Counter
+          from xml.etree import ElementTree
+
+          cases = list(ElementTree.parse(sys.argv[1]).getroot().iter("testcase"))
+          expected = Counter([
+              "test_metric_display_metadata_round_trip[number]",
+              "test_metric_display_metadata_round_trip[percent]",
+              "test_metric_display_metadata_round_trip[currency]",
+              "test_metric_display_metadata_round_trip[duration]",
+              "test_default_display_metadata_preserves_legacy_bytes",
+              "test_deterministic_semantic_binding_and_fingerprint",
+              "test_real_gateway_compiles_direct_metric",
+          ])
+          assert Counter(case.attrib.get("name") for case in cases) == expected
+          assert all(not any(case.find(tag) is not None for tag in ("failure", "error", "skipped")) for case in cases)
+          print("Selected ordinary tests: 7 passed, 0 failed, 0 errors, 0 skipped; not full regression")
+          PY
+      - name: Verify tracked source and lock files did not change
+        shell: bash
+        run: git diff --quiet HEAD --
