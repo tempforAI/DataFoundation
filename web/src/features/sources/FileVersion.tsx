@@ -2,17 +2,21 @@ import { Alert, Button, Card, Checkbox, Input, List, Modal, Space, Tag, Typograp
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Link, useParams } from 'react-router';
-import { request } from '../../api/client';
+import { ApiError, request } from '../../api/client';
 import type { components } from '../../api/schema';
 import { useSession } from '../../app/session';
 import { Loading, RequestError } from '../../shared/RequestState';
 import { useRequest } from '../../shared/useRequest';
+import { CsvReparseDialog } from './CsvReparseDialog';
+import { csvReparseChanged, readCsvReparseOptions } from './csvReparse';
+import type { CsvReparseOptions } from './csvReparse';
 import { landingPlan, parsedSheet } from './fileLanding';
 import type { Source } from './types';
 
 type FileVersionResult = components['schemas']['FileVersionResponse'];
 type Choice = components['schemas']['SheetChoice'];
 type Receipt = { id: string | null };
+type ReparseReceipt = { id: string | null; sourceId: string; previous: FileVersionResult; options: CsvReparseOptions; uncertain: boolean; notReady?: boolean };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const nonempty = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
 
@@ -38,6 +42,8 @@ function FileVersionScope({ id }: { id: string }): ReactElement {
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [editing, setEditing] = useState<FileVersionResult | null>(null);
+  const [reparse, setReparse] = useState<ReparseReceipt | null>(null);
   const alive = useRef(false);
   const submitting = useRef(false);
   useLayoutEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -45,6 +51,7 @@ function FileVersionScope({ id }: { id: string }): ReactElement {
   const retryFile = result.retry;
   const retry = useCallback(() => {
     setPreview(null);
+    setEditing(null);
     // A retry keeps useRequest's old data. Freeze that response until a new response arrives.
     setWaiting({ previous: response });
     retryFile();
@@ -63,7 +70,28 @@ function FileVersionScope({ id }: { id: string }): ReactElement {
     && source.data?.type === 'file' && ['draft', 'enabled'].includes(source.data.lifecycle));
   const canWrite = hasIdentity && manages && supported && me.deployment.tier === 1
     && me.deployment.worker === true && !busy && receipt === null && !refreshing
-    && !result.busy && result.error === null && !source.busy && source.error === null;
+    && !result.busy && result.error === null && !source.busy && source.error === null
+    && editing === null && reparse === null;
+  const storedOptions = file ? readCsvReparseOptions(file.options) : null;
+  const reparseBase = Boolean(file && hasIdentity && manages && source.data?.type === 'file'
+    && ['draft', 'enabled'].includes(source.data.lifecycle) && file.format === 'csv'
+    && ['ready', 'failed'].includes(file.status) && file.original_deleted_at === null
+    && typeof file.job_id === 'string' && UUID.test(file.job_id)
+    && me.deployment.tier === 1 && me.deployment.worker === true
+    && !busy && receipt === null && reparse === null && !refreshing
+    && !result.busy && result.error === null && !source.busy && source.error === null
+    && storedOptions !== null);
+  const editingCurrent = editing !== null && editing === file && reparseBase && Object.keys(choices).length === 0;
+  const matchedReparse = Boolean(reparse?.id && file && response !== reparse.previous
+    && sourceId?.toLowerCase() === reparse.sourceId.toLowerCase()
+    && typeof file.job_id === 'string' && UUID.test(file.job_id)
+    && file.job_id.toLowerCase() === reparse.id.toLowerCase());
+  const newPreview = Boolean(matchedReparse && file?.status === 'ready' && file.format === 'csv'
+    && !refreshing && !result.busy && result.error === null && !source.busy && source.error === null
+    && hasIdentity && manages && source.data?.type === 'file'
+    && ['draft', 'enabled'].includes(source.data.lifecycle) && file?.original_deleted_at === null
+    && me.deployment.tier === 1 && me.deployment.worker === true
+    && reparse !== null && storedOptions !== null && !csvReparseChanged(reparse.options, storedOptions));
   const plan = file ? landingPlan(file, choices) : { sheets: [], error: null };
   const previewCurrent = preview !== null && canWrite && plan.error === null
     && JSON.stringify(preview) === JSON.stringify(plan.sheets);
@@ -92,6 +120,40 @@ function FileVersionScope({ id }: { id: string }): ReactElement {
       if (alive.current) setBusy(false);
     }
   }
+  async function confirmReparse(options: CsvReparseOptions): Promise<void> {
+    if (!editingCurrent || !file || !sourceId || storedOptions === null
+      || !csvReparseChanged(storedOptions, options) || submitting.current) return;
+    submitting.current = true;
+    setEditing(null);
+    setPreview(null);
+    setError(null);
+    setBusy(true);
+    setReparse({ id: null, sourceId, previous: file, options, uncertain: false });
+    try {
+      const job = await request<{ job_id?: unknown } | null>('POST',
+        '/file-versions/' + encodeURIComponent(id) + '/reparse', { body: { options } });
+      if (!alive.current) return;
+      const jobId = job?.job_id;
+      setReparse({ id: typeof jobId === 'string' && UUID.test(jobId)
+        && typeof file.job_id === 'string' && jobId.toLowerCase() !== file.job_id.toLowerCase() ? jobId : null,
+        sourceId, previous: file, options, uncertain: false });
+      retry();
+    } catch (err) {
+      if (alive.current) {
+        const notReady = err instanceof ApiError && err.status === 409 && err.code === 'file_version_not_ready';
+        setReparse({ id: null, sourceId, previous: file, options, uncertain: !notReady, notReady });
+      }
+    } finally {
+      submitting.current = false;
+      if (alive.current) setBusy(false);
+    }
+  }
+  function viewReparse(): void {
+    if (!newPreview) return;
+    setChoices({});
+    setPreview(null);
+    setReparse(null);
+  }
   return <Space direction="vertical" style={{ width: '100%' }}>
     {sourceId && <Link to={'/sources/' + encodeURIComponent(sourceId)}>返回数据源</Link>}
     <Typography.Title level={2}>文件解析与落地</Typography.Title>
@@ -102,14 +164,28 @@ function FileVersionScope({ id }: { id: string }): ReactElement {
     {receipt !== null && <Alert type={receipt.id ? 'success' : 'warning'}
       message={receipt.id ? '已提交落地任务，请在任务中心核对执行结果。' : '提交回执缺少有效任务编号，请在任务中心核对，请勿重复提交。'}
       description={receipt.id ? '任务编号：' + receipt.id : undefined} />}
+    {reparse !== null && <Alert type={reparse.id ? 'info' : busy ? 'info' : 'warning'}
+      message={busy ? '正在提交重新解析，请勿重复提交。' : reparse.id
+        ? '已提交重新解析任务，尚不能把旧结构作为本次预览。'
+        : reparse.notReady ? '本次重新解析未受理：文件版本或前序任务尚未就绪。'
+        : reparse.uncertain ? '未能确认重新解析是否受理，请在任务中心核对，请勿重复提交。'
+          : '重新解析回执缺少有效任务编号，请在任务中心核对，请勿重复提交。'}
+      description={<Space direction="vertical">
+        {!busy && !reparse.id && !reparse.notReady && <Link to="/tasks">在任务中心核对</Link>}
+        {!busy && reparse.notReady && <Button onClick={() => { setReparse(null); retry(); }}>刷新后重新核对选项</Button>}
+        {reparse.id && <Link to={'/tasks?job=' + encodeURIComponent(reparse.id)}>在任务中心查看重新解析进度</Link>}
+        {matchedReparse && file?.status === 'failed' && <Typography.Text>本次重新解析未完成，旧结构不会作为本次结果展示。</Typography.Text>}
+        {reparse.id && !newPreview && <Typography.Text>请刷新文件核对本次任务；不会自动重新提交或落地。</Typography.Text>}
+        {newPreview && <Button onClick={viewReparse}>查看本次预览</Button>}
+      </Space>} />}
     <Loading busy={result.busy || refreshing}>{file && <>
       <Card title={file.file_name}><Space wrap><Tag>{file.status}</Tag>
         <Typography.Text>{file.format ?? '待识别'} · {file.size_bytes} 字节</Typography.Text>
-        {file.format === 'csv' && typeof file.encoding === 'string' && file.encoding.trim() !== '' && <Typography.Text>编码：{file.encoding}</Typography.Text>}
+        {reparse === null && file.format === 'csv' && typeof file.encoding === 'string' && file.encoding.trim() !== '' && <Typography.Text>编码：{file.encoding}</Typography.Text>}
         <Button disabled={busy} onClick={retry}>刷新</Button>
       </Space></Card>
-      {file.error_code && <Alert type="warning" message={'解析未完成：' + file.error_code} />}
-      <Card title="工作表结构"><List dataSource={file.sheets} renderItem={(sheet) => {
+      {reparse === null && file.error_code && <Alert type="warning" message={'解析未完成：' + file.error_code} />}
+      {reparse === null && <Card title="工作表结构"><List dataSource={file.sheets} renderItem={(sheet) => {
         const name = typeof sheet.name === 'string' ? sheet.name : '';
         if (!name) return null;
         const available = parsedSheet(sheet);
@@ -131,7 +207,18 @@ function FileVersionScope({ id }: { id: string }): ReactElement {
               placeholder="逻辑表名（例如 orders）" onChange={(event) => change({ ...choices, [name]: event.target.value })} />}
           </Space>}
         </Space></List.Item>;
-      }} /></Card>
+      }} /></Card>}
+      {file.format === 'csv' && manages && <Card title="CSV 重新解析"><Space direction="vertical">
+        {storedOptions === null && <Alert type="info" message="保存的 CSV 解析选项不完整或不受支持，当前仅可查看。" />}
+        {Object.keys(choices).length > 0 && <Alert type="info" message="已有落地草稿。请先手工清除，再修改解析选项。"
+          action={<Button disabled={busy || reparse !== null} onClick={() => change({})}>清除落地草稿</Button>} />}
+        <Button disabled={!reparseBase || editing !== null || Object.keys(choices).length > 0}
+          onClick={() => { setPreview(null); setEditing(file); }}>修改解析选项</Button>
+      </Space></Card>}
+      {editing !== null && !editingCurrent && <Alert type="info" message="文件信息已变化，请关闭旧修改并重新核对。"
+        action={<Button onClick={() => setEditing(null)}>关闭旧修改</Button>} />}
+      {editingCurrent && editing !== null && <CsvReparseDialog stored={editing.options} onCancel={() => setEditing(null)}
+        onRefresh={retry} onConfirm={(options) => { void confirmReparse(options); }} />}
       {manages && file.status === 'ready' && <>
         {!canWrite && receipt === null && <Alert type="info" message="当前条件仅可查看。落地需要档位 1、可用工作进程、完整当前身份及本数据源管理权限，且原文件未删除。" />}
         {plan.error && <Alert type="warning" message={plan.error} />}
