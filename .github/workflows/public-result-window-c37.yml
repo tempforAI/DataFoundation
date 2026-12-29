@@ -1,0 +1,280 @@
+name: Verify continuous display of large returned results and the unchanged startup budget
+'on':
+  push:
+    branches: ['codex/public-result-window-c37-d86a46d']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out only the exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 9
+          persist-credentials: false
+      - name: Verify the exact C36 source, locked resources and large-result-only changes
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = 'refs/heads/codex/public-result-window-c37-d86a46d'
+          python3 - <<'PY'
+          import json, os, subprocess
+          def git(*args): return subprocess.check_output(['git',*args])
+          def files(ref):
+              return {p.decode():tuple(h.decode().split()) for row in git('ls-tree','-rz',ref).split(b'\0') if row for h,p in [row.split(b'\t',1)]}
+          def parent(ref):
+              parents=[s.split()[1].decode() for s in git('cat-file','-p',ref).split(b'\n\n',1)[0].splitlines() if s.startswith(b'parent ')]
+              assert len(parents)==1;return parents[0]
+          def blob(h): return ('100644','blob',h)
+          base='d86a46d8be4e3a908910029fc059c375b7dbdb90';head=os.environ['GITHUB_SHA'];flow='.github/workflows/public-result-window-c37.yml'
+          assert git('rev-parse','HEAD').decode().strip()==head and git('rev-parse',base+'^{tree}').decode().strip()=='58fde34ab55271bf16c825324babb798efea016d'
+          orig=files(base);here=files(head);assert len(orig)==1399
+          pins=json.loads(r'''{"web/package.json":"8c5f0f840f91eac285d5eb8f7c3662f410354b74","web/package-lock.json":"0f653ffe0b91994b6090f4a6482cf3ad01eeb583","web/tsconfig.json":"58ec6ef3518356c7c916c33bbbfa898165678940","web/vite.config.ts":"68184d069b95eb956a96c6e8190f7217fb64ebe9","web/index.html":"f7250b571e6928bef687b400ea14a53b17fcc566","web/src/main.tsx":"b5c8f173b2e66a0fc61c55bf05ff60bea3c8d57e","web/src/app/router.tsx":"992958afbc4a5a3760a763b5344739b3efa1708c","web/src/app/App.tsx":"5ce9e1a11643ec806b1a49caf494534b12feda87","web/src/app/Home.tsx":"2fb74382e08b8d437b3e9b8639b15be055feaedd","web/src/app/session.tsx":"28dd71b760178ef9951b17e53f5225a5ae9e8252","web/src/features/settings/GeneralSettings.tsx":"eef9c58b5d4deb9355154a1241993400038f779c","web/src/features/sql/ResultValue.tsx":"3f3f633773bf6f2fa583755fddc1d468636209d7","web/src/features/sql/model.ts":"d24cea4e37d9e3be7da6e3bff68bc5bdfd949e9a","web/src/features/sql/Console.test.tsx":"4f64ac225388a5c121c4fdd46d7d91423210e67a","web/src/features/sql/workspace.tsx":"4548d7b917a51f8c6eb471078b147c7b6233f478","web/src/features/sql/ResultValue.test.tsx":"872e2e4c25cb2052f38e3569bc09deddbd5d57c8","web/src/features/sql/ResultNumber.test.tsx":"7f5695cb8ed664430ce51f99282ee78d1d928df9","web/src/features/sql/model.test.ts":"7b3487cca5324af881a17e6b48d4e15292fa62d8","web/src/api/schema.d.ts":"0bf9be2f72c761899b26d5c49836de98472d9d89","web/src/api/openapi.json":"91329ac89842da9f8a62ad61c68d9f757afafa7b","web/scripts/arch-check.mjs":"af6d10662551785a785504d8b6de902035bdc898","web/scripts/check-startup-budget.mjs":"87aebf6f202243f939e77e7a07c98d6a46cdd37a","web/scripts/measure-startup-budget.mjs":"4e1cdd36ea91126c177e8f3a55b4164566243f62","web/scripts/measure-startup-budget.test.mjs":"fc67849e858164c76b0034eef5ed21873b5b7ff5","web/src/app/StartupRoutes.test.tsx":"51a18ec6ac14a2c151b815d5d74ab7406cdcb547","web/src/app/HomeRecentJobs.test.tsx":"75de4b9ba4a64553102010728d645aeaeb8001cb",".github/workflows/public-startup-budget-c35.yml":"d9b87c16fa90fbe639570a183fc45e16d232f25d","web/src/features/sql/Console.tsx":"4fbba3aca6e06dd39f188cdfb327db8c5d697a71","web/src/features/sql/QueryResultPanel.test.tsx":"7c74f6e4b84737e1bf71d00f8c889746a23bc827",".github/workflows/public-result-panel-c36.yml":"11da5ea9a42893a0bcc2fedc5c52e7df8fe9047d"}''')
+          assert all(orig[p]==blob(h) and here[p]==orig[p] for p,h in pins.items())
+          panel='web/src/features/sql/QueryResultPanel.tsx'; virtual='web/src/features/sql/VirtualResultRows.tsx'; test='web/src/features/sql/QueryResultWindow.test.tsx'
+          assert orig[panel]==blob('ce23c702c880ea3e8aa4a3c558ab99bc030e7b5d') and all(k not in orig for k in (virtual,test,flow))
+          assert here[flow][:2]==('100644','blob')
+          frozen=orig|{flow:here[flow],test:blob('dee826f0f952aa0e600e0ddb4617110a49ec5f68')}
+          product=frozen|{panel:blob('8255a9fe7cb20d8e52ee59bc015497b172c47a09'),virtual:blob('a24a5cedcb1d3a28c47eed392ac9091fa76c2eb4')}
+          p=parent(head)
+          if here==frozen:
+              assert p==base and len(here)==1401;phase='baseline'
+          else:
+              assert here==product and len(here)==1402 and files(p)==frozen and parent(p)==base;phase='windowed'
+          if phase=='windowed':
+              before=git('show',base+':'+panel).decode();after=git('show',head+':'+panel).decode()
+              for added in json.loads(r'''["import { VirtualResultRows } from './VirtualResultRows';\n","  if (result.rows.length > 200) return <>\n    <Alert type=\"info\" showIcon message={result.applied.summary} />\n    {result.truncated && <Alert type=\"warning\" showIcon message={result.truncated_by === 'bytes' ? `结果体积超限，仅显示前 ${result.row_count} 行。` : `结果超限，仅显示前 ${result.row_count} 行。`} />}\n    <Space wrap><Typography.Text>{result.truncated ? '仅显示' : '共'} {result.row_count} 行 · {result.elapsed_ms} ms</Typography.Text>\n      <Button size=\"small\" onClick={() => { void copyId(); }}>复制查询编号</Button></Space>\n    <Typography.Text type=\"secondary\" copyable={false}>查询编号：{result.query_id}</Typography.Text>\n    <VirtualResultRows result={result} timezone={timezone} onNotice={onNotice} />\n  </>;\n\n"]'''):
+                  assert after.count(added)==1;after=after.replace(added,'',1)
+              assert after==before, 'small results keep the exact original C36 renderer'
+          print('WINDOW_SOURCE',phase,'original',len(orig),'here',len(here),'entire source and sole parent chain verified')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out: print('phase='+phase,file=out)
+          PY
+      - name: Set up the original Node build series
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install only the repository locked web dependencies
+        id: install
+        shell: bash
+        working-directory: web
+        run: |
+          set -euo pipefail
+          test "$(node -p process.versions.node)" = '24.22.3'
+          own="$RUNNER_TEMP/df-c37-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >>"$GITHUB_ENV"
+          npm ci --no-audit --no-fund
+      - name: Typecheck and lint the real application, tests and build tooling
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          type_rc=0; lint_rc=0
+          npm run typecheck || type_rc=$?
+          npm run lint || lint_rc=$?
+          echo "STARTUP_STATIC type=$type_rc lint_arch=$lint_rc"
+          test "$type_rc" -eq 0 && test "$lint_rc" -eq 0
+      - name: Test first-load measurement and normal Home and Settings routing
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 210s npm test -- 'scripts/measure-startup-budget.test.mjs' 'src/app/StartupRoutes.test.tsx' 'src/app/HomeRecentJobs.test.tsx' --reporter=default --reporter=json --outputFile="$OWN/tests.json" || rc=$?
+          echo "STARTUP_VITEST_RC $rc"
+          test "$rc" -eq 0
+      - name: Attest every selected result without treating a skipped item as success
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const expected={"src/app/HomeRecentJobs.test.tsx":["shows the ten returned own jobs in server order without changing the existing home cards","shows an honest empty recent jobs card while keeping the task centre link"],"scripts/measure-startup-budget.test.mjs":["deduplicates shared static dependencies across entry and modulepreload roots","includes a modulepreload-only root and its transitive static imports","excludes a non-home dynamic route without pretending its source disappeared","honestly counts GeneralSettings when the original build includes it in the initial closure","charges an unproved dynamic edge instead of assuming that all dynamic imports are routes","charges a Home asynchronous child and its dependency despite a separate proved deferred route","recognizes only a direct non-home route lazy callback in the actual router expression","retains a second ordinary non-route use of the same dynamic target as unproved","does not prove route exclusions when a router dynamic import is not literal","traverses a normal shared dependency cycle exactly once","compresses each exact file separately at level six rather than concatenating assets","will not move a necessary Home module into an uncounted dynamic chunk","does not guess a positive length when the compiler did not provide it","requires the real GeneralSettings implementation rather than merely its re-export","fails closed for no HTML root","fails closed for missing manifest root","fails closed for missing static dependency","requires actual positive rendered evidence for src/main.tsx","requires actual positive rendered evidence for src/app/router.tsx","requires actual positive rendered evidence for src/app/App.tsx","requires actual positive rendered evidence for src/app/Home.tsx","keeps the SI hard budget and KiB comparison distinct at 349999 bytes","keeps the SI hard budget and KiB comparison distinct at 350000 bytes","keeps the SI hard budget and KiB comparison distinct at 350001 bytes","keeps the SI hard budget and KiB comparison distinct at 358400 bytes","keeps the SI hard budget and KiB comparison distinct at 358401 bytes"],"src/app/StartupRoutes.test.tsx":["keeps the actual initial Home present and requests its original data before opening Settings","keeps the original authorized direct Settings route and real read-only metadata","keeps the original Guard on an ordinary direct route without granting Settings"]},report=JSON.parse(fs.readFileSync(path.join(process.env.OWN,'tests.json'),'utf8'));
+          const seen=new Set(),counts={passed:0,failed:0,notRun:0};
+          for(const suite of report.testResults){
+            const name=path.relative(process.cwd(),suite.name);assert(Object.hasOwn(expected,name)&&!seen.has(name));seen.add(name);
+            const names=suite.assertionResults.map(a=>a.title).sort();
+            assert.deepEqual(names,[...expected[name]].sort());
+            for(const a of suite.assertionResults){const r=a.status==='passed'?'passed':a.status==='failed'?'failed':'notRun';counts[r]++;console.log('STARTUP_CASE',r,name,a.title);}
+          }
+          assert.equal(seen.size,Object.keys(expected).length);
+          console.log('STARTUP_CASES',JSON.stringify(counts));
+          assert(report.success);assert.deepEqual(counts,{passed:31,failed:0,notRun:0});
+          JS
+      - name: Test only the returned result display and current-page CSV
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        env:
+          PHASE: ${{ steps.source.outputs.phase }}
+        run: |
+          set -euo pipefail
+          suites=('src/features/sql/ResultValue.test.tsx' 'src/features/sql/ResultNumber.test.tsx')
+          suites+=('src/features/sql/QueryResultPanel.test.tsx')
+          show_rc=0; copy_rc=0
+          timeout 180s npm test -- "${suites[@]}" --reporter=default --reporter=json --outputFile="$OWN/display.json" || show_rc=$?
+          timeout 110s npm test -- 'src/features/sql/model.test.ts' -t 'copies only the current shown page and protects formula cells' --reporter=default --reporter=json --outputFile="$OWN/page-copy.json" || copy_rc=$?
+          echo "PANEL_TEST_RC display=$show_rc page_copy=$copy_rc"
+          test "$show_rc" -eq 0 && test "$copy_rc" -eq 0
+      - name: Attest every display result and the two explicitly unselected model tests
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        env:
+          PHASE: ${{ steps.source.outputs.phase }}
+        run: |
+          set -euo pipefail
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'), fs=require('node:fs'), path=require('node:path');
+          const expected={"src/features/sql/ResultValue.test.tsx":["displays returned zoned instants in business time and keeps dates and local timestamps unchanged","labels only real float wire sentinels and preserves ordinary and masked strings","keeps exact numeric strings and distinguishes the returned null from an empty string"],"src/features/sql/ResultNumber.test.tsx":["groups returned ordinary numbers without changing exact strings or copied CSV values"]}, fresh=["preserves the original 20, 20 and 3 returned rows through real pagination and back","copies the exact original CSV for each current page without adjacent rows","copies the supplied query identifier and retains its original notice","retains the original unavailable-clipboard notice for 复制当前页 CSV","retains the original unavailable-clipboard notice for 复制查询编号","keeps projected masking, null, empty, exact numbers and time display with unchanged CSV encoding","retains the original rows truncation notice and returned count","retains the original bytes truncation notice and returned count","keeps an empty returned result empty and copies only its existing column header","uses only the newly supplied projection and identifier after a controlled rerender","keeps the original result sections in separate ordered items of the real vertical Space"], model=["copies only the current shown page and protects formula cells","only exposes actual eligible export and same-ID one-time download","uses UUIDv4 and restores only known SQL text tabs"];
+          const phase=process.env.PHASE;assert(['baseline','windowed'].includes(phase));
+          expected['src/features/sql/QueryResultPanel.test.tsx']=fresh;
+          function report(name){return JSON.parse(fs.readFileSync(path.join(process.env.OWN,name),'utf8'));}
+          const display=report('display.json'),csv=report('page-copy.json');
+          const counts={passed:0,failed:0,notRun:0,unselected:0};const seen=new Set(),newCounts={passed:0,failed:0,notRun:0};
+          for(const suite of display.testResults){
+            const name=path.relative(process.cwd(),suite.name);assert(Object.hasOwn(expected,name)&&!seen.has(name));seen.add(name);
+            assert.deepEqual(suite.assertionResults.map(a=>a.title).sort(),[...expected[name]].sort());
+            for(const a of suite.assertionResults){const outcome=a.status==='passed'?'passed':a.status==='failed'?'failed':'notRun';counts[outcome]++;if(name.endsWith('/QueryResultPanel.test.tsx'))newCounts[outcome]++;console.log('PANEL_CASE',outcome,name,a.title);}
+          }
+          assert.equal(seen.size,Object.keys(expected).length);assert.equal(csv.testResults.length,1);
+          const c=csv.testResults[0];assert.equal(path.relative(process.cwd(),c.name),'src/features/sql/model.test.ts');
+          assert.deepEqual(c.assertionResults.map(a=>a.title).sort(),[...model].sort());
+          for(const a of c.assertionResults){
+            if(a.title===model[0]){const r=a.status==='passed'?'passed':a.status==='failed'?'failed':'notRun';counts[r]++;console.log('PANEL_CASE',r,'src/features/sql/model.test.ts',a.title);}
+            else{assert(['skipped','pending','disabled'].includes(a.status));counts.unselected++;console.log('PANEL_CASE','unselected','src/features/sql/model.test.ts',a.title);}
+          }
+          console.log('PANEL_CASES',JSON.stringify({phase,counts,inheritedC36Cases:newCounts,olderSelected:5,priorNotSelected:2}));
+          assert.equal(display.success,true);assert.equal(csv.success,true);
+          assert.deepEqual(counts,{passed:5+fresh.length,failed:0,notRun:0,unselected:2});
+          assert.deepEqual(newCounts,{passed:fresh.length,failed:0,notRun:0});
+          JS
+      - name: Exercise the real display renderer with only synthetic returned rows
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 240s npm test -- 'src/features/sql/QueryResultWindow.test.tsx' --reporter=default --reporter=json --outputFile="$OWN/window.json" >"$OWN/window.log" 2>&1 || rc=$?
+          cat "$OWN/window.log"
+          echo "WINDOW_TEST_RC $rc"
+          exit "$rc"
+      - name: Attest each large-result case and its observed outcomes
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        env:
+          PHASE: ${{ steps.source.outputs.phase }}
+        run: |
+          set -euo pipefail
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const expected=["scrolls 10000 already-returned rows from first through middle and last and back with bounded real DOM","keeps exactly 200 returned rows on the original 20-row local pages","uses continuous scrolling at 201 rows rather than another local page","keeps a named focusable native table with absolute accessible row positions after scrolling","copies only uniform rows intersecting the real viewport, including partial but not buffered rows","preserves a long multiline value taller than the viewport without truncating it or copying neighbors","remeasures a resized viewport and copies only its newly intersecting returned rows","remeasures natural multiline wrapping after a width change without truncating returned text","invalidates an offscreen narrow-row height before using the new wide-layout scroll position","does not infer complete coverage when one actually intersecting row has no measured rectangle","removes the large scroll window when a newly returned small projection replaces it","preserves only the returned displayed columns, masked text and original CSV/value formatting","uses the actual client viewport rather than counting the scrollport border as visible data","retains an explicit clipboard-unavailable notice for the measured visible rows","keeps the original supplied query identifier and its copy notice for large returned results","uses independently calculated nonuniform geometry: touching first bottom excluded","uses independently calculated nonuniform geometry: both exact boundaries excluded","uses independently calculated nonuniform geometry: a partial following row included","does not write copied data while current height geometry is unavailable","does not write copied data while current width geometry is unavailable","does not write copied data while current rows geometry is unavailable","does not write copied data while current body geometry is unavailable","never copies previous returned rows after a different query identifier replaces the projection","never copies previous returned rows after new returned rows with the same identifier replaces the projection","preserves the original rows notice and returned count for the large window","preserves the original bytes notice and returned count for the large window"];
+          const work=process.env.OWN,phase=process.env.PHASE;
+          const report=JSON.parse(fs.readFileSync(path.join(work,'window.json'),'utf8'));
+          assert.equal(report.testResults.length,1);const suite=report.testResults[0];
+          assert.equal(path.relative(process.cwd(),suite.name),'src/features/sql/QueryResultWindow.test.tsx');
+          assert.deepEqual(suite.assertionResults.map(x=>x.title).sort(),[...expected].sort());
+          const counts={passed:0,failed:0,notRun:0};
+          for(const a of suite.assertionResults){const status=a.status==='passed'?'passed':a.status==='failed'?'failed':'notRun';counts[status]++;console.log('WINDOW_CASE',status,a.title);}
+          console.log('WINDOW_CASES',JSON.stringify({phase,counts}));
+          const traversal=suite.assertionResults.find(a=>a.title==="scrolls 10000 already-returned rows from first through middle and last and back with bounded real DOM");assert(traversal,'10,000-row traversal must be collected');
+          const log=fs.readFileSync(path.join(work,'window.log'),'utf8').replace(/\x1b\[[0-9;]*m/g,'');
+          const evidence=log.split(/\r?\n/).map(s=>s.trim()).filter(s=>s.startsWith('C37_RESULT_WINDOW '));
+          if(traversal.status==='passed'){
+            assert.equal(evidence.length,1);const measured=JSON.parse(evidence[0].slice('C37_RESULT_WINDOW '.length));
+            assert.deepEqual(Object.keys(measured).sort(),['stations','total']);assert.equal(measured.total,10000);
+            assert.equal(measured.stations.length,5);
+            for(const [index,station] of measured.stations.entries()){
+              assert.deepEqual(Object.keys(station).sort(),['domRows','firstVisible','lastVisible','mountedFirst','mountedLast','mountedRows','station']);
+              assert(Object.values(station).every(Number.isSafeInteger));assert.equal(station.station,index);
+              assert(1<=station.mountedFirst && station.mountedFirst<=station.firstVisible && station.firstVisible<=station.lastVisible && station.lastVisible<=station.mountedLast && station.mountedLast<=10000);
+              assert(station.mountedRows>0 && station.domRows>=station.mountedRows+1 && station.domRows<=200);
+            }
+            const [top,middle,end,again,back]=measured.stations;
+            assert.equal(top.firstVisible,1);assert(middle.firstVisible>200&&middle.lastVisible<9800);
+            assert.equal(end.lastVisible,10000);assert(again.firstVisible>200&&again.lastVisible<9800);assert.equal(back.firstVisible,1);
+            console.log('WINDOW_TRAVERSAL_VERIFIED',JSON.stringify(measured));
+          }else{assert.equal(evidence.length,0,'no completed traversal claim for a failed or unexecuted case');}
+
+          assert.equal(report.success,true);assert.deepEqual(counts,{passed:expected.length,failed:0,notRun:0});
+          JS
+      - name: Run the unchanged standard npm production build command
+        id: normal
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 210s npm run build >"$OWN/normal.log" 2>&1 || rc=$?
+          cat "$OWN/normal.log"
+          echo "STARTUP_STANDARD_BUILD_RC $rc"
+          exit "$rc"
+      - name: Independently compare normal assets byte-for-byte and measure the exact initial graph
+        id: observed
+        if: always() && !cancelled() && steps.install.outcome == 'success' && steps.normal.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 240s node scripts/measure-startup-budget.mjs >"$OWN/observation.log" 2>&1 || rc=$?
+          cat "$OWN/observation.log"
+          echo "STARTUP_OBSERVER_RC $rc"
+          exit "$rc"
+      - name: Compare the separately measured first-load asset URLs, bytes and hard limit
+        if: always() && !cancelled() && steps.install.outcome == 'success' && steps.normal.outcome == 'success'
+        working-directory: web
+        env:
+          STAGE: ${{ steps.source.outputs.phase }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const stage=process.env.STAGE,owned=process.env.OWN;
+          function records(file,prefix){return fs.readFileSync(path.join(owned,file),'utf8').split(/\r?\n/).map(line=>line.replace(/\x1b\[[0-9;]*m/g,'')).filter(line=>line.startsWith(prefix+' ')).map(line=>JSON.parse(line.slice(prefix.length+1)));}
+          const standard=records('normal.log','DF_STARTUP_BUDGET'), observations=records('observation.log','DF_STARTUP_OBSERVATION');
+          assert.equal(observations.length,1,'complete independent observation required');const independent=observations[0];
+          assert.equal(independent.stage,'production-output-compared-with-diagnostic-output');
+          assert.equal(independent.equivalentOutputs.exact,true);assert(independent.equivalentOutputs.allArtifactCount>=independent.equivalentOutputs.htmlJsCssCount&&independent.equivalentOutputs.htmlJsCssCount>=2);
+          const required=['src/main.tsx','src/app/router.tsx','src/app/App.tsx','src/app/Home.tsx'],settings='src/features/settings/GeneralSettings.tsx';
+          function shape(report,independentMeter){
+            assert.equal(report.base,'/app/');assert.equal(report.gzipLevel,6);assert.equal(report.limitBytes,350000);assert.equal(report.kiBLimitBytes,358400);
+            assert(Array.isArray(report.assets)&&report.assets.length>0);
+            const byUrl=report.assets.map(a=>{const file=independentMeter?a.file:a.fileName;assert.equal(a.url,'/app/'+file);assert(Number.isSafeInteger(a.rawBytes)&&a.rawBytes>0&&Number.isSafeInteger(a.gzipBytes)&&a.gzipBytes>0);return [a.url,a.rawBytes,a.gzipBytes];}).sort(([a],[b])=>a<b?-1:a>b?1:0);
+            const urls=new Set(byUrl.map(a=>a[0]));assert.equal(urls.size,byUrl.length);
+            assert.equal(report.totalRawBytes,byUrl.reduce((s,a)=>s+a[1],0));assert.equal(report.totalGzipBytes,byUrl.reduce((s,a)=>s+a[2],0));
+            assert.equal(report.withinDecimalBudget,report.totalGzipBytes<=350000);assert.equal(report.withinKiBBudget,report.totalGzipBytes<=358400);
+            const actual={};for(const id of required){const paths=report.moduleFiles[id];assert(Array.isArray(paths));actual[id]=paths.map(p=>independentMeter?'/app/'+p:p).filter(p=>urls.has(p)).sort();assert(actual[id].length>0);}
+            const settingsFiles=(independentMeter?report.moduleFiles[settings].map(p=>'/app/'+p):report.settingsFiles).slice().sort();assert(settingsFiles.length>0);
+            assert.equal(report.settingsInStartup,settingsFiles.some(p=>urls.has(p)));
+            return {assets:byUrl,raw:report.totalRawBytes,gzip:report.totalGzipBytes,fitSI:report.withinDecimalBudget,fitKiB:report.withinKiBBudget,owners:actual,settingsFiles,settingsInStartup:report.settingsInStartup,deferred:(independentMeter?report.deferredRouteFiles.map(p=>'/app/'+p):report.excludedRouteFiles).slice().sort()};
+          }
+          const a=shape(independent,true);
+          assert(['baseline','windowed'].includes(stage));assert.equal(standard.length,1);assert.deepEqual(shape(standard[0],false),a);assert.equal(a.settingsInStartup,false);
+          console.log('STARTUP_OBSERVERS_MATCH',JSON.stringify({stage,independent:true,defaultBuildGuard:standard.length===1,assets:a.assets,raw:a.raw,gzip:a.gzip,limit:350000,withinSI:a.fitSI,kiBLimit:358400,withinKiB:a.fitKiB,settingsInStartup:a.settingsInStartup,requiredModules:required.length,deferredRoutes:a.deferred.length,identicalArtifacts:independent.equivalentOutputs.allArtifactCount,identicalHtmlJsCss:independent.equivalentOutputs.htmlJsCssCount}));
+          assert(a.fitSI,'both display stages must meet the unchanged hard byte budget');
+          JS
+      - name: Verify unchanged originals and remove only owned temporary outputs
+        if: always() && !cancelled() && steps.source.outcome == 'success' && env.OWN != ''
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code -- .
+          test "$OWN" = "$RUNNER_TEMP/df-c37-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test -d "$OWN" && test ! -L "$OWN"; rm -r -- "$OWN"; test ! -e "$OWN"
+          echo 'STARTUP_CLEAN true'
