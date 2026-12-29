@@ -198,14 +198,23 @@ def csv_rows(path: Path, info: FileInfo, *, delimiter: str = "auto") -> Iterator
         raise FileFailure("file_parse_failed", "csv_options")
     try:
         with path.open("r", encoding=info.encoding, errors="strict", newline="") as stream:
-            if delimiter == "auto":
-                sample = stream.read(65536)
-                stream.seek(0)
-                try:
-                    delimiter = csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
-                except csv.Error:
+            sample = stream.read(65536)
+            stream.seek(0)
+            # Sniff quotes even with an explicit separator; keep the reader's
+            # existing defaults except for a detected ordinary single quote.
+            quotechar = '"'
+            delimiters = ",;\t|" if delimiter == "auto" else delimiter
+            try:
+                dialect = csv.Sniffer().sniff(sample, delimiters=delimiters)
+            except csv.Error:
+                if delimiter == "auto":
                     delimiter = ","
-            reader = csv.reader(stream, delimiter=delimiter, strict=True)
+            else:
+                if delimiter == "auto":
+                    delimiter = dialect.delimiter
+                if dialect.quotechar == "'":
+                    quotechar = "'"
+            reader = csv.reader(stream, delimiter=delimiter, quotechar=quotechar, strict=True)
             for i, row in enumerate(reader):
                 if i > MAX_ROWS or len(row) > MAX_COLUMNS:
                     raise FileFailure("file_limits_exceeded", "csv_rows_or_columns")
