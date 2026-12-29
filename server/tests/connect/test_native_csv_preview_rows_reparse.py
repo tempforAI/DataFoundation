@@ -34,7 +34,7 @@ def _identity(path: Path) -> tuple[int, int, int, int, int]:
 @pytest.mark.req("06:C-30")
 def test_native_csv_preview_reparse_skip_rows_and_header(tmp_path: Path) -> None:
     tenant, version = UUID(int=1301), UUID(int=1302)
-    data = "导出说明\ncode;qty\nA;7\nB;9\n".encode("utf-8")
+    data = "导出说明\ncode;qty\nA;7\nB;9\n".encode()
     assert duckdb.__version__ == "2.0.1"
     assert 0 < len(data) <= 256
     digest = hashlib.sha256(data).hexdigest()

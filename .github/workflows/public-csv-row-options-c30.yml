@@ -33,7 +33,7 @@ jobs:
               return values
           base="26694dadf66bee6fc3550f9341f6717fe80c58c0"; tree="639ac3d64218b89839890826790c38bf31831008"; head=os.environ["GITHUB_SHA"]; flow=".github/workflows/public-csv-row-options-c30.yml"
           products={"web/src/features/sources/csvReparse.ts":["a9e75e7607ea0a01514bfaab29357beb59424338",3207],"web/src/features/sources/CsvReparseDialog.tsx":["21036f4e4c7b6587e7a726cb90762b307f3eee20",3652]}; versions=[products,*[{"web/src/features/sources/csvReparse.ts":["e13a30513fb3530e025b3f9389e75cd948502870",3931],"web/src/features/sources/CsvReparseDialog.tsx":["6c48faed245032bd7c8e6ca15a28fea21e50b7cd",5006]}]]
-          tests={"server/tests/connect/test_native_csv_preview_rows_reparse.py":["3ba2eed78f4335e87dce336c76b11011207f64b0",5050],"web/src/features/sources/FileVersion.csvRows.test.tsx":["1a99adc7d06f44b27edb6555befd41b1ba85ca0a",34150]}; allowed_tests={"server/tests/connect/test_native_csv_preview_rows_reparse.py":[["3ba2eed78f4335e87dce336c76b11011207f64b0",5050]],"web/src/features/sources/FileVersion.csvRows.test.tsx":[["1a99adc7d06f44b27edb6555befd41b1ba85ca0a",34150]]}
+          tests={"server/tests/connect/test_native_csv_preview_rows_reparse.py":["5814b79eaf3a0bb03e02fad550b80c1a1ae37ab6",5043],"web/src/features/sources/FileVersion.csvRows.test.tsx":["1a99adc7d06f44b27edb6555befd41b1ba85ca0a",34150]}; allowed_tests={"server/tests/connect/test_native_csv_preview_rows_reparse.py":[["3ba2eed78f4335e87dce336c76b11011207f64b0",5050],["5814b79eaf3a0bb03e02fad550b80c1a1ae37ab6",5043]],"web/src/features/sources/FileVersion.csvRows.test.tsx":[["1a99adc7d06f44b27edb6555befd41b1ba85ca0a",34150]]}
           assert git("rev-parse","HEAD").decode().strip()==head and git("rev-parse",base+"^{tree}").decode().strip()==tree
           original=entries(base); assert len(original)==1377 and set(products)=={"web/src/features/sources/csvReparse.ts","web/src/features/sources/CsvReparseDialog.tsx"}
           assert all(original[p]==("100644",*v) for p,v in products.items())
@@ -53,6 +53,17 @@ jobs:
                   prior=entries(parent); assert all(now[p]==prior[p] for p in adds)
               assert all(list(now[p][1:]) in allowed_tests[p] for p in tests)
           live=entries(head); assert all(list(live[p][1:])==v for p,v in tests.items())
+          v1=git("cat-file","blob","3ba2eed78f4335e87dce336c76b11011207f64b0")
+          v2=git("cat-file","blob","5814b79eaf3a0bb03e02fad550b80c1a1ae37ab6")
+          assert v1.count(b'.encode("utf-8")')==1 and v2==v1.replace(b'.encode("utf-8")',b'.encode()')
+          import ast
+          def literal(expr):
+              calls=[n for n in ast.walk(ast.parse(expr.decode())) if isinstance(n,ast.Call) and isinstance(n.func,ast.Attribute) and n.func.attr=="encode" and isinstance(n.func.value,ast.Constant)]
+              assert len(calls)==1; return calls[0]
+          before,after=literal(v1),literal(v2)
+          assert len(before.args)==1 and before.args[0].value=="utf-8" and not before.keywords and not after.args and not after.keywords
+          assert before.func.value.value.encode("utf-8")==after.func.value.value.encode() and len(after.func.value.value.encode())<=256
+          print("Confirmed that only the ordinary CSV test's default UTF-8 encoding spelling changed; its owned fixture bytes are identical.")
           print("Confirmed C29 source entries:",len(original),"; candidate:",len(live),"; editor mode:","original" if all(live[p]==original[p] for p in products) else "reviewed row settings")
           print("Original server, parsing, submission, file view, identity and dependency locks are unchanged.")
           PY
