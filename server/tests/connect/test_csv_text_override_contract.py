@@ -122,9 +122,7 @@ def _queue(tx: LandTx) -> list[dict[str, Any]]:
 
 def _writes(tx: LandTx) -> list[str]:
     return [
-        sql
-        for sql, _ in tx.calls
-        if "INSERT INTO" in sql or sql.lstrip().startswith("UPDATE ")
+        sql for sql, _ in tx.calls if "INSERT INTO" in sql or sql.lstrip().startswith("UPDATE ")
     ]
 
 
@@ -306,7 +304,16 @@ async def test_unsupported_override_contract_is_422_without_enqueue(
         (True, PREVIEW.urn),
         (True, "{" + str(PREVIEW) + "}"),
     ),
-    ids=("missing", "null", "not-uuid", "list", "number", "compact-uuid", "urn-uuid", "braced-uuid"),
+    ids=(
+        "missing",
+        "null",
+        "not-uuid",
+        "list",
+        "number",
+        "compact-uuid",
+        "urn-uuid",
+        "braced-uuid",
+    ),
 )
 @pytest.mark.req("06:C-30")
 @pytest.mark.asyncio
@@ -427,9 +434,7 @@ async def test_two_normal_sessions_same_columns_cannot_confirm_an_old_generation
         assert refreshed.json()["sheets"] == original_sheets
         tx.calls.clear()
         tx.job = JOB
-        accepted = await client.post(
-            PATH, headers=HEADERS, json=_corrected(preview=NEXT_PREVIEW)
-        )
+        accepted = await client.post(PATH, headers=HEADERS, json=_corrected(preview=NEXT_PREVIEW))
         assert accepted.status_code == 202 and len(_queue(tx)) == 1
 
 

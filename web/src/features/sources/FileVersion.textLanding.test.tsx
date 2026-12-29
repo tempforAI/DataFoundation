@@ -509,7 +509,7 @@ it.each([
 const unusableMetadata: [string, () => FileResponse][] = [
   ['missing preview job', () => ({ ...file(), job_id: null })],
   ['invalid preview job UUID', () => ({ ...file(), job_id: 'synthetic-parse' })],
-  ['XLSX', () => ({ ...file(), format: 'xlsx', encoding: null, file_name: 'text-land.xlsx',
+  ['XLSX', () => ({ ...file(), format: 'xlsx', encoding: '', file_name: 'text-land.xlsx',
     options: { encoding: null, delimiter: 'auto', header: true, skip_rows: 0, format_hint: 'xlsx', sheets: ['CSV'] } })],
   ['unparsed sheet', () => ({ ...file(), sheets: [{ name: 'CSV', selected: false, hidden: false }] })],
   ['hidden sheet', () => ({ ...file(), sheets: [{ ...file().sheets[0], hidden: true }] })],

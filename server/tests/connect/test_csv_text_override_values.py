@@ -34,12 +34,7 @@ from tests.connect.test_file_task_unit import (
 )
 
 _OPTIONS = UploadOptions(encoding="utf-8", delimiter=",")
-_DATES = (
-    "day,amount,note\n"
-    "2026/01/02,1.250,first\n"
-    "2026年1月3日,-0.005,second\n"
-    ",1234,\n"
-).encode()
+_DATES = ("day,amount,note\n2026/01/02,1.250,first\n2026年1月3日,-0.005,second\n,1234,\n").encode()
 
 
 def _identity(path: Path) -> tuple[int, int, int, int, int]:

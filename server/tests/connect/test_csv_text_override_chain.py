@@ -157,8 +157,7 @@ async def test_real_preview_page_queue_payload_reaches_first_worker_snapshot(
     connection = open_locked_snapshot(SnapshotSpec(root, root / "extensions", TENANT))
     try:
         rows = connection.execute(
-            "SELECT day,amount,typeof(day),typeof(amount) "
-            "FROM read_parquet(?) ORDER BY amount",
+            "SELECT day,amount,typeof(day),typeof(amount) FROM read_parquet(?) ORDER BY amount",
             [str(destination)],
         ).fetchall()
     finally:
