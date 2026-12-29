@@ -34,7 +34,7 @@ jobs:
           assert git('rev-parse','HEAD').decode().strip()==head and git('rev-parse',base+'^{tree}').decode().strip()=='23940b17f753cb8f083805acc969b762a123f468'
           orig=tree(base);here=tree(head)
           assert len(orig)==1409 and flow not in orig and test not in orig
-          assert here[flow][:2]==('100644','blob') and here[test]==('100644','blob','bb7151355671e871fc63064c918ad4eccacc7cf0')
+          assert here[flow][:2]==('100644','blob') and here[test]==('100644','blob','bd4c8248553c375e61661e6fc99d944fd926091c')
           original_paths=json.loads(r'''{"web/src/features/sources/SourceMutations.tsx":"3cd16d088bc00503a5f36b02c51e6f8a8e075a98"}''')
           for p,h in original_paths.items():
               assert (p not in orig) if h is None else (orig[p]==('100644','blob',h))
@@ -45,16 +45,24 @@ jobs:
           assert parent(first)==base and git('rev-parse',first+'^{tree}').decode().strip()=='944b1577fb845a7c3a56e96b15c0918d88444463'
           assert tree(first)==orig|{flow:('100644','blob','594de8145abb4e337ec9a805afcb246e750c63eb'),test:('100644','blob','cb2c58d2ca28d4f6e8a51efeca07acba16252bcb')}
           fixups=json.loads(r'''[["import { ApiError } from '../../api/client';","import { ApiError } from '../../api/client';\nimport type * as ClientModule from '../../api/client';"],["await importOriginal<typeof import('../../api/client')>()","await importOriginal<typeof ClientModule>()"],["{ name: '确认停用' }","{ name: /^(?:loading )?确认停用$/ }"]]''')
+          second='89b4538d39a82db20d68d5441ce4e69da80ef31b'
+          assert parent(second)==first and git('rev-parse',second+'^{tree}').decode().strip()=='97300093224fe4db426eda81cc0e628487ac76ba'
+          assert tree(second)==orig|{flow:('100644','blob','3052de4f2db3b864a515f2b8f925b42cff1d139a'),test:('100644','blob','bb7151355671e871fc63064c918ad4eccacc7cf0')}
+          motion_fixups=json.loads(r'''[["import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';","import { ConfigProvider } from 'antd';\nimport { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';"],["function show() {","function show(options: { reducedMotion?: true } = {}) {"],["  render(<SourceMutations source={source} onChanged={onChanged} onDeleted={onDeleted} />);","  const panel = <SourceMutations source={source} onChanged={onChanged} onDeleted={onDeleted} />;\n  render(options.reducedMotion ? <ConfigProvider theme={{ token: { motion: false } }}>{panel}</ConfigProvider> : panel);"],["  it('returns before confirmation without submitting', async () => {\n    mocks.request.mockResolvedValueOnce(emptyA);\n    const callbacks = show();","  it('returns before confirmation without submitting', async () => {\n    mocks.request.mockResolvedValueOnce(emptyA);\n    const callbacks = show({ reducedMotion: true });"],["  it('checks afresh only when a changed dialog is reopened', async () => {\n    mocks.request\n      .mockResolvedValueOnce(emptyA)\n      .mockRejectedValueOnce(conflict(blockedB))\n      .mockResolvedValueOnce(emptyAfterRecheck);\n    const callbacks = show();","  it('checks afresh only when a changed dialog is reopened', async () => {\n    mocks.request\n      .mockResolvedValueOnce(emptyA)\n      .mockRejectedValueOnce(conflict(blockedB))\n      .mockResolvedValueOnce(emptyAfterRecheck);\n    const callbacks = show({ reducedMotion: true });"]]''')
           restored=git('show',head+':'+test).decode()
+          for before,after in reversed(motion_fixups):
+              assert restored.count(after)==1
+              restored=restored.replace(after,before)
+          assert restored.encode()==git('show',second+':'+test)
           for before,after in reversed(fixups):
               assert restored.count(after)==1
               restored=restored.replace(after,before)
           assert restored.encode()==git('show',first+':'+test)
           baseline=orig|{flow:here[flow],test:here[test]};p=parent(head)
           if here==baseline:
-              assert p==first;phase='baseline'
+              assert p==second;phase='baseline'
           else:
-              assert here==baseline|{f:('100644','blob',h) for f,h in product.items()} and tree(p)==baseline and parent(p)==first
+              assert here==baseline|{f:('100644','blob',h) for f,h in product.items()} and tree(p)==baseline and parent(p)==second
               phase='impact'
           watched=[flow,test]+[f for f in product if f in here]
           assert all(git('hash-object','--',f).decode().strip()==here[f][2] for f in watched)

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { ConfigProvider } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/client';
 import type * as ClientModule from '../../api/client';
@@ -65,10 +66,11 @@ function conflict(details: unknown): ApiError {
   return new ApiError({ status: 409, code: 'impact_changed', message: '合成清单版本已变化', details });
 }
 
-function show() {
+function show(options: { reducedMotion?: true } = {}) {
   const onChanged = vi.fn();
   const onDeleted = vi.fn();
-  render(<SourceMutations source={source} onChanged={onChanged} onDeleted={onDeleted} />);
+  const panel = <SourceMutations source={source} onChanged={onChanged} onDeleted={onDeleted} />;
+  render(options.reducedMotion ? <ConfigProvider theme={{ token: { motion: false } }}>{panel}</ConfigProvider> : panel);
   return { onChanged, onDeleted };
 }
 
@@ -249,7 +251,7 @@ describe('source disable impact confirmation', () => {
 
   it('returns before confirmation without submitting', async () => {
     mocks.request.mockResolvedValueOnce(emptyA);
-    const callbacks = show();
+    const callbacks = show({ reducedMotion: true });
     await inspect();
     await back();
     expect(callbacks.onChanged).not.toHaveBeenCalled();
@@ -262,7 +264,7 @@ describe('source disable impact confirmation', () => {
       .mockResolvedValueOnce(emptyA)
       .mockRejectedValueOnce(conflict(blockedB))
       .mockResolvedValueOnce(emptyAfterRecheck);
-    const callbacks = show();
+    const callbacks = show({ reducedMotion: true });
     const current = await inspect();
     fireEvent.click(confirmButton(current));
     await within(current).findByText(changedMessage);
