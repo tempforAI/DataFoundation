@@ -8,6 +8,8 @@ import { useSession } from '../../app/session';
 import { Loading, RequestError } from '../../shared/RequestState';
 import { useRequest } from '../../shared/useRequest';
 import { CsvReparseDialog } from './CsvReparseDialog';
+import { CsvTextLanding, readTextLandingColumns } from './CsvTextLanding';
+import type { TextLandingColumn } from './CsvTextLanding';
 import { csvReparseChanged, readCsvReparseOptions } from './csvReparse';
 import type { CsvReparseOptions } from './csvReparse';
 import { XlsxReparseDialog } from './XlsxReparseDialog';
@@ -19,6 +21,7 @@ import type { Source } from './types';
 type FileVersionResult = components['schemas']['FileVersionResponse'];
 type Choice = components['schemas']['SheetChoice'];
 type Receipt = { id: string | null; sourceId: string; previous: FileVersionResult; uncertain: boolean };
+type TextLandingDraft = { file: FileVersionResult; generation: number; jobId: string; column: TextLandingColumn };
 type ReparseReceipt = { id: string | null; sourceId: string; previous: FileVersionResult; uncertain: boolean; notReady?: boolean } & (
   { format: 'csv'; options: CsvReparseOptions } |
   { format: 'xlsx'; options: XlsxReparseOptions; selection: XlsxReparse }
@@ -72,6 +75,9 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
   useLayoutEffect(() => { activeSource.current = sourceId; }, [sourceId]);
   const [choices, setChoices] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<Choice[] | null>(null);
+  const [textDraft, setTextDraft] = useState<TextLandingDraft | null>(null);
+  const [readGeneration, setReadGeneration] = useState(0);
+  const [textRefused, setTextRefused] = useState(false);
   const [waiting, setWaiting] = useState<{ previous: FileVersionResult | null } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -84,6 +90,9 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
   const retryFile = result.retry;
   const retry = useCallback(() => {
     setPreview(null);
+    // Retain a chosen correction as stale; a refresh must not silently submit inferred types.
+    setReadGeneration((value) => value + 1);
+    setTextRefused(false);
     setEditing(null);
     // A retry keeps useRequest's old data. Freeze that response until a new response arrives.
     setWaiting({ previous: response });
@@ -104,7 +113,7 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
   const canWrite = hasIdentity && manages && supported && me.deployment.tier === 1
     && me.deployment.worker === true && !busy && receipt === null && !refreshing
     && !result.busy && result.error === null && !source.busy && source.error === null
-    && editing === null && reparse === null;
+    && editing === null && reparse === null && !textRefused;
   const storedOptions = file ? readCsvReparseOptions(file.options) : null;
   const reparseBase = Boolean(file && hasIdentity && manages && source.data?.type === 'file'
     && ['draft', 'enabled'].includes(source.data.lifecycle) && file.format === 'csv'
@@ -113,7 +122,7 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
     && me.deployment.tier === 1 && me.deployment.worker === true
     && !busy && receipt === null && reparse === null && !refreshing
     && !result.busy && result.error === null && !source.busy && source.error === null
-    && storedOptions !== null);
+    && storedOptions !== null && !textRefused);
   const xlsxSelection = file?.format === 'xlsx' ? readXlsxReparse(file.options, file.sheets) : null;
   const xlsxReparseBase = Boolean(file && hasIdentity && manages && source.data?.type === 'file'
     && ['draft', 'enabled'].includes(source.data.lifecycle) && file.format === 'xlsx'
@@ -122,7 +131,7 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
     && me.deployment.tier === 1 && me.deployment.worker === true
     && !busy && receipt === null && reparse === null && !refreshing
     && !result.busy && result.error === null && !source.busy && source.error === null
-    && xlsxSelection !== null);
+    && xlsxSelection !== null && !textRefused);
   const editingCurrent = editing !== null && editing === file && reparseBase && Object.keys(choices).length === 0;
   const xlsxEditingCurrent = editing !== null && editing === file && xlsxReparseBase
     && Object.keys(choices).length === 0;
@@ -174,15 +183,40 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
     && !busy && !refreshing && !result.busy && result.error === null && error === null
     && !source.busy && source.error === null && editing === null && reparse === null && receipt === null
     ? csvSheet.truncated_cells : null;
-  const plan = file ? landingPlan(file, choices) : { sheets: [], error: null };
+  const textColumns = file ? readTextLandingColumns(file) : null;
+  const textBase = file !== null && textColumns !== null
+    && typeof file.job_id === 'string' && UUID.test(file.job_id)
+    && typeof me.tenant?.id === 'string' && UUID.test(me.tenant.id)
+    && typeof me.user?.id === 'string' && UUID.test(me.user.id);
+  const textCurrent = textDraft !== null && textBase && file === textDraft.file
+    && readGeneration === textDraft.generation && file.job_id === textDraft.jobId
+    && textColumns?.some((column) => column.name === textDraft.column.name
+      && column.logicalType === textDraft.column.logicalType) === true;
+  const basicPlan = file ? landingPlan(file, choices) : { sheets: [], error: null };
+  const plan = textDraft === null || basicPlan.error !== null ? basicPlan
+    : textCurrent && basicPlan.sheets.length === 1 && basicPlan.sheets[0]?.name === 'CSV'
+      ? { sheets: [{ ...basicPlan.sheets[0], column_overrides: { [textDraft.column.name]: { type: 'string' } } }], error: null }
+      : { sheets: [], error: '请重新核对文本校正选择后再预览落地。' };
   const previewCurrent = preview !== null && canWrite && plan.error === null
     && JSON.stringify(preview) === JSON.stringify(plan.sheets);
   function change(next: Record<string, string>): void {
     setPreview(null);
     setChoices(next);
+    // Unselecting the sheet or explicitly clearing the landing draft also clears its correction.
+    if (!Object.hasOwn(next, 'CSV')) setTextDraft(null);
+  }
+  function changeText(name: string | null): void {
+    if (!canWrite) return;
+    if (name === null) { setPreview(null); setTextDraft(null); return; }
+    const column = textColumns?.find((item) => item.name === name);
+    if (!textBase || !file || typeof file.job_id !== 'string' || !column || !Object.hasOwn(choices, 'CSV')) return;
+    setPreview(null);
+    setTextDraft({ file, generation: readGeneration, jobId: file.job_id, column });
   }
   async function confirm(): Promise<void> {
     if (!previewCurrent || !file || !sourceId || plan.sheets.length === 0 || submitting.current) return;
+    const textJobId = textDraft !== null && textCurrent ? textDraft.jobId : null;
+    if (textDraft !== null && textJobId === null) return;
     submitting.current = true;
     setPreview(null);
     setBusy(true);
@@ -193,7 +227,8 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
     try {
       job = await request<{ job_id?: unknown } | null>('POST',
         '/file-versions/' + encodeURIComponent(id) + '/land',
-        { body: { sheets: plan.sheets, write_mode: 'replace' } });
+        { body: textJobId === null ? { sheets: plan.sheets, write_mode: 'replace' }
+          : { sheets: plan.sheets, write_mode: 'replace', expected_preview_job_id: textJobId } });
     } catch (err) {
       if (alive.current) {
         if (activeSource.current?.toLowerCase() === sourceId.toLowerCase()
@@ -201,6 +236,13 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
           rememberSubmittedSource(null);
           setReceipt(null);
           setError(err);
+        } else if (activeSource.current?.toLowerCase() === sourceId.toLowerCase() && textJobId !== null
+          && err instanceof ApiError && err.status === 409 && err.code === 'file_version_not_ready'
+          && typeof err.details === 'object' && err.details !== null && !Array.isArray(err.details)
+          && Object.hasOwn(err.details, 'limit') && (err.details as Record<string, unknown>).limit === 'preview_changed') {
+          rememberSubmittedSource(null);
+          setReceipt(null);
+          setTextRefused(true);
         } else {
           setReceipt({ id: null, sourceId, previous: file, uncertain: true });
         }
@@ -293,6 +335,8 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
       action={<Button onClick={retry}>刷新</Button>} />}
     {result.error !== null && <RequestError error={result.error} retry={retry} />}
     {error !== null && <RequestError error={error} />}
+    {textRefused && <Alert type="warning" message="本次文本校正未受理：预览已变化。请刷新后重新选择列。"
+      action={<Button disabled={busy} onClick={retry}>刷新后重新选择文本列</Button>} />}
     {landingConflict && <Alert type="warning" message="返回的文件版本或来源与本次落地提交不一致。请刷新核对，请勿重复提交。"
       action={<Button disabled={busy} onClick={retry}>刷新</Button>}
       description={<Link to="/tasks">在任务中心核对</Link>} />}
@@ -355,6 +399,11 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
           </Space>}
         </Space></List.Item>;
       }} /></Card>}
+      {manages && file.status === 'ready' && receipt === null && reparse === null
+        && (textDraft !== null || (textBase && textColumns !== null && textColumns.length > 0 && Object.hasOwn(choices, 'CSV')))
+        && <Card title="首次落地文本校正"><CsvTextLanding columns={textBase ? textColumns : null}
+          selected={textDraft?.column.name ?? null} stale={textDraft !== null && !textCurrent}
+          disabled={!canWrite} onChange={changeText} /></Card>}
       {file.format === 'csv' && manages && <Card title="CSV 重新解析"><Space direction="vertical">
         {storedOptions === null && <Alert type="info" message="保存的 CSV 解析选项不完整或不受支持，当前仅可查看。" />}
         {Object.keys(choices).length > 0 && <Alert type="info" message="已有落地草稿。请先手工清除，再修改解析选项。"
@@ -390,6 +439,9 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
       </Space>}>
         <Alert type="info" message="仅提交以下完整清单；目标名已存在时将由服务端拒绝，不会覆盖已有数据。" />
         <ul aria-label="工作表落地映射">{preview.map((choice) => <li key={choice.name}>{choice.name} → {'raw.' + choice.table_name}</li>)}</ul>
+        {textCurrent && textDraft !== null && <ul aria-label="列类型校正"><li>
+          {textDraft.column.name + ' · ' + textDraft.column.logicalType + ' → 文本（string）'}
+        </li></ul>}
       </Modal>}
     </>}</Loading>
   </Space>;

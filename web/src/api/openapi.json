@@ -4919,6 +4919,18 @@
       "LandBody": {
         "additionalProperties": false,
         "properties": {
+          "expected_preview_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Preview Job Id"
+          },
           "sheets": {
             "items": {
               "$ref": "#/components/schemas/SheetChoice"

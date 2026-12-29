@@ -1,4 +1,4 @@
-// 由 gen-api 生成,勿手改。输入 src/api/openapi.json 的 SHA-256:d488826ade59e4da5f79ab3f9b526df7c5ff595621c9b8b21ce3ca7fa2f2b71d
+// 由 gen-api 生成,勿手改。输入 src/api/openapi.json 的 SHA-256:46c782673f38ded144725c32203faedaa449c8b271da6bc28ef217d085d274f5
 export interface paths {
     "/api/v1/action-runs": {
         parameters: {
@@ -3090,6 +3090,8 @@ export interface components {
         JsonValue: unknown;
         /** LandBody */
         LandBody: {
+            /** Expected Preview Job Id */
+            expected_preview_job_id?: string | null;
             /** Sheets */
             sheets: components["schemas"]["SheetChoice"][];
             /**

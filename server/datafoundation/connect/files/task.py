@@ -25,6 +25,7 @@ from .preflight import FileFailure, _csv_rows_with_truncation, inspect
 from .service import UploadOptions
 from .snapshot import (
     Selection,
+    TextColumn,
     _copy_upload,
     _excel_rows,
     _open_upload,
@@ -33,6 +34,19 @@ from .snapshot import (
     _safe_child,
     land_confirmed,
 )
+
+
+def _selection(item: dict[str, Any]) -> Selection:
+    if "text_override" not in item:
+        return Selection(**item)
+    descriptor = item["text_override"]
+    if (
+        set(item) != {"name", "sheet", "text_override"}
+        or not isinstance(descriptor, dict)
+        or set(descriptor) != {"ordinal", "name", "logical_type"}
+    ):
+        raise FileFailure("file_parse_failed", "text_override")
+    return Selection(item["name"], item["sheet"], TextColumn(**descriptor))
 
 
 def _preview(
@@ -264,8 +278,8 @@ async def _land(ctx: JobContext, root: Path, extensions: Path) -> dict[str, Any]
         raise JobFailed("file_version_not_ready")
     try:
         actor = UUID(str(ctx.job.payload["actor_id"]))
-        selections = tuple(Selection(**item) for item in ctx.job.payload["selections"])
-    except (KeyError, TypeError, ValueError):
+        selections = tuple(_selection(item) for item in ctx.job.payload["selections"])
+    except (FileFailure, KeyError, TypeError, ValueError):
         raise JobFailed("file_parse_failed") from None
     async with ctx.tenant() as tx:
         row = await tx.fetchrow(
@@ -304,6 +318,10 @@ async def _land(ctx: JobContext, root: Path, extensions: Path) -> dict[str, Any]
             raise JobFailed("dataset_name_taken")
     try:
         options = UploadOptions(**json.loads(row["options"]))
+        if any(sel.text_override is not None for sel in selections) and (
+            row["format"] != "csv" or options.format_hint not in (None, "csv") or options.sheets
+        ):
+            raise FileFailure("file_parse_failed", "text_override")
         spec = SnapshotSpec(
             root,
             extensions,

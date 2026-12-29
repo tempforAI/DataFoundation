@@ -19,7 +19,7 @@ from datafoundation.jobs.queue import enqueue
 from datafoundation.store import Database, Tx
 from datafoundation.tenancy.principal import Principal
 
-from .preflight import CSV_MAX, ENCODINGS, XLSX_MAX, FileFailure
+from .preflight import CSV_MAX, ENCODINGS, MAX_COLUMNS, MAX_ROWS, XLSX_MAX, FileFailure
 from .snapshot import Selection
 
 
@@ -115,6 +115,89 @@ def _project_truncated_cells(result: dict[str, Any]) -> None:
         ):
             continue
         sheet.pop("truncated_cells", None)
+
+
+def _text_override_name(
+    selections: tuple[Selection, ...],
+    overrides: dict[str, Any] | None,
+    expected_preview_job_id: UUID | None,
+) -> str | None:
+    if overrides is not None and not isinstance(overrides, dict):
+        raise FileFailure("file_parse_failed", "column_overrides")
+    if not overrides:
+        if expected_preview_job_id is not None:
+            raise FileFailure("file_parse_failed", "preview_condition_without_override")
+        return None
+    if (
+        len(selections) != 1
+        or len(overrides) != 1
+        or not isinstance(expected_preview_job_id, UUID)
+    ):
+        raise FileFailure("file_parse_failed", "column_overrides")
+    name, override = next(iter(overrides.items()))
+    if (
+        not isinstance(name, str)
+        or re.fullmatch(r"[a-z][a-z0-9_]{0,62}", name) is None
+        or not isinstance(override, dict)
+        or override != {"type": "string"}
+    ):
+        raise FileFailure("file_parse_failed", "column_overrides")
+    return name
+
+
+def _text_override_descriptor(sheets: Any, requested: str) -> dict[str, Any]:
+    if not isinstance(sheets, list) or len(sheets) != 1 or not isinstance(sheets[0], dict):
+        raise FileFailure("file_parse_failed", "preview_columns")
+    sheet = sheets[0]
+    rows, cols, columns = sheet.get("rows"), sheet.get("cols"), sheet.get("columns")
+    if (
+        sheet.get("name") != "CSV"
+        or sheet.get("hidden") is not False
+        or sheet.get("selected") is not True
+        or type(rows) is not int
+        or not 0 <= rows <= MAX_ROWS
+        or type(cols) is not int
+        or not 1 <= cols <= MAX_COLUMNS
+        or not isinstance(columns, list)
+        or len(columns) != cols
+    ):
+        raise FileFailure("file_parse_failed", "preview_columns")
+    names: set[str] = set()
+    result: dict[str, Any] | None = None
+    for ordinal, column in enumerate(columns, 1):
+        if not isinstance(column, dict) or set(column) != {"name", "type", "logical_type"}:
+            raise FileFailure("file_parse_failed", "preview_columns")
+        name, kind, logical = column["name"], column["type"], column["logical_type"]
+        if (
+            not isinstance(name, str)
+            or re.fullmatch(r"[a-z][a-z0-9_]{0,62}", name) is None
+            or name in names
+            or not isinstance(kind, str)
+            or not isinstance(logical, str)
+        ):
+            raise FileFailure("file_parse_failed", "preview_columns")
+        if kind == "decimal":
+            dimensions = re.fullmatch(r"decimal\(([1-9][0-9]?),([0-9]{1,2})\)", logical)
+            if dimensions is None:
+                raise FileFailure("file_parse_failed", "preview_columns")
+            precision, scale = (int(value) for value in dimensions.groups())
+            if (
+                not 1 <= precision <= 38
+                or not 0 <= scale <= precision
+                or logical != f"decimal({precision},{scale})"
+            ):
+                raise FileFailure("file_parse_failed", "preview_columns")
+        elif (
+            kind not in {"integer", "float", "boolean", "date", "timestamp", "string"}
+            or logical != kind
+        ):
+            raise FileFailure("file_parse_failed", "preview_columns")
+        names.add(name)
+        if name == requested:
+            result = {"ordinal": ordinal, "name": name, "logical_type": logical}
+    if result is None:
+        raise FileFailure("file_parse_failed", "preview_columns")
+    return result
 
 
 class FileService:
@@ -315,7 +398,14 @@ class FileService:
         selections: tuple[Selection, ...],
         *,
         write_mode: str = "replace",
+        column_overrides: dict[str, Any] | None = None,
+        expected_preview_job_id: UUID | None = None,
     ) -> UUID:
+        text_column_name = None
+        if column_overrides is not None or expected_preview_job_id is not None:
+            text_column_name = _text_override_name(
+                selections, column_overrides, expected_preview_job_id
+            )
         if self.tier != 1 or write_mode != "replace":
             raise FileFailure("file_parse_failed", "write_mode_not_implemented")
         names = [s.name for s in selections]
@@ -333,13 +423,32 @@ class FileService:
             if row is None:
                 raise FileFailure("file_version_not_found")
             await self._source(tx, principal, row["source_id"])
-            current = await tx.fetchrow(
-                """SELECT f.status,f.format,f.sheets::text,f.original_deleted_at,
+            if text_column_name is None:
+                current = await tx.fetchrow(
+                    """SELECT f.status,f.format,f.sheets::text,f.original_deleted_at,
                     j.status AS job_status
                     FROM df.file_versions f LEFT JOIN df.df_jobs j ON j.id=f.job_id
                     WHERE f.id=$1 FOR UPDATE OF f""",
-                version,
-            )
+                    version,
+                )
+            else:
+                current = await tx.fetchrow(
+                    """SELECT f.status,f.format,f.sheets::text,f.original_deleted_at,
+                        j.status AS job_status,f.job_id,
+                        (j.tenant_id=f.tenant_id AND j.kind='file_ingest'
+                         AND j.target_id=f.id AND j.payload->>'phase'='parse') AS preview_job
+                        FROM df.file_versions f LEFT JOIN df.df_jobs j ON j.id=f.job_id
+                        WHERE f.id=$1 FOR UPDATE OF f""",
+                    version,
+                )
+                if current is not None:
+                    if (
+                        current["job_id"] != expected_preview_job_id
+                        or current["preview_job"] is False
+                    ):
+                        raise FileFailure("file_version_not_ready", "preview_changed")
+                    if current["preview_job"] is not True:
+                        raise FileFailure("file_version_not_ready")
             if (
                 current is None
                 or current["status"] != "ready"
@@ -347,7 +456,17 @@ class FileService:
                 or current["original_deleted_at"] is not None
             ):
                 raise FileFailure("file_version_not_ready")
-            sheets = json.loads(current["sheets"])
+            text_override = None
+            if text_column_name is None:
+                sheets = json.loads(current["sheets"])
+            else:
+                if current["format"] != "csv":
+                    raise FileFailure("file_parse_failed", "column_overrides")
+                try:
+                    sheets = json.loads(current["sheets"])
+                except (TypeError, ValueError):
+                    raise FileFailure("file_parse_failed", "preview_columns") from None
+                text_override = _text_override_descriptor(sheets, text_column_name)
             if current["format"] == "csv":
                 if len(selections) != 1 or selections[0].sheet not in (None, "CSV"):
                     raise FileFailure("file_parse_failed", "csv_selection")
@@ -359,25 +478,46 @@ class FileService:
                 names,
             ):
                 raise FileFailure("dataset_name_taken")
-            job = await enqueue(
-                tx,
-                tenant_id=principal.tenant_id,
-                kind="file_ingest",
-                target_id=version,
-                idempotency_key=f"file_ingest:{version}:land:{uuid4()}",
-                payload={
-                    "phase": "land",
-                    "actor_id": str(principal.user_id),
-                    "selections": [
-                        {
-                            "name": sel.name,
-                            "sheet": None if current["format"] == "csv" else sel.sheet,
-                        }
-                        for sel in selections
-                    ],
-                },
-                requested_by=principal.user_id,
-            )
+            if text_override is None:
+                job = await enqueue(
+                    tx,
+                    tenant_id=principal.tenant_id,
+                    kind="file_ingest",
+                    target_id=version,
+                    idempotency_key=f"file_ingest:{version}:land:{uuid4()}",
+                    payload={
+                        "phase": "land",
+                        "actor_id": str(principal.user_id),
+                        "selections": [
+                            {
+                                "name": sel.name,
+                                "sheet": None if current["format"] == "csv" else sel.sheet,
+                            }
+                            for sel in selections
+                        ],
+                    },
+                    requested_by=principal.user_id,
+                )
+            else:
+                job = await enqueue(
+                    tx,
+                    tenant_id=principal.tenant_id,
+                    kind="file_ingest",
+                    target_id=version,
+                    idempotency_key=f"file_ingest:{version}:land:{uuid4()}",
+                    payload={
+                        "phase": "land",
+                        "actor_id": str(principal.user_id),
+                        "selections": [
+                            {
+                                "name": selections[0].name,
+                                "sheet": None,
+                                "text_override": text_override,
+                            }
+                        ],
+                    },
+                    requested_by=principal.user_id,
+                )
             if job is None:
                 raise FileFailure("file_parse_failed", "queue_conflict")
             await tx.execute("UPDATE df.file_versions SET job_id=$2 WHERE id=$1", version, job)

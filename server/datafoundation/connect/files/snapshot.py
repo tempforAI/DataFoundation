@@ -39,9 +39,40 @@ _SAFE_TYPES = {
 
 
 @dataclass(frozen=True)
+class TextColumn:
+    """One service-derived original column identity, never a requested type."""
+
+    ordinal: int
+    name: str
+    logical_type: str
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.ordinal) is not int
+            or not 1 <= self.ordinal <= MAX_COLUMNS
+            or not isinstance(self.name, str)
+            or not _KEY.fullmatch(self.name)
+            or not isinstance(self.logical_type, str)
+        ):
+            raise FileFailure("file_parse_failed", "text_override")
+        if self.logical_type in _SAFE_TYPES:
+            return
+        match = re.fullmatch(r"decimal\(([1-9][0-9]?),([0-9]{1,2})\)", self.logical_type)
+        if match is not None:
+            precision, scale = (int(value) for value in match.groups())
+            if (
+                0 <= scale <= precision <= 38
+                and self.logical_type == f"decimal({precision},{scale})"
+            ):
+                return
+        raise FileFailure("file_parse_failed", "text_override")
+
+
+@dataclass(frozen=True)
 class Selection:
     name: str
     sheet: str | None = None
+    text_override: TextColumn | None = None
 
 
 @dataclass(frozen=True)
@@ -281,6 +312,17 @@ def _write(
     header: bool,
 ) -> tuple[tuple[_Column, ...], int]:
     columns, count = _prepare_columns(rows, skip_rows=skip_rows, header=header)
+    override = selection.text_override
+    if override is not None:
+        if not isinstance(override, TextColumn) or not 1 <= override.ordinal <= len(columns):
+            raise FileFailure("file_parse_failed", "text_override")
+        index = override.ordinal - 1
+        column = columns[index]
+        if column.name != override.name or column.logical_type != override.logical_type:
+            raise FileFailure("file_parse_failed", "text_override")
+        # Cast the original bounded CSV text directly, not a parsed date/number.
+        # This same tuple is returned for catalog registration after publication.
+        columns = columns[:index] + (_Column(column.name, "string"),) + columns[index + 1 :]
     names = [column.name for column in columns]
     kinds = [column.kind for column in columns]
     # Generated internal table name + allowlisted generated column identifiers and type names.
@@ -355,6 +397,8 @@ def land_confirmed(
             raw = spill / "upload.xlsx"
             _copy_upload(incoming, raw, size, sha256)
             info = inspect(raw, encoding=encoding)
+            if info.format != "csv" and any(s.text_override is not None for s in selections):
+                raise FileFailure("file_parse_failed", "text_override")
             if info.format == "csv" and (len(selections) != 1 or selections[0].sheet is not None):
                 raise FileFailure("file_parse_failed", "csv_selection")
             result = []

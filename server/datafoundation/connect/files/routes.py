@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
@@ -76,6 +76,22 @@ class LandBody(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     sheets: list[SheetChoice] = Field(min_length=1, max_length=20)
     write_mode: Literal["replace", "append"] = "replace"
+    expected_preview_job_id: UUID | None = None
+
+    @field_validator("expected_preview_job_id", mode="before")
+    @classmethod
+    def _preview_job_id(cls, value: Any) -> UUID | None:
+        if value is None or isinstance(value, UUID):
+            return value
+        if not isinstance(value, str):
+            raise ValueError("preview job id must be a canonical UUID")
+        try:
+            parsed = UUID(value)
+        except ValueError:
+            raise ValueError("preview job id must be a canonical UUID") from None
+        if str(parsed) != value.lower():
+            raise ValueError("preview job id must be a canonical UUID")
+        return parsed
 
 
 class JobResponse(BaseModel):
@@ -269,7 +285,20 @@ async def reparse(id: UUID, request: Request, body: ReparseBody) -> JobResponse:
 async def land(id: UUID, request: Request, body: LandBody) -> JobResponse:
     try:
         if any(choice.column_overrides for choice in body.sheets):
-            raise FileFailure("file_parse_failed", "column_overrides_not_implemented")
+            if len(body.sheets) != 1:
+                raise FileFailure("file_parse_failed", "column_overrides")
+            return JobResponse(
+                job_id=await _service(request).land(
+                    current_principal(request),
+                    id,
+                    tuple(Selection(choice.table_name, choice.name) for choice in body.sheets),
+                    write_mode=body.write_mode,
+                    column_overrides=body.sheets[0].column_overrides,
+                    expected_preview_job_id=body.expected_preview_job_id,
+                )
+            )
+        if body.expected_preview_job_id is not None:
+            raise FileFailure("file_parse_failed", "preview_condition_without_override")
         return JobResponse(
             job_id=await _service(request).land(
                 current_principal(request),
