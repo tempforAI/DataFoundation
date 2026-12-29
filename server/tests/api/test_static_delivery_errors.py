@@ -105,9 +105,7 @@ def test_existing_hashed_asset_keeps_bytes_media_and_immutable_cache(tmp_path: P
             assert response.content == _ASSET_BODY
             assert response.headers["content-type"].split(";", 1)[0] == expected_media
             seen.add(
-                _assert_page_headers(
-                    response, cache_control="public, max-age=31536000, immutable"
-                )
+                _assert_page_headers(response, cache_control="public, max-age=31536000, immutable")
             )
     assert len(seen) == 2
 

@@ -23,7 +23,7 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$GITHUB_REF" = 'refs/heads/codex/public-static-delivery-c34-338dae9'
           python3 - <<'PY'
-          import json, os, subprocess
+          import ast, json, os, subprocess
           def git(*args): return subprocess.check_output(['git',*args])
           def files(ref):
               return {p.decode():tuple(h.decode().split()) for row in git('ls-tree','-rz',ref).split(b'\0') if row for h,p in [row.split(b'\t',1)]}
@@ -36,14 +36,19 @@ jobs:
           assert all(orig[p]==('100644','blob',v[0]) for p,v in shape.items())
           oldpins=json.loads(r'''{"server/requirements-dev.lock":"8f9d43149dc7c471e772897b6435081ac193b255","server/pyproject.toml":"4dc522adcba641a2ecc3ae7f7867258094affb7e","server/datafoundation/api/app.py":"93cbe3e287a1735bb72b4d42771aefc20f0646b2","server/datafoundation/api/middleware.py":"ea5a3070a6f067e98a2202b4eeb39de9c953b3b8","server/datafoundation/api/errors.py":"b776549c0f3d33992044dcf1fb351aa37459a8c1","server/datafoundation/api/health.py":"3abebc7e43833a0f4e648d7c527306312d89d152","server/datafoundation/api/export_openapi.py":"2d60004fa189d5e749dce21fccce71f63fd2c2c3","web/package-lock.json":"0f653ffe0b91994b6090f4a6482cf3ad01eeb583","web/src/api/openapi.json":"91329ac89842da9f8a62ad61c68d9f757afafa7b","web/src/api/schema.d.ts":"0bf9be2f72c761899b26d5c49836de98472d9d89","server/tests/api/test_web.py":"89a5bc9c97b067b3f15532fb37e184a338f85910","server/tests/api/test_errors.py":"5425c4d03983f9411a0290124fbb9ca1e7ea3ace","server/tests/api/test_health.py":"45ef1de2ada347470b06fdbbb688ff5886f9038f","server/tests/api/test_export_openapi.py":"ec4528b5fb45ed30133e82caa126be5016073f16"}''')
           assert all(orig[p]==('100644','blob',s) and tree[p]==orig[p] for p,s in oldpins.items())
-          assert set(tree)==set(orig)|{flow,test} and tree[flow][:2]==('100644','blob') and tree[test]==('100644','blob','f8ab4e0e2f1f2735bd2b803cb55e34501ee137ef')
+          assert set(tree)==set(orig)|{flow,test} and tree[flow][:2]==('100644','blob') and tree[test]==('100644','blob','7f84fdcbd894938f63d46165a8a186698202a4b2')
           assert len(tree)==1391 and all(tree[p]==v for p,v in orig.items() if p not in shape)
           expectedbase=all(tree[p]==orig[p] for p in shape); corrected=all(tree[p]==('100644','blob',v[1]) for p,v in shape.items())
           assert expectedbase!=corrected
+          first='db653da6d177ee808855743f4d627b79b9da7267'; assert parents(first)==[base]
+          assert git('rev-parse',first+'^{tree}').decode().strip()=='785b45cddbf496efc9158e00bcf04d311814eadd'
+          assert files(first)==orig|{flow:('100644','blob','6999221a8101c0cba8b4f00ecf554c4f537677d5'),test:('100644','blob','f8ab4e0e2f1f2735bd2b803cb55e34501ee137ef')}
+          def syntax(ref): return ast.dump(ast.parse(git('show',ref+':'+test).decode('utf-8')),include_attributes=False)
+          assert syntax(first)==syntax(head); print('STATIC_DELIVERY_TEST_AST unchanged')
           hp=parents(head); assert len(hp)==1
-          if expectedbase: assert hp==[base]
+          if expectedbase: assert hp==[first]
           else:
-              bp=hp[0]; assert parents(bp)==[base] and files(bp)==orig|{flow:tree[flow],test:tree[test]}
+              bp=hp[0]; assert parents(bp)==[first] and files(bp)==orig|{flow:tree[flow],test:tree[test]}
           print('STATIC_DELIVERY_SOURCE', 'baseline' if expectedbase else 'corrected',len(orig),len(tree), '5 prior nodes / 10 new nodes')
           PY
       - name: Set up the locked Python series
