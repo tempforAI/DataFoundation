@@ -1,0 +1,237 @@
+name: Verify the sparse CSV truncation count on one public source
+'on':
+  push:
+    branches: ['codex/public-csv-truncation-c29-f6b34f5']
+permissions:
+  contents: read
+jobs:
+  source:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out this exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Verify the C28 starting tree and every changed path
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import os, subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          def entries(ref):
+              out={}
+              for row in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if row:
+                      meta,p=row.split(b"\t",1); mode,kind,oid,size=meta.decode().split()
+                      assert kind=="blob" and mode in {"100644","100755"}
+                      out[p.decode()]=(mode,oid,int(size))
+              return out
+          base="f6b34f5a7a080ea9eef20bc0c95a71d69b30768d"; tree="2b83b39e56effecb207135e0be8b463ee47cbe00"; head=os.environ["GITHUB_SHA"]
+          flow=".github/workflows/public-csv-truncation-c29.yml"; original=entries(base)
+          products={"server/datafoundation/connect/files/preflight.py":["948eb176c5ec1177ca1ae8a49cd2996cb93a0f2d",12239],"server/datafoundation/connect/files/snapshot.py":["69bef5bd47347685d3220bd2186855b85526ff0a",14219],"server/datafoundation/connect/files/task.py":["fa63b4c9584be3d27661023006d3f79185fe021d",18030],"server/datafoundation/connect/files/service.py":["66a67cefcf47d0879aa079c68cee2467c367efb6",15089],"docs/12-数据基座接口契约.md":["0668a37a632fae5fe4eaa053424de320b18643ca",162269],"web/src/features/sources/FileVersion.tsx":["0dbd4127179faf392ca1fb6d3e7b8b71e0882406",25321]}; versions=[products,*[{"server/datafoundation/connect/files/preflight.py":["5c84fc57c3ffbc6358146aec552c58f69f692c3d",12757],"server/datafoundation/connect/files/snapshot.py":["b011405765ae6628b26f556492a44611453785b5",14676],"server/datafoundation/connect/files/task.py":["3f05df1f4cfeb81fcff22b235d3a76ec6b1fa7e4",18219],"server/datafoundation/connect/files/service.py":["3efb45678aa24ecba081872d8f50de8b6ecbaada",16495],"docs/12-数据基座接口契约.md":["1bdbb04b4a4c640e9ee9331f248d5cca7d5d139f",162615],"web/src/features/sources/FileVersion.tsx":["43a0be8d948038059e53da6fa84fecccf31f583f",26786]}]]
+          tests={"server/tests/connect/test_csv_truncated_cells.py":["b0ac924f35b73ba0edea5e2dd5adaa0e3b74a385",8871],"server/tests/connect/test_csv_truncated_cells_view.py":["224154bd2812d7f502cb0ea5391864bc959679cb",6205],"web/src/features/sources/FileVersion.truncation.test.tsx":["61f12af6328bcb9c0754b4be33554fd12b880832",18969]}
+          test_history={"server/tests/connect/test_csv_truncated_cells.py":[["b0ac924f35b73ba0edea5e2dd5adaa0e3b74a385",8871]],"server/tests/connect/test_csv_truncated_cells_view.py":[["224154bd2812d7f502cb0ea5391864bc959679cb",6205]],"web/src/features/sources/FileVersion.truncation.test.tsx":[["61f12af6328bcb9c0754b4be33554fd12b880832",18969]]}
+          assert all(set(v)==set(products) for v in versions)
+          assert git("rev-parse",base+"^{tree}").decode().strip()==tree and git("rev-parse","HEAD").decode().strip()==head
+          assert len(original)==1373 and all(original[p]==("100644",*v) for p,v in products.items())
+          adds=set(tests)|{flow}; assert not set(original)&adds
+          hist=git("rev-list","--first-parent",base+".."+head).decode().splitlines(); assert 1<=len(hist)<=9 and hist[0]==head
+          for i,ref in enumerate(hist):
+              assert git("show","-s","--format=%P",ref).decode().split()==[hist[i+1] if i+1<len(hist) else base]
+              now=entries(ref); assert set(now)==set(original)|adds and len(now)==len(original)+len(adds)
+              assert all(now[p]==v for p,v in original.items() if p not in products)
+              assert all(now[p][0]=="100644" for p in set(products)|adds)
+              current={p:list(now[p][1:]) for p in products}; assert current in versions
+              if i==len(hist)-1: assert current==products
+              if i<len(hist)-1:
+                  parent=entries(hist[i+1])
+                  if any(now[p]!=parent[p] for p in products):
+                      assert all(now[p]==parent[p] for p in adds), "Product change must use unchanged workflow and test blobs"
+              assert all(list(now[p][1:]) in test_history[p] for p in tests)
+          live=entries(head); assert all(list(live[p][1:])==v for p,v in tests.items())
+          assert all(live[p]==original[p] for p in ("server/requirements-dev.lock","web/package-lock.json",".github/workflows/public-csv-reader-c28.yml",".github/workflows/public-file-task-c27.yml"))
+          svc="server/datafoundation/connect/files/service.py"; doc="docs/12-数据基座接口契约.md"
+          old_svc=git("show",base+":"+svc); cur_svc=git("show",head+":"+svc)
+          if old_svc!=cur_svc:
+              start=cur_svc.index(b"def _project_truncated_cells("); end=cur_svc.index(b"class FileService:",start)
+              call=b"            _project_truncated_cells(result)\n"
+              assert cur_svc.count(call)==1 and (cur_svc[:start]+cur_svc[end:]).replace(call,b"")==old_svc
+          old_doc=git("show",base+":"+doc).splitlines(); cur_doc=git("show",head+":"+doc).splitlines()
+          assert len(cur_doc)==len(old_doc)
+          changed=[i+1 for i,(a,b) in enumerate(zip(old_doc,cur_doc,strict=True)) if a!=b]
+          assert changed==([] if cur_svc==old_svc else [263])
+          if changed: assert b"truncated_cells?" in cur_doc[262]
+          print("Original file-version SELECT and source permission path are byte-identical; the only contract edit, if present, is the FileVersion field.")
+          print("Public C28 originals:",len(original),"; exact source entries:",len(live),"; mode:","unchanged baseline" if all(live[p]==original[p] for p in products) else "reviewed sparse-count product.")
+          PY
+  backend:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - name: Check out this exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Set up the existing Python version
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install the repository's hash-locked, binary-only Python dependencies
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-csv-truncation-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+          "$own/venv/bin/python" -c 'import sys,duckdb; assert sys.version_info[:2] == (3, 12) and duckdb.__version__ == "2.0.1"; print("Python",sys.version.split()[0],"DuckDB",duckdb.__version__)'
+      - name: Check Python formatting, lint and configured types
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! "$OWN/venv/bin/ruff" format --check --no-cache server scripts; then
+            "$OWN/venv/bin/ruff" format --diff --no-cache server/datafoundation/connect/files/preflight.py server/datafoundation/connect/files/snapshot.py server/datafoundation/connect/files/task.py server/datafoundation/connect/files/service.py server/tests/connect/test_csv_truncated_cells.py server/tests/connect/test_csv_truncated_cells_view.py || true
+            exit 1
+          fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy")
+      - name: Exercise original CSV cases and the new normal clipping cases on this SHA
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        working-directory: server
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          PIP_NO_INDEX=1 DF_TEST_GATE=1 timeout 360s "$OWN/venv/bin/pytest" -q --tb=short --show-capture=no --basetemp="$OWN/examples" --junitxml="$OWN/results.xml" "tests/connect/test_csv_quoted_import.py" "tests/connect/test_csv_reparse_options_contract.py" "tests/connect/test_native_csv_preview_reparse.py" "tests/connect/test_csv_confirmed_snapshot_values.py" "tests/connect/test_csv_logical_rows.py" "tests/connect/test_csv_truncated_cells.py" "tests/connect/test_csv_truncated_cells_view.py" >"$OWN/pytest-console.txt" 2>&1
+          status=$?
+          set -e
+          "$OWN/venv/bin/python" - "$status" <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          frozen=Path("../.github/workflows/public-csv-reader-c28.yml").read_text()
+          old=json.loads(next(line.strip()[len("expected="):] for line in frozen.splitlines() if line.strip().startswith("expected=")))
+          new={"test_csv_truncated_cells":["test_csv_unicode_limit_and_original_interfaces[unicode-exact-limit]","test_csv_unicode_limit_and_original_interfaces[unicode-one-over]","test_csv_counts_cells_not_removed_characters_or_rows","test_csv_excludes_logical_skip_and_first_nonempty_header","test_csv_without_header_counts_first_nonempty_record","test_csv_empty_and_short_body_records_do_not_add_cells","test_csv_quoted_newline_counts_one_logical_cell[double-quoted]","test_csv_quoted_newline_counts_one_logical_cell[single-quoted]","test_csv_repeated_preview_and_first_snapshot_keep_one_count"],"test_csv_truncated_cells_view":["test_csv_view_keeps_only_known_positive_counts[historical-missing-is-unknown]","test_csv_view_keeps_only_known_positive_counts[positive-one]","test_csv_view_keeps_only_known_positive_counts[positive-grid-size]","test_csv_view_keeps_only_known_positive_counts[zero-is-not-reported]","test_csv_view_keeps_only_known_positive_counts[negative-is-unknown]","test_csv_view_keeps_only_known_positive_counts[boolean-is-not-count]","test_csv_view_keeps_only_known_positive_counts[fraction-is-not-count]","test_csv_view_keeps_only_known_positive_counts[text-is-not-count]","test_csv_view_keeps_only_known_positive_counts[null-is-unknown]","test_csv_view_keeps_only_known_positive_counts[larger-than-grid]","test_csv_view_keeps_only_known_positive_counts[not-safe-integer]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[not-csv-sheet-name]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[hidden]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[not-selected]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[missing-row-count]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[boolean-rows]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[negative-rows]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[zero-rows]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[zero-columns]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[boolean-columns]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[not-safe-rows]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[column-list-length]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[empty-column-name]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[blank-column-name]","test_csv_view_omits_stored_count_outside_ready_csv[uploaded]","test_csv_view_omits_stored_count_outside_ready_csv[parsing]","test_csv_view_omits_stored_count_outside_ready_csv[failed]","test_csv_view_omits_stored_count_outside_ready_csv[xlsx]","test_csv_view_omits_count_when_csv_sheet_is_not_unique","test_csv_preview_metadata_reaches_original_memory_view"]}; assert not set(new)&set(old)
+          expected=old|new; assert sum(map(len,old.values()))==22 and sum(map(len,new.values()))==39
+          rows=ET.parse(os.path.join(os.environ["OWN"],"results.xml")).getroot().findall(".//testcase")
+          seen=[(r.attrib["classname"].split(".")[-1],r.attrib["name"]) for r in rows]
+          assert sorted(seen)==sorted((k,n) for k,names in expected.items() for n in names)
+          counts={group:dict(passed=0,failure=0,error=0,skipped=0) for group in ("C28","C29")}
+          for (module,name),row in zip(seen,rows,strict=True):
+              state=next((t for t in ("failure","error","skipped") if row.find(t) is not None),"passed")
+              counts["C28" if module in old else "C29"][state]+=1
+              print("CSV_COUNT_CASE",module,name,state)
+              if state in ("failure","error"):
+                  details=row.find(state)
+                  points=re.findall(r"(?m)(?:^|\s)((?:tests|datafoundation)/[a-zA-Z0-9_/]+\.py:[0-9]+)",(details.text or "") if details is not None else "")
+                  if points: print("CSV_COUNT_LOCATION",module,name,points[-1])
+          print("CSV_COUNT_BACKEND",json.dumps(counts,sort_keys=True))
+          assert int(sys.argv[1])==0 and counts["C28"]["passed"]==22 and counts["C29"]["passed"]==39
+          PY
+      - name: Confirm original dependency lock and clean tracked tree
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object server/requirements-dev.lock)" = 8f9d43149dc7c471e772897b6435081ac193b255
+          git diff --exit-code; git diff --cached --exit-code
+          test -z "$(git ls-files --others --exclude-standard)"
+  web:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out this exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Set up the established Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install the unchanged locked frontend dependencies
+        id: install
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck the application and tests
+        working-directory: web
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        run: npm run typecheck
+      - name: Lint the application and check the original architecture boundaries
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run lint
+      - name: Build the normal frontend without deploying
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run build
+      - name: Exercise the original file views plus the new read-only count on this SHA
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          set -u
+          failed=0
+          run_group() {
+            group="$1"; shift
+            timeout 280s npm test -- "$@" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/df-c29-$group.json" || failed=1
+          }
+          run_group receipt src/features/sources/FileVersion.landingReceipt.test.tsx
+          run_group upload src/features/sources/SourceDetail.upload.test.tsx
+          run_group workbook src/features/sources/FileVersion.xlsxReparse.test.tsx
+          run_group csv src/features/sources/FileVersion.reparse.test.tsx
+          run_group map src/features/sources/FileVersion.landing.test.tsx
+          run_group views src/features/sources/FileVersion.test.tsx src/features/sources/FileVersion.metadata.test.tsx src/features/sources/SourceDetail.test.tsx
+          run_group count src/features/sources/FileVersion.truncation.test.tsx
+          exit "$failed"
+      - name: Check each actual frontend result and exact case name
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const original=fs.readFileSync('../.github/workflows/public-file-task-c27.yml','utf8').split('\n').map(s=>s.trim()).find(s=>s.startsWith('const expected='));
+          const old=JSON.parse(original.slice('const expected='.length,-1)),added={"src/features/sources/FileVersion.truncation.test.tsx":["shows the current positive count through the production guarded route for an authorized read-only viewer","does not add a management, worker or tier-one requirement to an already authorized metadata read","accepts a positive count equal to the returned sheet cell total without accumulating it","keeps a historical sheet with no count readable without inventing zero","does not attach a count returned for another file version to the current route","does not show a count while the initial file metadata read is pending","waits for the corresponding source metadata read before displaying the count","hides the old count during a manual refresh and replaces it only with the fresh response","does not retain a previous positive count after a fresh historical response omits the field","does not retain a previous count when the refresh returns a normal metadata read error","hides the old count in the real CSV option editor and restores the unchanged read only on cancel","does not revive a delayed other-version count after normal route navigation has returned","clears the previous identity count until the normal new-session file read completes","omits an invalid count: zero","omits an invalid count: negative","omits an invalid count: fraction","omits an invalid count: numeric text","omits an invalid count: null","omits an invalid count: boolean","omits an invalid count: object","omits an invalid count: array","omits an invalid count: unsafe integer","omits an invalid count: larger than the sheet cell total","does not report a count for incomplete parsed metadata: non-CSV sheet name","does not report a count for incomplete parsed metadata: hidden sheet","does not report a count for incomplete parsed metadata: missing hidden flag","does not report a count for incomplete parsed metadata: unselected sheet","does not report a count for incomplete parsed metadata: missing selected flag","does not report a count for incomplete parsed metadata: missing row count","does not report a count for incomplete parsed metadata: negative row count","does not report a count for incomplete parsed metadata: fractional row count","does not report a count for incomplete parsed metadata: boolean row count","does not report a count for incomplete parsed metadata: text row count","does not report a count for incomplete parsed metadata: zero columns","does not report a count for incomplete parsed metadata: missing column count","does not report a count for incomplete parsed metadata: fractional column count","does not report a count for incomplete parsed metadata: boolean column count","does not report a count for incomplete parsed metadata: column array length mismatch","does not report a count for incomplete parsed metadata: missing column name","does not report a count for incomplete parsed metadata: blank column name","does not report a count for incomplete parsed metadata: missing parsed columns","does not merge or guess counts with no sheets","does not merge or guess counts with more than one sheet","does not present a non-ready uploaded preview as a completed count","does not present a non-ready pending preview as a completed count","does not present a non-ready parsing preview as a completed count","does not present a non-ready landing preview as a completed count","does not present a non-ready failed preview as a completed count","does not treat format xlsx as a ready CSV count","does not treat format null as a ready CSV count","does not attach CSV metadata to a different source id","does not attach CSV metadata to a non-file source","does not reuse a count when the current user identity is incomplete","does not reuse a count when the current tenant identity is incomplete"]},expected={...old,...added};
+          assert.equal(Object.values(old).flat().length,189);assert.equal(Object.keys(expected).length,9);
+          const seen=new Set(),issues=[],counts={C27:{passed:0,failed:0,notRun:0},C29:{passed:0,failed:0,notRun:0}};
+          for(const group of ['receipt','upload','workbook','csv','map','views','count']){
+            const report=path.join(process.env.RUNNER_TEMP,'df-c29-'+group+'.json');
+            if(!fs.existsSync(report)){issues.push(group+': missing result');continue;}
+            const r=JSON.parse(fs.readFileSync(report,'utf8')); if(!r.success)issues.push(group+': suite failed');
+            for(const file of r.testResults){
+              const name=path.relative(process.cwd(),file.name);assert.ok(Object.hasOwn(expected,name)&&!seen.has(name));seen.add(name);
+              const values={passed:0,failed:0,notRun:0},titles=[];
+              for(const a of file.assertionResults){
+                const k=a.status==='passed'?'passed':a.status==='failed'?'failed':'notRun';
+                titles.push(a.title);values[k]++;counts[Object.hasOwn(old,name)?'C27':'C29'][k]++;
+                if(k!=='passed')issues.push(name+': '+k+': '+a.title);
+              }
+              console.log(name,JSON.stringify(values));assert.deepEqual(titles.sort(),[...expected[name]].sort(),name+': complete names');
+            }
+          }
+          console.log('CSV_COUNT_WEB',JSON.stringify({files:seen.size,counts,issues}));
+          assert.equal(seen.size,9);assert.equal(counts.C27.passed,189);assert.equal(counts.C29.passed,54);assert.deepEqual(issues,[]);
+          JS
+      - name: Recheck source and original frontend lock
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object web/package-lock.json)" = 0f653ffe0b91994b6090f4a6482cf3ad01eeb583
+          git diff --exit-code; git diff --cached --exit-code
