@@ -1,0 +1,298 @@
+name: Verify one fixed reason for the current CSV parse failure
+'on':
+  push:
+    branches: ['codex/public-csv-parse-reason-c32-2da6935']
+permissions:
+  contents: read
+jobs:
+  source:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out this exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Verify the full C31 tree, current source and unchanged read and write contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = 'refs/heads/codex/public-csv-parse-reason-c32-2da6935'
+          python3 - <<'PY'
+          import os, subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          def tree(ref):
+              entries={}
+              for row in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if not row: continue
+                  meta,path=row.split(b"\t",1); mode,kind,oid,size=meta.decode().split()
+                  assert kind=="blob" and mode in {"100644","100755"}
+                  entries[path.decode()]=(mode,oid,int(size))
+              return entries
+          base="2da693565d6095f97a1497786bed2df5ee9b460e"; f=".github/workflows/public-csv-parse-reason-c32.yml"; head=os.environ["GITHUB_SHA"]
+          original={"server/datafoundation/connect/files/task.py":["6f6357e00e5719a97abb49d78eba819a466ccacc",18980],"server/datafoundation/connect/files/service.py":["318bc7af49d28493d52ab1b4feb609ea06f4158e",22810],"web/src/features/sources/FileVersion.tsx":["b8bcf84338c2f44df91c489409b3999c92419963",30757]}; versions=[{"server/datafoundation/connect/files/task.py":["9b7c455f37ff63bcb7d62e68402c55b19c557976",20629],"server/datafoundation/connect/files/service.py":["4b7542df1b662979b6777233f674f31561fb3323",23587],"web/src/features/sources/FileVersion.tsx":["9417ba7856585c3f3de7713387c3da7d4f679b51",32222]}]; tests={"server/tests/connect/test_csv_parse_reason.py":["8862ef60f896d2439cc28cea2ef849647be44138",17076],"web/src/features/sources/FileVersion.csvFailureReason.test.tsx":["713ee1343b9602c4501c75faca31f88507e37ca2",27530]}; test_history={"server/tests/connect/test_csv_parse_reason.py":[["8862ef60f896d2439cc28cea2ef849647be44138",17076]],"web/src/features/sources/FileVersion.csvFailureReason.test.tsx":[["713ee1343b9602c4501c75faca31f88507e37ca2",27530]]}
+          assert git("rev-parse","HEAD").decode().strip()==head
+          assert git("rev-parse",base+"^{tree}").decode().strip()=="94a6ba97cf6eb023ae0b6285c9d55da79af03c1d"
+          before=tree(base); products=set(original)
+          assert len(before)==1386 and all(before[p]==("100644",*q) for p,q in original.items())
+          assert products.isdisjoint(tests) and not before.keys()&(set(tests)|{f})
+          assert all(set(v)==products for v in versions) and set(test_history)==set(tests)
+          chain=git("rev-list","--first-parent",base+".."+head).decode().splitlines()
+          assert 1<=len(chain)<=10 and chain[0]==head
+          for ix,ref in enumerate(chain):
+              parent=chain[ix+1] if ix+1<len(chain) else base
+              assert git("show","-s","--format=%P",ref).decode().split()==[parent]
+              now=tree(ref); actual={p:list(now[p][1:]) for p in products}
+              assert actual==original or actual in versions
+              assert set(now)==set(before)|set(tests)|{f}
+              assert all(now[p]==v for p,v in before.items() if p not in products)
+              assert all(now[p][0]=="100644" for p in products|set(tests)|{f})
+              assert all(list(now[p][1:]) in test_history[p] for p in tests)
+              if parent==base: assert actual==original
+              else:
+                  prior=tree(parent); prior_products={p:list(prior[p][1:]) for p in products}
+                  if actual!=prior_products:
+                      assert actual in versions and all(prior[p]==now[p] for p in set(tests)|{f})
+          current=tree(head)
+          assert all(list(current[p][1:])==v for p,v in tests.items())
+          assert all(tests[p] in test_history[p] for p in tests)
+          phase="unchanged product" if all(list(current[p][1:])==v for p,v in original.items()) else "reviewed fixed CSV reason"
+          print("Verified 1386 original C31 entries; current entries",len(current),"phase",phase)
+          for fixed in ("server/datafoundation/connect/files/routes.py","server/datafoundation/connect/files/preflight.py","server/datafoundation/connect/files/snapshot.py","web/src/api/openapi.json","web/src/api/schema.d.ts"):
+              assert current[fixed]==before[fixed]
+          print("Original CSV parser, snapshot writer, route, generated OpenAPI and TypeScript schema remain exact.")
+          PY
+  bindings:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out this exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Set up original Python
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Set up original Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install only the locked Python and frontend requirements on this runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-c32-bind-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"; python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+          echo "DF_PYTHON=$own/venv/bin/python" >> "$GITHUB_ENV"
+          npm ci --prefix web --no-audit --no-fund
+      - name: Verify real backend export and generated TypeScript byte for byte
+        working-directory: web
+        run: npm run api:check
+      - name: Check both locks and source are unchanged after API verification
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object server/requirements-dev.lock)" = 8f9d43149dc7c471e772897b6435081ac193b255
+          test "$(git hash-object web/package-lock.json)" = 0f653ffe0b91994b6090f4a6482cf3ad01eeb583
+          git diff --exit-code; git diff --cached --exit-code
+          test -z "$(git ls-files --others --exclude-standard)"
+  backend:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Check out this exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Set up the existing Python version
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install the repository's hash-locked, binary-only Python dependencies
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-c32-reason-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+          "$own/venv/bin/python" -c 'import sys,duckdb; assert sys.version_info[:2] == (3, 12) and duckdb.__version__ == "2.0.1"; print("Python",sys.version.split()[0],"DuckDB",duckdb.__version__)'
+      - name: Check Python formatting, lint and all configured types
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          format_rc=0; lint_rc=0; mypy_rc=0
+          "$OWN/venv/bin/ruff" format --check --no-cache server scripts || format_rc=$?
+          if test "$format_rc" -ne 0; then
+            available=()
+            for p in server/datafoundation/connect/files/task.py server/datafoundation/connect/files/service.py server/tests/connect/test_csv_parse_reason.py; do
+              if test -f "$p"; then available+=("$p"); fi
+            done
+            if test "${#available[@]}" -gt 0; then "$OWN/venv/bin/ruff" format --diff --no-cache "${available[@]}" || true; fi
+          fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts || lint_rc=$?
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy") || mypy_rc=$?
+          printf 'CSV_REASON_STATIC format=%s lint=%s mypy=%s\n' "$format_rc" "$lint_rc" "$mypy_rc"
+          test "$format_rc" -eq 0 && test "$lint_rc" -eq 0 && test "$mypy_rc" -eq 0
+      - name: Exercise the existing ordinary file and current failed-preview cases
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        working-directory: server
+        shell: bash
+        run: |
+          set -euo pipefail
+          PIP_NO_INDEX=1 DF_TEST_GATE=1 "$OWN/venv/bin/python" - <<'PY'
+          import json, os, re, subprocess, sys
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          old={"test_csv_quoted_import":["test_quoted_csv_preview_and_first_snapshot_values[double_quote_utf8_comma]","test_quoted_csv_preview_and_first_snapshot_values[single_quote_utf8_auto]","test_quoted_csv_preview_and_first_snapshot_values[single_quote_utf8_semicolon]","test_quoted_csv_preview_and_first_snapshot_values[single_quote_gb18030_skip_two]","test_quoted_csv_preview_and_first_snapshot_values[single_quote_gb18030_batch_257]"],"test_csv_reparse_options_contract":["test_explicit_encoding_preserves_six_options_and_csv_values[utf-8]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-8-sig]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-16]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-16-le]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-16-be]","test_explicit_encoding_preserves_six_options_and_csv_values[gb18030]","test_explicit_encoding_preserves_six_options_and_csv_values[big5]","test_explicit_encoding_preserves_six_options_and_csv_values[latin-1]","test_gb18030_semicolon_skip_seven_without_header","test_utf8_tab_header_and_skip_preserve_null_format","test_auto_encoding_delimiter_and_null_format_round_trip","test_changing_only_delimiter_changes_columns_not_other_options"],"test_native_csv_preview_reparse":["test_native_csv_preview_reparse_changes_only_encoding","test_native_csv_preview_reparse_changes_only_delimiter"],"test_csv_confirmed_snapshot_values":["test_confirmed_csv_options_preserve_physical_values"],"test_csv_logical_rows":["test_csv_skip_zero_rejects_leading_narrow_row_without_snapshot","test_csv_middle_empty_row_and_escaped_text_survive_first_snapshot"],"test_csv_truncated_cells":["test_csv_unicode_limit_and_original_interfaces[unicode-exact-limit]","test_csv_unicode_limit_and_original_interfaces[unicode-one-over]","test_csv_counts_cells_not_removed_characters_or_rows","test_csv_excludes_logical_skip_and_first_nonempty_header","test_csv_without_header_counts_first_nonempty_record","test_csv_empty_and_short_body_records_do_not_add_cells","test_csv_quoted_newline_counts_one_logical_cell[double-quoted]","test_csv_quoted_newline_counts_one_logical_cell[single-quoted]","test_csv_repeated_preview_and_first_snapshot_keep_one_count"],"test_csv_truncated_cells_view":["test_csv_view_keeps_only_known_positive_counts[historical-missing-is-unknown]","test_csv_view_keeps_only_known_positive_counts[positive-one]","test_csv_view_keeps_only_known_positive_counts[positive-grid-size]","test_csv_view_keeps_only_known_positive_counts[zero-is-not-reported]","test_csv_view_keeps_only_known_positive_counts[negative-is-unknown]","test_csv_view_keeps_only_known_positive_counts[boolean-is-not-count]","test_csv_view_keeps_only_known_positive_counts[fraction-is-not-count]","test_csv_view_keeps_only_known_positive_counts[text-is-not-count]","test_csv_view_keeps_only_known_positive_counts[null-is-unknown]","test_csv_view_keeps_only_known_positive_counts[larger-than-grid]","test_csv_view_keeps_only_known_positive_counts[not-safe-integer]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[not-csv-sheet-name]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[hidden]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[not-selected]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[missing-row-count]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[boolean-rows]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[negative-rows]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[zero-rows]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[zero-columns]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[boolean-columns]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[not-safe-rows]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[column-list-length]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[empty-column-name]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[blank-column-name]","test_csv_view_omits_stored_count_outside_ready_csv[uploaded]","test_csv_view_omits_stored_count_outside_ready_csv[parsing]","test_csv_view_omits_stored_count_outside_ready_csv[failed]","test_csv_view_omits_stored_count_outside_ready_csv[xlsx]","test_csv_view_omits_count_when_csv_sheet_is_not_unique","test_csv_preview_metadata_reaches_original_memory_view"],"test_native_csv_preview_rows_reparse":["test_native_csv_preview_reparse_skip_rows_and_header"],"test_file_routes_unit":["test_page_route_recording_multipart_and_actions"],"test_file_task_unit":["test_land_recorded_metadata_and_real_parquet","test_land_observed_decimal_precision_and_metadata"],"test_csv_text_override_contract":["test_default_http_keeps_original_service_arguments[omitted]","test_default_http_keeps_original_service_arguments[empty]","test_default_http_keeps_original_service_arguments[null-condition]","test_default_service_keeps_original_sql_calls_and_queue","test_current_preview_enqueues_only_derived_single_text_descriptor[observed-date]","test_current_preview_enqueues_only_derived_single_text_descriptor[observed-decimal]","test_unsupported_override_contract_is_422_without_enqueue[condition-with-empty-override]","test_unsupported_override_contract_is_422_without_enqueue[list-shape]","test_unsupported_override_contract_is_422_without_enqueue[null-shape]","test_unsupported_override_contract_is_422_without_enqueue[scalar-value]","test_unsupported_override_contract_is_422_without_enqueue[missing-type]","test_unsupported_override_contract_is_422_without_enqueue[null-value]","test_unsupported_override_contract_is_422_without_enqueue[boolean-type]","test_unsupported_override_contract_is_422_without_enqueue[unsupported-integer]","test_unsupported_override_contract_is_422_without_enqueue[unsupported-date]","test_unsupported_override_contract_is_422_without_enqueue[extra-option]","test_unsupported_override_contract_is_422_without_enqueue[two-columns]","test_unsupported_override_contract_is_422_without_enqueue[not-returned-name]","test_unsupported_override_contract_is_422_without_enqueue[not-canonical-name]","test_text_override_requires_a_uuid_preview_condition[missing]","test_text_override_requires_a_uuid_preview_condition[null]","test_text_override_requires_a_uuid_preview_condition[not-uuid]","test_text_override_requires_a_uuid_preview_condition[list]","test_text_override_requires_a_uuid_preview_condition[number]","test_text_override_requires_a_uuid_preview_condition[compact-uuid]","test_text_override_requires_a_uuid_preview_condition[urn-uuid]","test_text_override_requires_a_uuid_preview_condition[braced-uuid]","test_override_uses_only_complete_unique_returned_csv_metadata[duplicate-name]","test_override_uses_only_complete_unique_returned_csv_metadata[missing-columns]","test_override_uses_only_complete_unique_returned_csv_metadata[wrong-width]","test_override_uses_only_complete_unique_returned_csv_metadata[hidden]","test_override_uses_only_complete_unique_returned_csv_metadata[unselected]","test_override_uses_only_complete_unique_returned_csv_metadata[two-sheets]","test_text_override_does_not_enable_other_landing_modes[append]","test_text_override_does_not_enable_other_landing_modes[xlsx]","test_text_override_does_not_enable_other_landing_modes[wrong-sheet]","test_text_override_does_not_enable_other_landing_modes[two-sheets]","test_changed_preview_is_known_409_with_no_recorded_write[different-job]","test_changed_preview_is_known_409_with_no_recorded_write[not-completed-parse-binding]","test_two_normal_sessions_same_columns_cannot_confirm_an_old_generation","test_same_preview_waiting_for_job_completion_is_not_reported_as_changed"],"test_csv_text_override_values":["test_worker_first_landing_text_keeps_original_date_spelling_and_decimal[default-date]","test_worker_first_landing_text_keeps_original_date_spelling_and_decimal[explicit-text]","test_text_correction_retains_original_cell_limit_and_null","test_worker_declines_changed_column_descriptor_before_publishing[ordinal-changed]","test_worker_declines_changed_column_descriptor_before_publishing[name-changed]","test_worker_declines_changed_column_descriptor_before_publishing[inferred-type-changed]"],"test_csv_text_override_chain":["test_real_preview_page_queue_payload_reaches_first_worker_snapshot"]}
+          added={"test_csv_parse_reason":["test_actual_parse_failure_binding_reaches_existing_authorized_get[first-preview]","test_actual_parse_failure_binding_reaches_existing_authorized_get[known-csv]","test_actual_short_record_still_parses_without_csv_reason","test_other_normal_csv_failure_keeps_existing_detail_without_new_reason","test_original_reparse_and_next_real_preview_remove_old_reason","test_unbound_or_inapplicable_metadata_has_no_public_csv_reason[historical]","test_unbound_or_inapplicable_metadata_has_no_public_csv_reason[bare-public]","test_unbound_or_inapplicable_metadata_has_no_public_csv_reason[other-format]","test_unbound_or_inapplicable_metadata_has_no_public_csv_reason[not-failed]","test_unbound_or_inapplicable_metadata_has_no_public_csv_reason[other-error]","test_unbound_or_inapplicable_metadata_has_no_public_csv_reason[missing-job]","test_unbound_or_inapplicable_metadata_has_no_public_csv_reason[different-job]","test_unbound_or_inapplicable_metadata_has_no_public_csv_reason[unknown-reason]","test_unbound_or_inapplicable_metadata_has_no_public_csv_reason[extra-internal-field]"]}
+          assert not set(old)&set(added) and sum(map(len,old.values()))==113 and sum(map(len,added.values()))==14
+          expect=old|added; own=Path(os.environ["OWN"])
+          nodes=["tests/connect/"+mod+".py::"+name for mod,titles in expect.items() for name in titles]
+          assert len(set(nodes))==len(nodes)
+          cmd=[sys.executable,"-m","pytest","-q","--tb=short","--show-capture=no","--basetemp="+str(own/"examples"),"--junitxml="+str(own/"results.xml"),*nodes]
+          with (own/"pytest-console.txt").open("wb") as out:
+              proc=subprocess.run(cmd,timeout=420,stdout=out,stderr=subprocess.STDOUT,check=False)
+          if not (own/"results.xml").is_file():
+              lines=(own/"pytest-console.txt").read_text(errors="replace").splitlines()
+              print("Pytest did not produce its report; no case is counted passed.")
+              for line in lines:
+                  if re.fullmatch(r"(?:ERROR: )?not found: [a-zA-Z0-9_./:\[\]-]+",line): print(line)
+              raise SystemExit(1)
+          rows=ET.parse(own/"results.xml").getroot().findall(".//testcase")
+          seen=[(r.attrib["classname"].split(".")[-1],r.attrib["name"]) for r in rows]
+          assert sorted(seen)==sorted((m,n) for m,ns in expect.items() for n in ns)
+          counts={g:dict(passed=0,failure=0,error=0,skipped=0) for g in ("prior","new")}
+          for (mod,name),row in zip(seen,rows,strict=True):
+              outcome=next((t for t in ("failure","error","skipped") if row.find(t) is not None),"passed")
+              counts["prior" if mod in old else "new"][outcome]+=1
+              print("CSV_REASON_CASE",mod,name,outcome)
+              if outcome in ("failure","error"):
+                  entry=row.find(outcome); trace=(entry.text or "") if entry is not None else ""
+                  loc=re.findall(r"(?m)(?:^|\s)((?:tests|datafoundation)/[a-zA-Z0-9_/]+\.py:[0-9]+)",trace)
+                  if loc: print("CSV_REASON_LOCATIONS",mod,name,*(dict.fromkeys(loc[:2]+loc[-2:])))
+          print("CSV_REASON_BACKEND",json.dumps(counts,sort_keys=True))
+          assert proc.returncode==0 and counts["prior"]["passed"]==113 and counts["new"]["passed"]==14
+          PY
+      - name: Confirm original dependency lock and clean tracked tree
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object server/requirements-dev.lock)" = 8f9d43149dc7c471e772897b6435081ac193b255
+          git diff --exit-code; git diff --cached --exit-code
+          test -z "$(git ls-files --others --exclude-standard)"
+  web:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - name: Check out this exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Set up the established Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install the unchanged locked frontend dependencies
+        id: install
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck the application and tests
+        working-directory: web
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        run: npm run typecheck
+      - name: Lint the application and check the original architecture boundaries
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run lint
+      - name: Build the normal frontend without deploying
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run build
+      - name: Exercise the original file views and the read-only fixed error guidance
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          set -u
+          failed=0
+          run_group() {
+            group="$1"; shift
+            timeout 280s npm test -- "$@" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/df-c32-$group.json" || failed=1
+          }
+          run_group receipt src/features/sources/FileVersion.landingReceipt.test.tsx
+          run_group upload src/features/sources/SourceDetail.upload.test.tsx
+          run_group workbook src/features/sources/FileVersion.xlsxReparse.test.tsx
+          run_group csv src/features/sources/FileVersion.reparse.test.tsx
+          run_group map src/features/sources/FileVersion.landing.test.tsx
+          run_group views src/features/sources/FileVersion.test.tsx src/features/sources/FileVersion.metadata.test.tsx src/features/sources/SourceDetail.test.tsx
+          run_group count src/features/sources/FileVersion.truncation.test.tsx
+          run_group rowopts src/features/sources/FileVersion.csvRows.test.tsx
+          run_group text src/features/sources/FileVersion.textLanding.test.tsx
+          run_group reason src/features/sources/FileVersion.csvFailureReason.test.tsx
+          exit "$failed"
+      - name: Attest every ordinary UI case name and its result at this SHA
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const c27=fs.readFileSync('../.github/workflows/public-file-task-c27.yml','utf8').split('\n').map(x=>x.trim()).find(x=>x.startsWith('const expected='));
+          const prior189=JSON.parse(c27.slice('const expected='.length,-1));
+          const c29=fs.readFileSync('../.github/workflows/public-csv-truncation-c29.yml','utf8').split('\n').find(x=>x.includes(',added=')&&x.includes(',expected={...old,...added}'));
+          const prior54=JSON.parse(c29.split(',added=')[1].split(',expected={...old,...added}')[0]);
+          const c30=fs.readFileSync('../.github/workflows/public-csv-row-options-c30.yml','utf8').split('\n').find(x=>x.includes('const old={...prior189,...prior54},added=')&&x.includes(',expected={...old,...added}'));
+          const prior42=JSON.parse(c30.split(',added=')[1].split(',expected={...old,...added}')[0]);
+          const c31=fs.readFileSync('../.github/workflows/public-csv-text-land-c31.yml','utf8').split('\n').find(x=>x.includes('const old={...prior189,...prior54,...prior42},added=')&&x.includes(',expected={...old,...added}'));
+          const prior84=JSON.parse(c31.split(',added=')[1].split(',expected={...old,...added}')[0]);
+          const old={...prior189,...prior54,...prior42,...prior84},added={"src/features/sources/FileVersion.csvFailureReason.test.tsx":["shows only the fixed ordinary CSV advice through the real app route and keeps the original error","does not create a new route permission to display the advice","offers read-only advice after a first failure with unknown format without opening CSV reparse","does not require or grant a write action merely to read the fixed advice","does not preset parsing parameters from the advice and hides it while the existing editor is open","keeps historical null generic instead of guessing or echoing a reason","keeps empty object generic instead of guessing or echoing a reason","keeps different reason generic instead of guessing or echoing a reason","keeps null reason generic instead of guessing or echoing a reason","keeps numeric reason generic instead of guessing or echoing a reason","keeps array reason generic instead of guessing or echoing a reason","keeps different key generic instead of guessing or echoing a reason","keeps mixed extra key generic instead of guessing or echoing a reason","keeps legacy limit only generic instead of guessing or echoing a reason","keeps string details generic instead of guessing or echoing a reason","keeps array details generic instead of guessing or echoing a reason","does not apply failure advice to ready status","does not apply failure advice to uploaded status","does not apply failure advice to pending status","does not apply failure advice to parsing status","does not apply failure advice to landing status","does not apply failure advice to deleted status","does not infer CSV from the workbook format or filename","does not infer CSV from the unrecognized format or filename","does not infer CSV from the uppercase format or filename","does not infer CSV from the blank format or filename","does not reinterpret the error code empty","does not reinterpret the error code file_too_large","does not reinterpret the error code file_corrupt","does not attribute a reason to unverified job missing","does not attribute a reason to unverified job empty","does not attribute a reason to unverified job malformed","does not attribute a reason to unverified job number","does not carry advice without empty user identity","does not carry advice without invalid user identity","does not carry advice without empty tenant identity","does not carry advice without invalid tenant identity","does not attach a reason to another returned version","does not attach a reason to invalid returned version","does not attach a reason to invalid returned source","does not attach file advice to another returned source metadata","does not attach file advice to invalid returned source metadata","does not attach file advice to non-file source metadata","waits for the existing source read before showing advice, without adding a request","does not use a file reason when the existing source read fails","hides the old advice during a manual refresh and does not retain it after a successful parse","hides the old advice after a failed refresh instead of treating old metadata as fresh","ignores a delayed old version response after navigating to another ordinary version","drops old advice on an identity change until that identity has a fresh response","shows advice for a fresh failed result only after the original manual reparse receipt and all six options match","does not use the previous preview result as a new failed reparse","does not use the different valid job result as a new failed reparse","does not use the invalid job result as a new failed reparse","does not attribute advice to a reparse with mismatched encoding","does not attribute advice to a reparse with mismatched delimiter","does not attribute advice to a reparse with mismatched skip_rows","does not attribute advice to a reparse with mismatched header","does not attribute advice to a reparse with mismatched format_hint","does not attribute advice to a reparse with mismatched sheets","does not treat a new local receipt with unknown format as an identified CSV reparse","does not attribute a reparse reason to a different returned source","does not unlock a reason from an unverified null receipt","does not unlock a reason from an unverified empty receipt","does not unlock a reason from an unverified invalid receipt","does not unlock a reason from an unverified old job receipt","does not display a later reason after an uncertain original reparse outcome or auto-resend it"]},expected={...old,...added};
+          assert.equal(Object.values(old).flat().length,369);assert.equal(Object.values(added).flat().length,66);assert.equal(Object.keys(expected).length,12);
+          const seen=new Set,issues=[],counts={prior:{passed:0,failed:0,notRun:0},new:{passed:0,failed:0,notRun:0}};
+          for(const group of ['receipt','upload','workbook','csv','map','views','count','rowopts','text','reason']){
+            const report=path.join(process.env.RUNNER_TEMP,'df-c32-'+group+'.json');
+            if(!fs.existsSync(report)){issues.push(group+': missing result');continue;}
+            const r=JSON.parse(fs.readFileSync(report,'utf8'));if(!r.success)issues.push(group+': suite failed');
+            for(const f of r.testResults){
+              const name=path.relative(process.cwd(),f.name);assert.ok(Object.hasOwn(expected,name)&&!seen.has(name));seen.add(name);
+              const titles=[],values={passed:0,failed:0,notRun:0};
+              for(const a of f.assertionResults){
+                titles.push(a.title);const k=a.status==='passed'?'passed':a.status==='failed'?'failed':'notRun';
+                values[k]++;counts[Object.hasOwn(old,name)?'prior':'new'][k]++;if(k!=='passed')issues.push(name+': '+k+': '+a.title);
+              }
+              console.log(name,JSON.stringify(values));assert.deepEqual(titles.sort(),[...expected[name]].sort(),name+': complete test names');
+            }
+          }
+          console.log('CSV_REASON_WEB',JSON.stringify({files:seen.size,counts,issues}));
+          assert.equal(seen.size,12);assert.equal(counts.prior.passed,369);assert.equal(counts.new.passed,66);assert.deepEqual(issues,[]);
+          JS
+      - name: Recheck source and original frontend lock
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object web/package-lock.json)" = 0f653ffe0b91994b6090f4a6482cf3ad01eeb583
+          git diff --exit-code; git diff --cached --exit-code
