@@ -1,6 +1,7 @@
 import { Alert, Button, Pagination, Space, Table, Typography } from 'antd';
 import type { ReactElement } from 'react';
 import { visiblePageCsv } from './model';
+import { VirtualResultRows } from './VirtualResultRows';
 import { ResultColumnHeading, ResultValue } from './ResultValue';
 import type { QueryResponse } from './model';
 
@@ -26,6 +27,15 @@ export function renderQueryResultPanel({ result, timezone, page, onPageChange, o
     try { await navigator.clipboard.writeText(result.query_id); onNotice('已复制查询编号。'); }
     catch { onNotice('剪贴板不可用，请手动复制查询编号。'); }
   }
+
+  if (result.rows.length > 200) return <>
+    <Alert type="info" showIcon message={result.applied.summary} />
+    {result.truncated && <Alert type="warning" showIcon message={result.truncated_by === 'bytes' ? `结果体积超限，仅显示前 ${result.row_count} 行。` : `结果超限，仅显示前 ${result.row_count} 行。`} />}
+    <Space wrap><Typography.Text>{result.truncated ? '仅显示' : '共'} {result.row_count} 行 · {result.elapsed_ms} ms</Typography.Text>
+      <Button size="small" onClick={() => { void copyId(); }}>复制查询编号</Button></Space>
+    <Typography.Text type="secondary" copyable={false}>查询编号：{result.query_id}</Typography.Text>
+    <VirtualResultRows result={result} timezone={timezone} onNotice={onNotice} />
+  </>;
 
   return <>
     <Alert type="info" showIcon message={result.applied.summary} />
