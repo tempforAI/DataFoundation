@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Empty, Input, List, Pagination, Space, Table, Tabs, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Empty, Input, List, Pagination, Space, Tabs, Tag, Typography } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { ApiError, request } from '../../api/client';
@@ -10,8 +10,8 @@ import { takeDraft } from '../../shared/draftStore';
 import { businessTime } from '../../shared/format';
 import { permissions, selfExplain } from '../permissions/types';
 import type { DatasetPermission, VisibleColumn } from '../permissions/types';
-import { exportAllowed, newQueryId, restoreTabs, safeDownloadPath, visiblePageCsv } from './model';
-import { ResultColumnHeading, ResultValue } from './ResultValue';
+import { exportAllowed, newQueryId, restoreTabs, safeDownloadPath } from './model';
+import { renderQueryResultPanel } from './QueryResultPanel';
 import type { SqlTab, QueryResponse } from './model';
 import { useSqlWorkspace } from './workspace';
 
@@ -20,7 +20,6 @@ type ExportRequest = components['schemas']['ExportRequest'];
 type ExportResponse = components['schemas']['ExportResponse'];
 type LinkResponse = components['schemas']['LinkResponse'];
 type HistoryResponse = components['schemas']['HistoryResponse'];
-const PAGE_SIZE = 20;
 
 export function Console(): ReactElement {
   const { me } = useSession();
@@ -168,16 +167,6 @@ export function Console(): ReactElement {
     controller.current?.abort();
     setNotice('已停止等待此请求。服务器尚未确认取消；查询可能继续运行。');
   }
-  async function copyPage(): Promise<void> {
-    if (!result) return;
-    try { await navigator.clipboard.writeText(visiblePageCsv(result, resultPage, PAGE_SIZE)); setNotice('已复制当前页的 CSV 文本（公式前缀已安全处理）。'); }
-    catch { setNotice('剪贴板不可用，请手动选择当前页文本。'); }
-  }
-  async function copyId(): Promise<void> {
-    if (!result) return;
-    try { await navigator.clipboard.writeText(result.query_id); setNotice('已复制查询编号。'); }
-    catch { setNotice('剪贴板不可用，请手动复制查询编号。'); }
-  }
   async function exportQuery(format: ExportRequest['format']): Promise<void> {
     if (!result || !executedSql || exportBusy) return;
     setExportBusy(true); setExportError(null);
@@ -258,21 +247,7 @@ export function Console(): ReactElement {
         </Card>}
         {busy && <Alert type="info" message="查询正在执行" showIcon />}
         {!busy && !result && error === null && <Empty description="运行查询后，结果将显示在这里" />}
-        {result && <>
-          <Alert type="info" showIcon message={result.applied.summary} />
-          {result.truncated && <Alert type="warning" showIcon message={result.truncated_by === 'bytes' ? `结果体积超限，仅显示前 ${result.row_count} 行。` : `结果超限，仅显示前 ${result.row_count} 行。`} />}
-          <Space wrap><Typography.Text>{result.truncated ? '仅显示' : '共'} {result.row_count} 行 · {result.elapsed_ms} ms</Typography.Text>
-            <Button size="small" onClick={() => { void copyId(); }}>复制查询编号</Button>
-            <Button size="small" onClick={() => { void copyPage(); }}>复制当前页 CSV</Button></Space>
-          <Typography.Text type="secondary" copyable={false}>查询编号：{result.query_id}</Typography.Text>
-          <Table size="small" scroll={{ x: 'max-content' }} pagination={false}
-            dataSource={result.rows.slice((resultPage - 1) * PAGE_SIZE, resultPage * PAGE_SIZE).map((row, index) => ({ row, index }))} rowKey="index"
-            columns={result.columns.map((column, index) => ({
-              key: index, title: <ResultColumnHeading column={column} />,
-              render: (_value: unknown, record: { row: unknown[] }) => <ResultValue column={column} value={record.row[index]} timezone={me.timezone} />,
-            }))} />
-          <Pagination pageSize={PAGE_SIZE} current={resultPage} total={result.rows.length} showSizeChanger={false} onChange={setResultPage} />
-        </>}
+        {result && renderQueryResultPanel({ result, timezone: me.timezone, page: resultPage, onPageChange: setResultPage, onNotice: setNotice })}
         {exportError !== null && <RequestError error={exportError} />}
         {exported && <Card size="small" title="导出任务"><Space wrap><Typography.Text>任务 {exported.id} · {exported.status}</Typography.Text>
           <Button onClick={() => { void refreshExport(); }} disabled={exportBusy}>刷新状态</Button>
