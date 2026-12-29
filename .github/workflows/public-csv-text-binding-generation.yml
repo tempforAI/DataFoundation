@@ -1,0 +1,131 @@
+name: Generate the optional CSV landing preview binding from the reviewed public sources
+'on':
+  push:
+    branches: ['codex/public-csv-text-bindings-c30-53fd306']
+    paths: ['.github/workflows/public-csv-text-binding-generation.yml']
+permissions:
+  contents: read
+jobs:
+  generate:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CI: 'true'
+      PYTHONDONTWRITEBYTECODE: '1'
+      BASE: '53fd306898df1ef90a08454d6e6159df720c2df4'
+    steps:
+      - name: Check out the exact public C30 fixture
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify every original file, both bindings and the original generators and locks
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = 'refs/heads/codex/public-csv-text-bindings-c30-53fd306'
+          python3 - <<'PY'
+          import os, subprocess
+          def git(*args): return subprocess.check_output(["git", *args])
+          base=os.environ["BASE"]; head=os.environ["GITHUB_SHA"]; flow=".github/workflows/public-csv-text-binding-generation.yml"
+          assert git("rev-parse","HEAD").decode().strip()==head
+          assert git("cat-file","-p",head).split(b"\n\n",1)[0].splitlines().count(b"parent "+base.encode())==1
+          assert git("show","-s","--format=%P",head).decode().split()==[base]
+          assert git("rev-parse",base+"^{tree}").decode().strip()=="08b42c4aaa879b1728e6b45ab0f53b5bc3d1b0a7"
+          old=git("ls-tree","-rz",base).split(b"\0")[:-1]; new=git("ls-tree","-rz",head).split(b"\0")[:-1]
+          only=[r for r in new if r.endswith(b"\t"+flow.encode())]
+          assert len(old)==1380 and len(new)==1381 and len(only)==1 and only[0].startswith(b"100644 blob ")
+          assert old==[r for r in new if r!=only[0]]
+          for path,oid in {"server/datafoundation/api/export_openapi.py":"2d60004fa189d5e749dce21fccce71f63fd2c2c3","server/requirements-dev.lock":"8f9d43149dc7c471e772897b6435081ac193b255","web/package-lock.json":"0f653ffe0b91994b6090f4a6482cf3ad01eeb583","web/package.json":"8c5f0f840f91eac285d5eb8f7c3662f410354b74","web/scripts/api-check.mjs":"041c1e8ca85e4d1c6260f2f7ac9b1a237d9e5662","web/scripts/gen-api.mjs":"c35f7714b248b871d97ef09ef69158089fd773fe","web/src/api/openapi.json":"79c802b5e00facd77b4d7f43267e9af8f202f441","web/src/api/schema.d.ts":"583fd42747241181700f011757bd69c85ec22a62"}.items():
+              assert git("rev-parse","HEAD:"+path).decode().strip()==oid
+          print("C30 1380 original files unchanged; one generation-only workflow; public schema generator and locks frozen.")
+          PY
+      - name: Set up supported Python
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Set up the existing Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install the original locked Python and web packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-c31-api-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+          echo "DF_PYTHON=$own/venv/bin/python" >> "$GITHUB_ENV"
+          npm ci --prefix web --no-audit --no-fund
+      - name: Prove the original C30 OpenAPI and TypeScript bindings are current first
+        working-directory: web
+        run: npm run api:check
+      - name: Apply only the exact four reviewed backend sources in the job checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          def oid(p): return subprocess.check_output(["git","hash-object",p],text=True).strip()
+          reviewed=[["server/datafoundation/connect/files/routes.py","77bfa598e6fec1d74206017c5de3519210c93c60","d81ba9cc8ddbffb5fbd278f9a64086b1381c3cf9",[[13,["from pydantic import BaseModel, ConfigDict, Field, ValidationError\n"],["from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator\n"]],[78,[],["    expected_preview_job_id: UUID | None = None\n"]],[79,[],["    @field_validator(\"expected_preview_job_id\", mode=\"before\")\n","    @classmethod\n","    def _preview_job_id(cls, value: Any) -> UUID | None:\n","        if value is None or isinstance(value, UUID):\n","            return value\n","        if not isinstance(value, str):\n","            raise ValueError(\"preview job id must be a canonical UUID\")\n","        try:\n","            parsed = UUID(value)\n","        except ValueError:\n","            raise ValueError(\"preview job id must be a canonical UUID\") from None\n","        if str(parsed) != value.lower():\n","            raise ValueError(\"preview job id must be a canonical UUID\")\n","        return parsed\n"]],[80,[],["\n"]],[271,["            raise FileFailure(\"file_parse_failed\", \"column_overrides_not_implemented\")\n"],["            if len(body.sheets) != 1:\n","                raise FileFailure(\"file_parse_failed\", \"column_overrides\")\n","            return JobResponse(\n","                job_id=await _service(request).land(\n","                    current_principal(request),\n","                    id,\n","                    tuple(Selection(choice.table_name, choice.name) for choice in body.sheets),\n","                    write_mode=body.write_mode,\n","                    column_overrides=body.sheets[0].column_overrides,\n","                    expected_preview_job_id=body.expected_preview_job_id,\n","                )\n","            )\n","        if body.expected_preview_job_id is not None:\n","            raise FileFailure(\"file_parse_failed\", \"preview_condition_without_override\")\n"]]]],["server/datafoundation/connect/files/service.py","3efb45678aa24ecba081872d8f50de8b6ecbaada","4dff6d88b2cc5e64ec6cff4be372d03448144a82",[[21,["from .preflight import CSV_MAX, ENCODINGS, XLSX_MAX, FileFailure\n"],["from .preflight import CSV_MAX, ENCODINGS, MAX_COLUMNS, MAX_ROWS, XLSX_MAX, FileFailure\n"]],[119,[],["def _text_override_name(\n","    selections: tuple[Selection, ...],\n","    overrides: dict[str, Any] | None,\n","    expected_preview_job_id: UUID | None,\n",") -> str | None:\n","    if overrides is not None and not isinstance(overrides, dict):\n","        raise FileFailure(\"file_parse_failed\", \"column_overrides\")\n","    if not overrides:\n","        if expected_preview_job_id is not None:\n","            raise FileFailure(\"file_parse_failed\", \"preview_condition_without_override\")\n","        return None\n","    if (\n","        len(selections) != 1\n","        or len(overrides) != 1\n","        or not isinstance(expected_preview_job_id, UUID)\n","    ):\n","        raise FileFailure(\"file_parse_failed\", \"column_overrides\")\n","    name, override = next(iter(overrides.items()))\n","    if (\n","        not isinstance(name, str)\n","        or re.fullmatch(r\"[a-z][a-z0-9_]{0,62}\", name) is None\n","        or not isinstance(override, dict)\n","        or override != {\"type\": \"string\"}\n","    ):\n","        raise FileFailure(\"file_parse_failed\", \"column_overrides\")\n","    return name\n","\n","\n","def _text_override_descriptor(sheets: Any, requested: str) -> dict[str, Any]:\n","    if not isinstance(sheets, list) or len(sheets) != 1 or not isinstance(sheets[0], dict):\n","        raise FileFailure(\"file_parse_failed\", \"preview_columns\")\n","    sheet = sheets[0]\n","    rows, cols, columns = sheet.get(\"rows\"), sheet.get(\"cols\"), sheet.get(\"columns\")\n","    if (\n","        sheet.get(\"name\") != \"CSV\"\n","        or sheet.get(\"hidden\") is not False\n","        or sheet.get(\"selected\") is not True\n","        or type(rows) is not int\n","        or not 0 <= rows <= MAX_ROWS\n","        or type(cols) is not int\n","        or not 1 <= cols <= MAX_COLUMNS\n","        or not isinstance(columns, list)\n","        or len(columns) != cols\n","    ):\n","        raise FileFailure(\"file_parse_failed\", \"preview_columns\")\n","    names: set[str] = set()\n","    result: dict[str, Any] | None = None\n","    for ordinal, column in enumerate(columns, 1):\n","        if not isinstance(column, dict) or set(column) != {\"name\", \"type\", \"logical_type\"}:\n","            raise FileFailure(\"file_parse_failed\", \"preview_columns\")\n","        name, kind, logical = column[\"name\"], column[\"type\"], column[\"logical_type\"]\n","        if (\n","            not isinstance(name, str)\n","            or re.fullmatch(r\"[a-z][a-z0-9_]{0,62}\", name) is None\n","            or name in names\n","            or not isinstance(kind, str)\n","            or not isinstance(logical, str)\n","        ):\n","            raise FileFailure(\"file_parse_failed\", \"preview_columns\")\n","        if kind == \"decimal\":\n","            dimensions = re.fullmatch(r\"decimal\\(([1-9][0-9]?),([0-9]{1,2})\\)\", logical)\n","            if dimensions is None:\n","                raise FileFailure(\"file_parse_failed\", \"preview_columns\")\n","            precision, scale = (int(value) for value in dimensions.groups())\n","            if (\n","                not 1 <= precision <= 38\n","                or not 0 <= scale <= precision\n","                or logical != f\"decimal({precision},{scale})\"\n","            ):\n","                raise FileFailure(\"file_parse_failed\", \"preview_columns\")\n","        elif (\n","            kind not in {\"integer\", \"float\", \"boolean\", \"date\", \"timestamp\", \"string\"}\n","            or logical != kind\n","        ):\n","            raise FileFailure(\"file_parse_failed\", \"preview_columns\")\n","        names.add(name)\n","        if name == requested:\n","            result = {\"ordinal\": ordinal, \"name\": name, \"logical_type\": logical}\n","    if result is None:\n","        raise FileFailure(\"file_parse_failed\", \"preview_columns\")\n","    return result\n","\n","\n"]],[317,[],["        column_overrides: dict[str, Any] | None = None,\n","        expected_preview_job_id: UUID | None = None,\n"]],[318,[],["        text_column_name = None\n","        if column_overrides is not None or expected_preview_job_id is not None:\n","            text_column_name = _text_override_name(\n","                selections, column_overrides, expected_preview_job_id\n","            )\n"]],[335,["            current = await tx.fetchrow(\n","                \"\"\"SELECT f.status,f.format,f.sheets::text,f.original_deleted_at,\n"],["            if text_column_name is None:\n","                current = await tx.fetchrow(\n","                    \"\"\"SELECT f.status,f.format,f.sheets::text,f.original_deleted_at,\n"]],[340,["                version,\n","            )\n"],["                    version,\n","                )\n","            else:\n","                current = await tx.fetchrow(\n","                    \"\"\"SELECT f.status,f.format,f.sheets::text,f.original_deleted_at,\n","                        j.status AS job_status,f.job_id,\n","                        (j.tenant_id=f.tenant_id AND j.kind='file_ingest'\n","                         AND j.target_id=f.id AND j.payload->>'phase'='parse') AS preview_job\n","                        FROM df.file_versions f LEFT JOIN df.df_jobs j ON j.id=f.job_id\n","                        WHERE f.id=$1 FOR UPDATE OF f\"\"\",\n","                    version,\n","                )\n","                if current is not None:\n","                    if (\n","                        current[\"job_id\"] != expected_preview_job_id\n","                        or current[\"preview_job\"] is False\n","                    ):\n","                        raise FileFailure(\"file_version_not_ready\", \"preview_changed\")\n","                    if current[\"preview_job\"] is not True:\n","                        raise FileFailure(\"file_version_not_ready\")\n"]],[349,["            sheets = json.loads(current[\"sheets\"])\n"],["            text_override = None\n","            if text_column_name is None:\n","                sheets = json.loads(current[\"sheets\"])\n","            else:\n","                if current[\"format\"] != \"csv\":\n","                    raise FileFailure(\"file_parse_failed\", \"column_overrides\")\n","                try:\n","                    sheets = json.loads(current[\"sheets\"])\n","                except (TypeError, ValueError):\n","                    raise FileFailure(\"file_parse_failed\", \"preview_columns\") from None\n","                text_override = _text_override_descriptor(sheets, text_column_name)\n"]],[361,["            job = await enqueue(\n","                tx,\n","                tenant_id=principal.tenant_id,\n","                kind=\"file_ingest\",\n","                target_id=version,\n","                idempotency_key=f\"file_ingest:{version}:land:{uuid4()}\",\n","                payload={\n","                    \"phase\": \"land\",\n","                    \"actor_id\": str(principal.user_id),\n","                    \"selections\": [\n","                        {\n","                            \"name\": sel.name,\n","                            \"sheet\": None if current[\"format\"] == \"csv\" else sel.sheet,\n","                        }\n","                        for sel in selections\n","                    ],\n","                },\n","                requested_by=principal.user_id,\n","            )\n"],["            if text_override is None:\n","                job = await enqueue(\n","                    tx,\n","                    tenant_id=principal.tenant_id,\n","                    kind=\"file_ingest\",\n","                    target_id=version,\n","                    idempotency_key=f\"file_ingest:{version}:land:{uuid4()}\",\n","                    payload={\n","                        \"phase\": \"land\",\n","                        \"actor_id\": str(principal.user_id),\n","                        \"selections\": [\n","                            {\n","                                \"name\": sel.name,\n","                                \"sheet\": None if current[\"format\"] == \"csv\" else sel.sheet,\n","                            }\n","                            for sel in selections\n","                        ],\n","                    },\n","                    requested_by=principal.user_id,\n","                )\n","            else:\n","                job = await enqueue(\n","                    tx,\n","                    tenant_id=principal.tenant_id,\n","                    kind=\"file_ingest\",\n","                    target_id=version,\n","                    idempotency_key=f\"file_ingest:{version}:land:{uuid4()}\",\n","                    payload={\n","                        \"phase\": \"land\",\n","                        \"actor_id\": str(principal.user_id),\n","                        \"selections\": [\n","                            {\n","                                \"name\": selections[0].name,\n","                                \"sheet\": None,\n","                                \"text_override\": text_override,\n","                            }\n","                        ],\n","                    },\n","                    requested_by=principal.user_id,\n","                )\n"]]]],["server/datafoundation/connect/files/snapshot.py","b011405765ae6628b26f556492a44611453785b5","4a6d1aaecf8e8072a253cac22c9919f4a669b4f3",[[41,[],["class TextColumn:\n","    \"\"\"One service-derived original column identity, never a requested type.\"\"\"\n","\n","    ordinal: int\n","    name: str\n","    logical_type: str\n","\n","    def __post_init__(self) -> None:\n","        if (\n","            type(self.ordinal) is not int\n","            or not 1 <= self.ordinal <= MAX_COLUMNS\n","            or not isinstance(self.name, str)\n","            or not _KEY.fullmatch(self.name)\n","            or not isinstance(self.logical_type, str)\n","        ):\n","            raise FileFailure(\"file_parse_failed\", \"text_override\")\n","        if self.logical_type in _SAFE_TYPES:\n","            return\n","        match = re.fullmatch(r\"decimal\\(([1-9][0-9]?),([0-9]{1,2})\\)\", self.logical_type)\n","        if match is not None:\n","            precision, scale = (int(value) for value in match.groups())\n","            if (\n","                0 <= scale <= precision <= 38\n","                and self.logical_type == f\"decimal({precision},{scale})\"\n","            ):\n","                return\n","        raise FileFailure(\"file_parse_failed\", \"text_override\")\n","\n","\n","@dataclass(frozen=True)\n"]],[44,[],["    text_override: TextColumn | None = None\n"]],[283,[],["    override = selection.text_override\n","    if override is not None:\n","        if not isinstance(override, TextColumn) or not 1 <= override.ordinal <= len(columns):\n","            raise FileFailure(\"file_parse_failed\", \"text_override\")\n","        index = override.ordinal - 1\n","        column = columns[index]\n","        if column.name != override.name or column.logical_type != override.logical_type:\n","            raise FileFailure(\"file_parse_failed\", \"text_override\")\n","        # Cast the original bounded CSV text directly, not a parsed date/number.\n","        # This same tuple is returned for catalog registration after publication.\n","        columns = columns[:index] + (_Column(column.name, \"string\"),) + columns[index + 1 :]\n"]],[357,[],["            if info.format != \"csv\" and any(s.text_override is not None for s in selections):\n","                raise FileFailure(\"file_parse_failed\", \"text_override\")\n"]]]],["server/datafoundation/connect/files/task.py","3f05df1f4cfeb81fcff22b235d3a76ec6b1fa7e4","6f6357e00e5719a97abb49d78eba819a466ccacc",[[27,[],["    TextColumn,\n"]],[37,[],["def _selection(item: dict[str, Any]) -> Selection:\n","    if \"text_override\" not in item:\n","        return Selection(**item)\n","    descriptor = item[\"text_override\"]\n","    if (\n","        set(item) != {\"name\", \"sheet\", \"text_override\"}\n","        or not isinstance(descriptor, dict)\n","        or set(descriptor) != {\"ordinal\", \"name\", \"logical_type\"}\n","    ):\n","        raise FileFailure(\"file_parse_failed\", \"text_override\")\n","    return Selection(item[\"name\"], item[\"sheet\"], TextColumn(**descriptor))\n","\n","\n"]],[266,["        selections = tuple(Selection(**item) for item in ctx.job.payload[\"selections\"])\n","    except (KeyError, TypeError, ValueError):\n"],["        selections = tuple(_selection(item) for item in ctx.job.payload[\"selections\"])\n","    except (FileFailure, KeyError, TypeError, ValueError):\n"]],[306,[],["        if any(sel.text_override is not None for sel in selections) and (\n","            row[\"format\"] != \"csv\" or options.format_hint not in (None, \"csv\") or options.sheets\n","        ):\n","            raise FileFailure(\"file_parse_failed\", \"text_override\")\n"]]]]]
+          assert [r[0] for r in reviewed]==["server/datafoundation/connect/files/routes.py","server/datafoundation/connect/files/service.py","server/datafoundation/connect/files/snapshot.py","server/datafoundation/connect/files/task.py"]
+          for p,old,new,edits in reviewed:
+              assert oid(p)==old
+              raw=Path(p).read_bytes(); lines=raw.decode("utf8").splitlines(keepends=True)
+              for start,before,after in reversed(edits):
+                  assert 0<=start<=len(lines) and lines[start:start+len(before)]==before
+                  lines[start:start+len(before)]=after
+              Path(p).write_bytes("".join(lines).encode("utf8"))
+              assert oid(p)==new
+          assert sorted(subprocess.check_output(["git","diff","--name-only","HEAD"],text=True).splitlines())==sorted(r[0] for r in reviewed)
+          print("The job checkout now has exactly the four reviewed CSV landing sources; no ref was changed.")
+          PY
+      - name: Generate both files with the original repository command
+        working-directory: web
+        run: npm run api:update
+      - name: Require one nullable UUID property and no other public API or TypeScript differences
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import difflib, json, re, subprocess
+          from pathlib import Path
+          def git(*args): return subprocess.check_output(["git",*args])
+          schema="web/src/api/openapi.json"; types="web/src/api/schema.d.ts"
+          assert set(git("diff","--name-only","HEAD").decode().splitlines())==set(["server/datafoundation/connect/files/routes.py","server/datafoundation/connect/files/service.py","server/datafoundation/connect/files/snapshot.py","server/datafoundation/connect/files/task.py"])|{schema,types}
+          old=json.loads(git("show","HEAD:"+schema)); new=json.loads(Path(schema).read_bytes())
+          assert len(old["paths"])==79 and len(old["components"]["schemas"])==186
+          key="expected_preview_job_id"; land="LandBody"
+          assert key not in old["components"]["schemas"][land]["properties"]
+          model=new["components"]["schemas"][land]; prop=model["properties"].pop(key)
+          assert key not in model.get("required",[]) and new==old,"Unexpected API drift outside the optional landing precondition"
+          assert prop["anyOf"]==[{"format":"uuid","type":"string"},{"type":"null"}]
+          assert not set(prop)-{"title","anyOf","default","description"} and prop.get("default") is None
+          assert prop.get("title")=="Expected Preview Job Id" and len(prop.get("description",""))<=320
+          original=git("show","HEAD:"+types).decode(); generated=Path(types).read_bytes().decode()
+          a=original.splitlines(keepends=True); b=generated.splitlines(keepends=True)
+          changes=[z for z in difflib.SequenceMatcher(None,a,b,autojunk=False).get_opcodes() if z[0]!="equal"]
+          assert len(changes)==1 and changes[0][0]=="insert"
+          _,at,end,lo,hi=changes[0]; inserted=b[lo:hi]
+          begin=a.index("        LandBody: {\n"); stop=a.index("        };\n",begin+1)
+          assert begin<at<=stop and lo<hi<=lo+10
+          assert inserted[-1]=="            expected_preview_job_id?: string | null;\n"
+          comment="".join(inserted[:-1]).strip()
+          assert re.fullmatch(r"/\*(?:[^*]|\*(?!/))*\*/",comment,flags=re.S)
+          assert original=="".join(b[:lo]+b[hi:])
+          for p in (schema,types):
+              patch=git("diff","--no-ext-diff","--no-color","--unified=2","HEAD","--",p).decode()
+              assert 0<len(patch.encode())<6500 and patch.count("\ndiff --git ")==0
+              print("GENERATED_BINDING="+json.dumps({"path":p,"sha":git("hash-object",p).decode().strip(),"size":Path(p).stat().st_size,"patch":patch},ensure_ascii=True,separators=(",",":")))
+          print("Verified original operations/models/required keys intact; one optional UUID and its generated TypeScript property.")
+          PY
+      - name: Verify the generated bytes against the actual approved sources again
+        working-directory: web
+        run: npm run api:check
