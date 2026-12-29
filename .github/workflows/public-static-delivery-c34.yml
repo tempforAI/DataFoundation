@@ -1,0 +1,116 @@
+name: Verify ordinary static delivery errors
+'on':
+  push:
+    branches: ['codex/public-static-delivery-c34-338dae9']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - name: Check out only this exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - name: Verify the exact C32 product tree and the scoped baseline or correction
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = 'refs/heads/codex/public-static-delivery-c34-338dae9'
+          python3 - <<'PY'
+          import json, os, subprocess
+          def git(*args): return subprocess.check_output(['git',*args])
+          def files(ref):
+              return {p.decode():tuple(h.decode().split()) for row in git('ls-tree','-rz',ref).split(b'\0') if row for h,p in [row.split(b'\t',1)]}
+          def parents(ref): return git('show','-s','--format=%P',ref).decode().strip().split()
+          base='338dae99f1705f0d11c5b0a1e55632a2bf967c73'; head=os.environ['GITHUB_SHA']; flow='.github/workflows/public-static-delivery-c34.yml'; test='server/tests/api/test_static_delivery_errors.py'
+          assert git('rev-parse','HEAD').decode().strip()==head
+          assert git('rev-parse',base+'^{tree}').decode().strip()=='59d5fa8917e9636456e5432ef29b590e4bc446fa'
+          orig=files(base); tree=files(head); assert len(orig)==1389 and not ({flow,test}&set(orig))
+          shape=json.loads(r'''{"server/datafoundation/api/web.py":["13b4be68fb717a1c35fd78384540090b17442f95","60a5fa859830ea536528cb02cce602a30f45d13c"],"server/datafoundation/api/error_codes.py":["a142175e3a53ea77a7de1265247cb6f6d0357e71","c2aa321fd5e4298daf9dd676ff43d6e27c17b47f"],"docs/12-数据基座接口契约.md":["3a857de854493c1d5bcf6fb6e867d618629695ae","b769f480b695eb692af3e9b66b14e1fe86f6bf25"]}''')
+          assert all(orig[p]==('100644','blob',v[0]) for p,v in shape.items())
+          oldpins=json.loads(r'''{"server/requirements-dev.lock":"8f9d43149dc7c471e772897b6435081ac193b255","server/pyproject.toml":"4dc522adcba641a2ecc3ae7f7867258094affb7e","server/datafoundation/api/app.py":"93cbe3e287a1735bb72b4d42771aefc20f0646b2","server/datafoundation/api/middleware.py":"ea5a3070a6f067e98a2202b4eeb39de9c953b3b8","server/datafoundation/api/errors.py":"b776549c0f3d33992044dcf1fb351aa37459a8c1","server/datafoundation/api/health.py":"3abebc7e43833a0f4e648d7c527306312d89d152","server/datafoundation/api/export_openapi.py":"2d60004fa189d5e749dce21fccce71f63fd2c2c3","web/package-lock.json":"0f653ffe0b91994b6090f4a6482cf3ad01eeb583","web/src/api/openapi.json":"91329ac89842da9f8a62ad61c68d9f757afafa7b","web/src/api/schema.d.ts":"0bf9be2f72c761899b26d5c49836de98472d9d89","server/tests/api/test_web.py":"89a5bc9c97b067b3f15532fb37e184a338f85910","server/tests/api/test_errors.py":"5425c4d03983f9411a0290124fbb9ca1e7ea3ace","server/tests/api/test_health.py":"45ef1de2ada347470b06fdbbb688ff5886f9038f","server/tests/api/test_export_openapi.py":"ec4528b5fb45ed30133e82caa126be5016073f16"}''')
+          assert all(orig[p]==('100644','blob',s) and tree[p]==orig[p] for p,s in oldpins.items())
+          assert set(tree)==set(orig)|{flow,test} and tree[flow][:2]==('100644','blob') and tree[test]==('100644','blob','f8ab4e0e2f1f2735bd2b803cb55e34501ee137ef')
+          assert len(tree)==1391 and all(tree[p]==v for p,v in orig.items() if p not in shape)
+          expectedbase=all(tree[p]==orig[p] for p in shape); corrected=all(tree[p]==('100644','blob',v[1]) for p,v in shape.items())
+          assert expectedbase!=corrected
+          hp=parents(head); assert len(hp)==1
+          if expectedbase: assert hp==[base]
+          else:
+              bp=hp[0]; assert parents(bp)==[base] and files(bp)==orig|{flow:tree[flow],test:tree[test]}
+          print('STATIC_DELIVERY_SOURCE', 'baseline' if expectedbase else 'corrected',len(orig),len(tree), '5 prior nodes / 10 new nodes')
+          PY
+      - name: Set up the locked Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install only the repository hash-locked public wheels
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-c34-static-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+          "$own/venv/bin/python" -c 'import sys; assert sys.version_info[:2] == (3,12); print("Python",sys.version.split()[0])'
+      - name: Check the original full formatting lint and typing gates
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          format_rc=0; lint_rc=0; mypy_rc=0
+          "$OWN/venv/bin/ruff" format --check --no-cache server scripts || format_rc=$?
+          if test "$format_rc" -ne 0; then "$OWN/venv/bin/ruff" format --diff --no-cache server/datafoundation/api/web.py server/datafoundation/api/error_codes.py server/tests/api/test_static_delivery_errors.py || true; fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts || lint_rc=$?
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy") || mypy_rc=$?
+          printf 'STATIC_DELIVERY_CHECKS format=%s lint=%s mypy=%s\n' "$format_rc" "$lint_rc" "$mypy_rc"
+          test "$format_rc" -eq 0 && test "$lint_rc" -eq 0 && test "$mypy_rc" -eq 0
+      - name: Exercise only the fixed ordinary static deliveries and earlier compatibility cases
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        working-directory: server
+        shell: bash
+        run: |
+          set -euo pipefail
+          PIP_NO_INDEX=1 DF_TEST_GATE=1 "$OWN/venv/bin/python" - <<'PY'
+          import json, os, re, subprocess, sys
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          rows=json.loads(r'''[["prior","tests/api/test_web.py::test_absent_build_is_not_fake_success","test_web::test_absent_build_is_not_fake_success"],["prior","tests/api/test_errors.py::test_error_code_table_matches_doc_12_section_5","test_errors::test_error_code_table_matches_doc_12_section_5"],["prior","tests/api/test_errors.py::test_error_body_shape_has_no_request_id_and_omits_empty_details","test_errors::test_error_body_shape_has_no_request_id_and_omits_empty_details"],["prior","tests/api/test_health.py::test_readyz_any_failed_check_is_503_with_category","test_health::test_readyz_any_failed_check_is_503_with_category"],["prior","tests/api/test_export_openapi.py::test_cli_writes_the_file","test_export_openapi::test_cli_writes_the_file"],["new","tests/api/test_static_delivery_errors.py::test_existing_app_pages_keep_html_and_no_store[/app/]","test_static_delivery_errors::test_existing_app_pages_keep_html_and_no_store[/app/]"],["new","tests/api/test_static_delivery_errors.py::test_existing_app_pages_keep_html_and_no_store[/app/catalog]","test_static_delivery_errors::test_existing_app_pages_keep_html_and_no_store[/app/catalog]"],["new","tests/api/test_static_delivery_errors.py::test_existing_app_pages_keep_html_and_no_store[/app/sql?tab=console]","test_static_delivery_errors::test_existing_app_pages_keep_html_and_no_store[/app/sql?tab=console]"],["new","tests/api/test_static_delivery_errors.py::test_existing_hashed_asset_keeps_bytes_media_and_immutable_cache","test_static_delivery_errors::test_existing_hashed_asset_keeps_bytes_media_and_immutable_cache"],["new","tests/api/test_static_delivery_errors.py::test_ordinary_missing_hashed_asset_has_standard_error[installed-build]","test_static_delivery_errors::test_ordinary_missing_hashed_asset_has_standard_error[installed-build]"],["new","tests/api/test_static_delivery_errors.py::test_ordinary_missing_hashed_asset_has_standard_error[empty-build]","test_static_delivery_errors::test_ordinary_missing_hashed_asset_has_standard_error[empty-build]"],["new","tests/api/test_static_delivery_errors.py::test_ordinary_page_without_build_has_standard_error[/app/]","test_static_delivery_errors::test_ordinary_page_without_build_has_standard_error[/app/]"],["new","tests/api/test_static_delivery_errors.py::test_ordinary_page_without_build_has_standard_error[/app/catalog]","test_static_delivery_errors::test_ordinary_page_without_build_has_standard_error[/app/catalog]"],["new","tests/api/test_static_delivery_errors.py::test_ordinary_page_without_build_has_standard_error[/app/sql?tab=console]","test_static_delivery_errors::test_ordinary_page_without_build_has_standard_error[/app/sql?tab=console]"],["new","tests/api/test_static_delivery_errors.py::test_static_delivery_codes_match_documented_generic_table","test_static_delivery_errors::test_static_delivery_codes_match_documented_generic_table"]]'''); own=Path(os.environ['OWN'])
+          nodes=[n for _,n,_ in rows]; expected={t:g for g,_,t in rows}; assert len(rows)==len(set(nodes))==len(expected)==15
+          xml=own/'cases.xml'; out=own/'pytest-output.txt'
+          cmd=[sys.executable,'-m','pytest','-q','--tb=short','--show-capture=no','--basetemp='+str(own/'cases'),'--junitxml='+str(xml),*nodes]
+          with out.open('wb') as stream: result=subprocess.run(cmd,stdout=stream,stderr=subprocess.STDOUT,timeout=180,check=False)
+          assert xml.is_file(), 'No JUnit report; no cases count passed.'
+          seen={}; counts={k:dict(passed=0,failure=0,error=0,skipped=0) for k in ('prior','new')}
+          for r in ET.parse(xml).getroot().findall('.//testcase'):
+              title=r.attrib['classname'].split('.')[-1]+'::'+r.attrib['name']; assert title in expected and title not in seen
+              outcome=next((k for k in ('failure','error','skipped') if r.find(k) is not None),'passed'); seen[title]=outcome
+              counts[expected[title]][outcome]+=1; print('STATIC_DELIVERY_CASE',expected[title],title,outcome)
+              if outcome in ('failure','error'):
+                  e=r.find(outcome); trace=e.text or ''; loc=re.findall(r'(?m)(?:^|\s)((?:tests|datafoundation)/[A-Za-z0-9_./]+\.py:[0-9]+)',trace)
+                  if loc: print('STATIC_DELIVERY_LOC',title,*dict.fromkeys(loc[:2]+loc[-2:]))
+          assert set(seen)==set(expected); print('STATIC_DELIVERY_TOTALS',json.dumps(counts,sort_keys=True))
+          assert result.returncode==0 and counts['prior']['passed']==5 and counts['new']['passed']==10
+          PY
+      - name: Confirm original locks and generated bindings and clean the owned test directory
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object server/requirements-dev.lock)" = 8f9d43149dc7c471e772897b6435081ac193b255
+          test "$(git hash-object web/src/api/openapi.json)" = 91329ac89842da9f8a62ad61c68d9f757afafa7b
+          test "$(git hash-object web/src/api/schema.d.ts)" = 0bf9be2f72c761899b26d5c49836de98472d9d89
+          python3 -c 'import json; p=json.load(open("web/src/api/openapi.json",encoding="utf-8"))["paths"]; assert len(p)==79 and all(x.startswith("/api/v1/") for x in p); print("STATIC_DELIVERY_OPENAPI 79 pinned paths")'
+          git diff --exit-code; git diff --cached --exit-code; test -z "$(git ls-files --others --exclude-standard)"
+          own="$RUNNER_TEMP/df-c34-static-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"; if test -d "$own"; then rm -rf -- "$own"; fi
+          test ! -e "$own"; printf 'STATIC_DELIVERY_CLEAN true\n'
