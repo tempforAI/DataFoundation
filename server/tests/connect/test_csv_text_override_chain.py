@@ -173,8 +173,8 @@ async def test_real_preview_page_queue_payload_reaches_first_worker_snapshot(
         if "INSERT INTO df.dataset_columns" in sql
     ]
     assert registered == [
-        (TENANT, 1, "day", "string", "VARCHAR"),
-        (TENANT, 2, "amount", "decimal(7,3)", "DECIMAL(7,3)"),
+        (TENANT, 1, "day", "string", "VARCHAR", "day"),
+        (TENANT, 2, "amount", "decimal(7,3)", "DECIMAL(7,3)", "amount"),
     ]
     datasets = [args for sql, args in worker_tx.calls if "INSERT INTO df.datasets" in sql]
     assert len(datasets) == 1

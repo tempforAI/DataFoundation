@@ -179,9 +179,9 @@ async def test_worker_first_landing_text_keeps_original_date_spelling_and_decima
         (None, Decimal("1234.000"), None, engine, "DECIMAL(7,3)", "VARCHAR"),
     ]
     assert _registered(tx) == [
-        (TENANT, 1, "day", "string" if corrected else "date", engine),
-        (TENANT, 2, "amount", "decimal(7,3)", "DECIMAL(7,3)"),
-        (TENANT, 3, "note", "string", "VARCHAR"),
+        (TENANT, 1, "day", "string" if corrected else "date", engine, "day"),
+        (TENANT, 2, "amount", "decimal(7,3)", "DECIMAL(7,3)", "amount"),
+        (TENANT, 3, "note", "string", "VARCHAR", "note"),
     ]
     _preserved(root, original, destination, _DATES, identity)
 
@@ -226,8 +226,8 @@ async def test_text_correction_retains_original_cell_limit_and_null(
         (None, Decimal("2.500"), "VARCHAR", "DECIMAL(4,3)"),
     ]
     assert _registered(tx) == [
-        (TENANT, 1, "text_value", "string", "VARCHAR"),
-        (TENANT, 2, "amount", "decimal(4,3)", "DECIMAL(4,3)"),
+        (TENANT, 1, "text_value", "string", "VARCHAR", "text_value"),
+        (TENANT, 2, "amount", "decimal(4,3)", "DECIMAL(4,3)", "amount"),
     ]
     _preserved(root, original, destination, data, identity)
 

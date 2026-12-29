@@ -277,8 +277,8 @@ async def test_land_observed_decimal_precision_and_metadata(root: Path, policy: 
         (args[0], *args[2:]) for sql, args in tx.calls if "INSERT INTO df.dataset_columns" in sql
     ]
     assert registered == [
-        (TENANT, 1, "code", "string", "VARCHAR"),
-        (TENANT, 2, "amount", "decimal(7,3)", "DECIMAL(7,3)"),
+        (TENANT, 1, "code", "string", "VARCHAR", "code"),
+        (TENANT, 2, "amount", "decimal(7,3)", "DECIMAL(7,3)", "amount"),
     ]
 
 

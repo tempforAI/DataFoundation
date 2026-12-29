@@ -1,0 +1,209 @@
+name: Verify original CSV header labels on first landing
+'on':
+  push:
+    branches: ['codex/public-csv-landing-labels-c47-cc778c4']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out this public candidate without persistent credentials
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check the complete C46 parent, changed bindings and exact stage
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = tempforAI/DataFoundation
+          test "$GITHUB_REF" = 'refs/heads/codex/public-csv-landing-labels-c47-cc778c4'
+          python3 - <<'PY'
+          import json,os,subprocess
+          from pathlib import Path
+          def git(*args):return subprocess.check_output(['git',*args])
+          def tree(ref):
+              return {p.decode():tuple(h.decode().split()) for line in git('ls-tree','-rz',ref).split(b'\0') if line for h,p in [line.split(b'\t',1)]}
+          def parents(ref):
+              return [l.split()[1].decode() for l in git('cat-file','-p',ref).split(b'\n\n',1)[0].splitlines() if l.startswith(b'parent ')]
+          full='cc778c4fbc4d3041b289257858768ce2e6a52f6f';head=os.environ['GITHUB_SHA'];flow='.github/workflows/public-csv-landing-labels-c47.yml';test='server/tests/connect/test_csv_landing_labels.py'
+          assert git('rev-parse','HEAD').decode().strip()==head
+          assert git('rev-parse',full+'^{tree}').decode().strip()=='9203fdcc44372379f3960f5af7cab2678792cc30'
+          old=tree(full);current=tree(head)
+          assert len(old)==1414 and len(current)==1416 and flow not in old and test not in old
+          assert current[flow][:2]==('100644','blob')
+          pins=json.loads(r'''{"server/pyproject.toml":"4dc522adcba641a2ecc3ae7f7867258094affb7e","server/requirements-dev.lock":"8f9d43149dc7c471e772897b6435081ac193b255","server/requirements.lock":"8715f1d6a98e44898f924381a493d9bb86cc045a","server/tests/conftest.py":"3491daf33bcb7a95e40188d18619396c44b94d63","server/tests/connect/test_file_task_unit.py":"b7f3dfb69c2b6196a9be82b0124f84316384fe7c","server/tests/connect/test_csv_text_override_values.py":"95302523b27651dfb5628e22dcab64009c3ca00c","server/tests/connect/test_csv_text_override_chain.py":"92a8252080a5d597b59ef200a19bd6ef5a70d25d","server/tests/connect/test_native_csv_preview_rows_reparse.py":"5814b79eaf3a0bb03e02fad550b80c1a1ae37ab6","server/tests/connect/test_csv_logical_rows.py":"7e64f861a55bc2d4a5f3e8870585cb917480d145","server/tests/connect/test_csv_truncated_cells.py":"0221d4727d861ffcd511f59f4f4747ee62d58405","server/tests/connect/test_csv_quoted_import.py":"877779f4fae552f75f4ca587616aefee914926af","server/datafoundation/connect/files/service.py":"4b7542df1b662979b6777233f674f31561fb3323","server/datafoundation/connect/files/routes.py":"d81ba9cc8ddbffb5fbd278f9a64086b1381c3cf9","server/datafoundation/connect/files/preflight.py":"5c84fc57c3ffbc6358146aec552c58f69f692c3d","server/datafoundation/connect/files/snapshot.py":"4a6d1aaecf8e8072a253cac22c9919f4a669b4f3","server/datafoundation/connect/files/task.py":"9b7c455f37ff63bcb7d62e68402c55b19c557976","server/datafoundation/connect/catalog_read.py":"cf6cdc8ff337c2b64c5bb7b2fc863a81c17acfb5","server/datafoundation/engine/factory.py":"c594a5fc434d0bc973d761f6dd65d560c3d09801","server/datafoundation/engine/worker.py":"989bcaf5b94acc10bf45916575613fcd890ab14f","server/migrations/0002_connect.sql":"173157bbed8d983894b4aea6b70e765e697f1c60","docs/06-连接器规范.md":"8e5278349447c4848cd607207dcdf5b869f0c8c8","docs/12-数据基座接口契约.md":"b769f480b695eb692af3e9b66b14e1fe86f6bf25","web/src/features/sources/CsvTextLanding.tsx":"49f0c017e085f2db7790c22b38391897cdaeda2b","web/src/features/catalog/Dataset.tsx":"8b6f5a3e8087555853871beae4102628d4b03e50",".github/workflows/public-csv-text-land-c31.yml":"e4b65bc5758daa0e98b61baa92d91dcb0a72412c"}''')
+          assert all(old[p]==('100644','blob',h) for p,h in pins.items())
+          tests=json.loads(r'''{"server/tests/connect/test_csv_landing_labels.py":"0dc196dd98e4753f25da34c88aa1481c6b40ccf9","server/tests/connect/test_file_task_unit.py":"062ee494d5e2bbcc341b976960a13719b95e222f","server/tests/connect/test_csv_text_override_values.py":"d32c0197dde742eadabce0be2e41fc894e05d590","server/tests/connect/test_csv_text_override_chain.py":"21bfdd0472caa95385732b1618cbc24395d4fc79"}''')
+          product=json.loads(r'''{"server/datafoundation/connect/files/snapshot.py":"7a5edf9048514090ea7b5bd06cb5d564b554a188","server/datafoundation/connect/files/task.py":"76088b0841b51c6a19a89007420d3f1978b6a54a"}''')
+          assert set(tests)-{test}<=old.keys() and set(product)<=old.keys()
+          make=lambda d:{p:('100644','blob',h) for p,h in d.items()}
+          base_map=old|make(tests)|{flow:current[flow]}
+          p=parents(head);assert len(p)==1
+          if current==base_map:
+              assert p==[full]
+              phase='original'
+          else:
+              assert current==base_map|make(product)
+              assert tree(p[0])==base_map and parents(p[0])==[full]
+              phase='labels'
+          for path in [flow,*tests,*product]:
+              assert git('hash-object','--',path).decode().strip()==current[path][2]
+          checks=json.loads(r'''{"server/tests/connect/test_file_task_unit.py":[[280,"code"],[281,"amount"]],"server/tests/connect/test_csv_text_override_values.py":[[182,"day"],[183,"amount"],[184,"note"],[229,"text_value"],[230,"amount"]],"server/tests/connect/test_csv_text_override_chain.py":[[176,"day"],[177,"amount"]]}''')
+          assert sum(len(fields) for fields in checks.values())==9
+          for path,fields in checks.items():
+              before=git('show',full+':'+path).decode().splitlines(keepends=True)
+              for n,label in fields:
+                  line=before[n-1];assert line.endswith('),\n') and line.lstrip().startswith('(TENANT,')
+                  before[n-1]=line[:-3]+', "'+label+'"),\n'
+              assert ''.join(before).encode()==Path(path).read_bytes()
+          rebuilt=Path(test).read_text()
+          for before,after in json.loads(r'''[["    for sql, args in entries:\n        assert \"\".join(sql.split()) == \"\".join(_INSERT.split())\n        assert len(args) == 7 and args[:2] == (TENANT, _DATASET)\n    assert not any(\n        \"label\" in sql for sql, _ in tx.calls if \"INSERT INTO df.dataset_columns\" not in sql\n    )\n    return Observation(info[3], registered, physical, rows)\n","    return Observation(info[3], registered, physical, rows)\n"],["    registered = [(args[0], *args[2:]) for _, args in entries]\n","    for sql, args in entries:\n        assert \"\".join(sql.split()) == \"\".join(_INSERT.split())\n        assert len(args) == 7 and args[:2] == (TENANT, _DATASET)\n    assert not any(\n        \"label\" in sql for sql, _ in tx.calls if \"INSERT INTO df.dataset_columns\" not in sql\n    )\n    registered = [(args[0], *args[2:]) for _, args in entries]\n"],["        assert self.quota is not None\n        self.quota[\"file_bytes_used\"] = len(data)\n",""],["first\\n2026年1月3日,-0.005,second\\n,1234,\\n\"","first\\n\"\n        \"2026年1月3日,-0.005,second\\n,1234,\\n\""]]'''):
+              assert rebuilt.count(before)==1
+              rebuilt=rebuilt.replace(before,after,1)
+          def blob(data):return subprocess.check_output(['git','hash-object','--stdin'],input=data.encode()).decode().strip()
+          assert blob(rebuilt)=='17b64ca3a7bd0698688ae9fc32ce6a6a68e05b31'
+          if phase=='labels':
+              snap=Path('server/datafoundation/connect/files/snapshot.py').read_text()
+              guard='    if len(values) != len(names):\n        return ("",) * len(names)\n'
+              assert snap.count(guard)==1 and blob(snap.replace(guard,'',1))=='e3d35610ba7359c92d82ed164db51f6934c81e64'
+          assert not git('status','--porcelain=v1','--untracked-files=all')
+          print('C47_SOURCE',phase,'original=1414 current=1416 prior_expected_tuples=9 all_other_bytes_frozen')
+          with open(os.environ['GITHUB_ENV'],'a') as output:print('C47_PHASE='+phase,file=output)
+          PY
+          own="$RUNNER_TEMP/df-c47-landing-labels-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own" && test ! -L "$own";mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+      - name: Set up the original Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install the repository wheels using their original hash locks
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$OWN/venv"
+          "$OWN/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$OWN/venv/bin/python" -m pip check
+          "$OWN/venv/bin/python" -c 'import sys,duckdb;assert sys.version_info[:2]==(3,12) and duckdb.__version__=="2.0.1";print("C47_RUNTIME",sys.version.split()[0],duckdb.__version__)'
+      - name: Check original whole-repository Python format lint and mypy
+        shell: bash
+        run: |
+          set -euo pipefail
+          fmt=0;lint=0;typ=0
+          "$OWN/venv/bin/ruff" format --check --no-cache server scripts || fmt=$?
+          if test "$fmt" -ne 0; then "$OWN/venv/bin/ruff" format --diff --no-cache 'server/datafoundation/connect/files/snapshot.py' 'server/datafoundation/connect/files/task.py' 'server/tests/connect/test_file_task_unit.py' 'server/tests/connect/test_csv_text_override_values.py' 'server/tests/connect/test_csv_text_override_chain.py' 'server/tests/connect/test_csv_landing_labels.py' || true;fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts || lint=$?
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy") || typ=$?
+          echo "C47_STATIC format=$fmt lint=$lint mypy=$typ"
+          test "$fmt" -eq 0 && test "$lint" -eq 0 && test "$typ" -eq 0
+      - name: Run only the named synthetic first-landing and compatibility nodes
+        id: tests
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          rc=0
+          PIP_NO_INDEX=1 DF_TEST_GATE=1 timeout 300s "$OWN/venv/bin/python" -m pytest -q -s --tb=short -p no:cacheprovider --basetemp="$OWN/cases" --junitxml="$OWN/cases.xml" \
+            'tests/connect/test_file_task_unit.py::test_land_observed_decimal_precision_and_metadata' \
+            'tests/connect/test_csv_text_override_values.py::test_worker_first_landing_text_keeps_original_date_spelling_and_decimal[default-date]' \
+            'tests/connect/test_csv_text_override_values.py::test_worker_first_landing_text_keeps_original_date_spelling_and_decimal[explicit-text]' \
+            'tests/connect/test_csv_text_override_values.py::test_text_correction_retains_original_cell_limit_and_null' \
+            'tests/connect/test_csv_text_override_chain.py::test_real_preview_page_queue_payload_reaches_first_worker_snapshot' \
+            'tests/connect/test_csv_text_override_values.py::test_worker_declines_changed_column_descriptor_before_publishing[ordinal-changed]' \
+            'tests/connect/test_csv_text_override_values.py::test_worker_declines_changed_column_descriptor_before_publishing[name-changed]' \
+            'tests/connect/test_csv_text_override_values.py::test_worker_declines_changed_column_descriptor_before_publishing[inferred-type-changed]' \
+            'tests/connect/test_native_csv_preview_rows_reparse.py::test_native_csv_preview_reparse_skip_rows_and_header' \
+            'tests/connect/test_csv_logical_rows.py::test_csv_middle_empty_row_and_escaped_text_survive_first_snapshot' \
+            'tests/connect/test_csv_truncated_cells.py::test_csv_excludes_logical_skip_and_first_nonempty_header' \
+            'tests/connect/test_csv_truncated_cells.py::test_csv_without_header_counts_first_nonempty_record' \
+            'tests/connect/test_csv_quoted_import.py::test_quoted_csv_preview_and_first_snapshot_values[single_quote_gb18030_batch_257]' \
+            'tests/connect/test_csv_landing_labels.py::test_csv_landing_labels_keep_original_chinese_and_camel_case_after_skip' \
+            'tests/connect/test_csv_landing_labels.py::test_csv_landing_labels_decline_duplicate_and_normalized_collisions' \
+            'tests/connect/test_csv_landing_labels.py::test_csv_without_header_keeps_first_body_row_and_empty_labels' \
+            'tests/connect/test_csv_landing_labels.py::test_csv_landing_labels_preserve_fifty_characters_without_rewriting_others' \
+            'tests/connect/test_csv_landing_labels.py::test_csv_text_correction_keeps_header_label_original_values_and_decimal' >"$OWN/cases.log" 2>&1 || rc=$?
+          echo "C47_TEST_RC $rc"
+          exit "$rc"
+      - name: Verify exact JUnit cases and distinguish all three sets
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$OWN/venv/bin/python" - <<'PY'
+          import json,os,re
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          work=Path(os.environ['OWN']);groups=json.loads(r'''{"original_plus_label":["tests/connect/test_file_task_unit.py::test_land_observed_decimal_precision_and_metadata","tests/connect/test_csv_text_override_values.py::test_worker_first_landing_text_keeps_original_date_spelling_and_decimal[default-date]","tests/connect/test_csv_text_override_values.py::test_worker_first_landing_text_keeps_original_date_spelling_and_decimal[explicit-text]","tests/connect/test_csv_text_override_values.py::test_text_correction_retains_original_cell_limit_and_null","tests/connect/test_csv_text_override_chain.py::test_real_preview_page_queue_payload_reaches_first_worker_snapshot"],"original_unchanged":["tests/connect/test_csv_text_override_values.py::test_worker_declines_changed_column_descriptor_before_publishing[ordinal-changed]","tests/connect/test_csv_text_override_values.py::test_worker_declines_changed_column_descriptor_before_publishing[name-changed]","tests/connect/test_csv_text_override_values.py::test_worker_declines_changed_column_descriptor_before_publishing[inferred-type-changed]","tests/connect/test_native_csv_preview_rows_reparse.py::test_native_csv_preview_reparse_skip_rows_and_header","tests/connect/test_csv_logical_rows.py::test_csv_middle_empty_row_and_escaped_text_survive_first_snapshot","tests/connect/test_csv_truncated_cells.py::test_csv_excludes_logical_skip_and_first_nonempty_header","tests/connect/test_csv_truncated_cells.py::test_csv_without_header_counts_first_nonempty_record","tests/connect/test_csv_quoted_import.py::test_quoted_csv_preview_and_first_snapshot_values[single_quote_gb18030_batch_257]"],"new":["tests/connect/test_csv_landing_labels.py::test_csv_landing_labels_keep_original_chinese_and_camel_case_after_skip","tests/connect/test_csv_landing_labels.py::test_csv_landing_labels_decline_duplicate_and_normalized_collisions","tests/connect/test_csv_landing_labels.py::test_csv_without_header_keeps_first_body_row_and_empty_labels","tests/connect/test_csv_landing_labels.py::test_csv_landing_labels_preserve_fifty_characters_without_rewriting_others","tests/connect/test_csv_landing_labels.py::test_csv_text_correction_keeps_header_label_original_values_and_decimal"]}''')
+          expected={}
+          for group,ids in groups.items():
+              for node in ids:
+                  module,name=node.split('::');key=(module.removesuffix('.py').replace('/','.'),name)
+                  assert key not in expected;expected[key]=group
+          results={g:{'passed':0,'failed':0,'not_run':0} for g in groups}
+          seen=set()
+          for case in ET.parse(work/'cases.xml').getroot().iter('testcase'):
+              key=case.attrib.get('classname'),case.attrib.get('name')
+              assert key in expected and key not in seen;seen.add(key)
+              problems=[x for x in case if x.tag in {'failure','error','skipped'}]
+              status='passed' if not problems else ('not_run' if problems[0].tag=='skipped' else 'failed')
+              grp=expected[key];results[grp][status]+=1
+              print('C47_CASE',grp,key[0]+'::'+key[1],status)
+              for issue in problems:
+                  spots=sorted(set(re.findall(r'((?:test_(?:file|csv|native_csv)[a-z0-9_]+|snapshot|task)\.py:\d+)',issue.text or '')))
+                  print('C47_LOC',issue.tag,' '.join(spots) or 'no-matching-source-line')
+          for key in set(expected)-seen:results[expected[key]]['not_run']+=1
+          print('C47_COUNTS',json.dumps({'phase':os.environ['C47_PHASE'],'groups':results},sort_keys=True,separators=(',',':')))
+          assert seen==set(expected) and len(seen)==18
+          assert all(x['passed']==len(groups[g]) and not x['failed'] and not x['not_run'] for g,x in results.items())
+          PY
+      - name: Confirm the five newly owned upload and Parquet pairs without exposing values
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$OWN/venv/bin/python" - <<'PY'
+          import json,os,stat
+          from pathlib import Path
+          from uuid import UUID
+          temp=Path(os.environ['OWN'])/'cases';assert temp.is_dir() and not temp.is_symlink()
+          tenant,source=str(UUID(int=1)),str(UUID(int=2))
+          versions=[str(UUID(int=n)) for n in (4711,4712,4713,4714,4715)]
+          found={}
+          for case in temp.iterdir():
+              if case.is_symlink() or not case.is_dir():continue
+              for v in versions:
+                  original=case/'incoming'/tenant/(v+'.upload')
+                  if not original.exists():continue
+                  assert v not in found and original.is_file() and not original.is_symlink() and original.resolve()==original
+                  dest=case/'files'/tenant/source/v/'selected.parquet'
+                  assert dest.is_file() and not dest.is_symlink() and dest.resolve()==dest
+                  a,b=original.stat(),dest.stat()
+                  assert 0<a.st_size<=2048 and b.st_size>0 and stat.S_IMODE(b.st_mode)==0o400
+                  assert not list((case/'tmp'/'worker'/tenant).iterdir())
+                  assert not list((case/'extensions').iterdir())
+                  assert sorted((case/'files'/tenant).rglob('*.parquet'))==[dest]
+                  assert not any(x.name.startswith('.land-') for x in dest.parent.parent.iterdir())
+                  found[v]=((a.st_dev,a.st_ino),(b.st_dev,b.st_ino))
+          print('C47_OWNED',json.dumps({'expected':len(versions),'uploads_with_unique_snapshot':len(found)},sort_keys=True,separators=(',',':')))
+          assert set(found)==set(versions) and len({i for pair in found.values() for i in pair})==10
+          PY
+      - name: Verify unchanged originals and clean only the owned temporary directory
+        if: always() && !cancelled() && steps.source.outcome == 'success' && env.OWN != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$OWN" = "$RUNNER_TEMP/df-c47-landing-labels-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" && test -d "$OWN" && test ! -L "$OWN"
+          rm -r -- "$OWN";test ! -e "$OWN"
+          git diff --exit-code HEAD -- .
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
+          echo 'C47_CLEAN true'
