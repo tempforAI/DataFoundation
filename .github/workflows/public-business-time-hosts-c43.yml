@@ -1,0 +1,218 @@
+name: Verify the existing business-time tests in two independently observed host timezones
+'on':
+  push:
+    branches: ['codex/public-business-time-c43-fbf86e0']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the exact public two-file verification candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Freeze the complete C42 tree, original test bodies and original application configuration
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = tempforAI/DataFoundation && test "$GITHUB_REF" = 'refs/heads/codex/public-business-time-c43-fbf86e0'
+          python3 - <<'PY'
+          import json,os,subprocess
+          def git(*args):return subprocess.check_output(['git',*args])
+          def tree(commit):
+              return {p.decode():tuple(h.decode().split()) for l in git('ls-tree','-rz',commit).split(b'\0') if l for h,p in [l.split(b'\t',1)]}
+          head=os.environ['GITHUB_SHA'];base='fbf86e026aa12ddc2b608fca4577469b70ce8d3b';flow='.github/workflows/public-business-time-hosts-c43.yml';observer='web/scripts/observe-host-time-c43.mjs'
+          assert git('rev-parse','HEAD').decode().strip()==head
+          parents=[s.split()[1].decode() for s in git('cat-file','-p',head).split(b'\n\n',1)[0].splitlines() if s.startswith(b'parent ')]
+          assert parents==[base] and git('rev-parse',base+'^{tree}').decode().strip()=='1cf7414c4ff6f2d5f0eaa28a3e1b959bc3b81cb6'
+          original=tree(base);actual=tree(head)
+          assert len(original)==1407 and len(actual)==1409 and flow not in original and observer not in original
+          assert actual[observer]==('100644','blob','a81d08f5c93a90b2405df609fc19814a3ab4233d') and actual[flow][:2]==('100644','blob')
+          assert actual==original|{observer:actual[observer],flow:actual[flow]}
+          assert all(git('hash-object','--',p).decode().strip()==actual[p][2] for p in (flow,observer))
+          for p,h in json.loads(r'''{"web/package.json":"8c5f0f840f91eac285d5eb8f7c3662f410354b74","web/package-lock.json":"0f653ffe0b91994b6090f4a6482cf3ad01eeb583","web/tsconfig.json":"58ec6ef3518356c7c916c33bbbfa898165678940","web/eslint.config.js":"4ded14860402274adf58defb1a7c376a3cd49c7f","web/vite.config.ts":"68184d069b95eb956a96c6e8190f7217fb64ebe9","web/src/shared/format.tsx":"115bdbf7025dd349d2ab47d56b8aa3305d89e9d1","web/src/shared/format.test.tsx":"5db2cd753ebadf2f344e460fd222e1063d1d054e","web/src/features/sql/ResultValue.tsx":"3f3f633773bf6f2fa583755fddc1d468636209d7","web/src/features/sql/ResultValue.test.tsx":"872e2e4c25cb2052f38e3569bc09deddbd5d57c8","web/src/features/sql/model.ts":"d24cea4e37d9e3be7da6e3bff68bc5bdfd949e9a","web/src/app/session.tsx":"28dd71b760178ef9951b17e53f5225a5ae9e8252","web/src/app/App.tsx":"5ce9e1a11643ec806b1a49caf494534b12feda87","web/src/features/sql/Console.tsx":"42a91b0a88835d9449df7fc4d76f8a6d220624f5","web/src/features/sql/QueryResultPanel.tsx":"c9fde7e84585cd5817989afa69f06cc662288dde","web/src/features/sql/VirtualResultRows.tsx":"a24a5cedcb1d3a28c47eed392ac9091fa76c2eb4","web/src/api/client.ts":"82ba5441f056ef18ea227c740737714feb1da9b0","web/src/api/schema.d.ts":"0bf9be2f72c761899b26d5c49836de98472d9d89","web/scripts/arch-check.mjs":"af6d10662551785a785504d8b6de902035bdc898","web/scripts/check-startup-budget.mjs":"87aebf6f202243f939e77e7a07c98d6a46cdd37a","web/src/shared/RequestState.tsx":"db4dfcac8d62f9f11a545e98131fc8378cb032bf","web/src/shared/RequestIdHint.tsx":"4d09c9574fc92eb3273e3c768558789ebf4cc317",".github/workflows/public-request-id-c42.yml":"3887a6daa36fcca53594a09be4402faef8c7501a"}''').items():
+              assert original[p]==('100644','blob',h) and actual[p]==original[p]
+          assert not git('status','--porcelain=v1','--untracked-files=all')
+          print('C43_SOURCE original',len(original),'current',len(actual),'only two CI files added; all product and test bytes frozen')
+          PY
+      - name: Select the original Node version without a shared package cache
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install the exact original lock in this job
+        id: install
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node -p process.versions.node)" = 24.22.3
+          own="$RUNNER_TEMP/df-c43-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own" && test ! -L "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          npm ci --no-audit --no-fund
+          node --input-type=commonjs <<'JS'
+          const fs=require('node:fs'),assert=require('node:assert/strict');
+          const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+          for (const [key,v] of Object.entries({vitest:'5.1.2',jsdom:'31.3.0',react:'18.3.1'})) {
+            assert.equal(lock.packages['node_modules/'+key].version,v);
+            assert.equal(JSON.parse(fs.readFileSync('node_modules/'+key+'/package.json','utf8')).version,v);
+          }
+          console.log('C43_LOCK Node 24.22.3 Vitest 5.1.2 jsdom 31.3.0 React 18.3.1');
+          JS
+      - name: Typecheck and lint the original web source and the explicit CI observer
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          type_rc=0; lint_rc=0
+          npm run typecheck || type_rc=$?
+          npm run lint || lint_rc=$?
+          echo "C43_STATIC type=$type_rc lint_arch=$lint_rc"
+          test "$type_rc" -eq 0 && test "$lint_rc" -eq 0
+      - name: Bind the observer only for these invocations while inheriting the original Vite configuration
+        id: bind
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          config_dir="$GITHUB_WORKSPACE/web/.c43-host-config-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$config_dir" && test ! -L "$config_dir"
+          mkdir -m 700 -- "$config_dir"
+          echo "C43_CONFIG_DIR=$config_dir" >> "$GITHUB_ENV"
+          cat > "$OWN/config.original" <<'MODULE'
+          import assert from 'node:assert/strict';
+          import original from '../vite.config.ts';
+          assert.ok(original && typeof original === 'object' && original.test && Array.isArray(original.plugins));
+          assert.equal(original.base, '/app/');
+          assert.equal(original.test.environment, 'jsdom');
+          assert.deepEqual(original.test.include, ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs']);
+          assert.equal(original.test.restoreMocks, true);
+          assert.equal(Object.hasOwn(original.test, 'setupFiles'), false, 'Do not replace any original setup');
+          const setup = './scripts/observe-host-time-c43.mjs';
+          const applied = { ...original, test: { ...original.test, setupFiles: [setup] } };
+          assert.deepEqual(Reflect.ownKeys(applied), Reflect.ownKeys(original));
+          for (const k of Reflect.ownKeys(original)) if (k !== 'test') assert.equal(applied[k], original[k]);
+          assert.deepEqual(Reflect.ownKeys(applied.test).filter(k => k !== 'setupFiles'), Reflect.ownKeys(original.test));
+          for (const k of Reflect.ownKeys(original.test)) assert.equal(applied.test[k], original.test[k]);
+          console.info('C43_CONFIG_BIND ' + JSON.stringify({ inherited: true, environment: original.test.environment, setup }));
+          export default applied;
+          MODULE
+          cp -- "$OWN/config.original" "$config_dir/host.config.mjs"
+          chmod 400 "$OWN/config.original" "$config_dir/host.config.mjs"
+          cmp -- "$OWN/config.original" "$config_dir/host.config.mjs"
+          sha256sum "$OWN/config.original" | cut -d' ' -f1 > "$OWN/config.sha256"
+      - name: Run only the two original time-display tests with UTC as the host timezone
+        if: always() && !cancelled() && steps.bind.outcome == 'success'
+        working-directory: web
+        env:
+          TZ: 'UTC'
+          NO_COLOR: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 140s npm test -- 'src/shared/format.test.tsx' 'src/features/sql/ResultValue.test.tsx' \
+            --testNamePattern='(?:uses the supplied business timezone, not browser timezone|displays returned zoned instants in business time and keeps dates and local timestamps unchanged)$' \
+            --config="$C43_CONFIG_DIR/host.config.mjs" \
+            --reporter=default --reporter=json --outputFile="$OWN/utc.json" >"$OWN/utc.log" 2>&1 || rc=$?
+          cat "$OWN/utc.log"
+          echo "C43_CLI host=$TZ rc=$rc"
+          exit "$rc"
+      - name: Run only the two original time-display tests with Asia/Shanghai as the host timezone
+        if: always() && !cancelled() && steps.bind.outcome == 'success'
+        working-directory: web
+        env:
+          TZ: 'Asia/Shanghai'
+          NO_COLOR: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 140s npm test -- 'src/shared/format.test.tsx' 'src/features/sql/ResultValue.test.tsx' \
+            --testNamePattern='(?:uses the supplied business timezone, not browser timezone|displays returned zoned instants in business time and keeps dates and local timestamps unchanged)$' \
+            --config="$C43_CONFIG_DIR/host.config.mjs" \
+            --reporter=default --reporter=json --outputFile="$OWN/shanghai.json" >"$OWN/shanghai.log" 2>&1 || rc=$?
+          cat "$OWN/shanghai.log"
+          echo "C43_CLI host=$TZ rc=$rc"
+          exit "$rc"
+      - name: Attest both actual window clocks and each original test outcome
+        if: always() && !cancelled() && steps.bind.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=commonjs <<'JS'
+          const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+          const fmt='src/shared/format.test.tsx',rv='src/features/sql/ResultValue.test.tsx';
+          const expected={
+            [fmt]:{'uses the supplied business timezone, not browser timezone':'passed'},
+            [rv]:{'displays returned zoned instants in business time and keeps dates and local timestamps unchanged':'passed',
+              'labels only real float wire sentinels and preserves ordinary and masked strings':'unselected',
+              'keeps exact numeric strings and distinguishes the returned null from an empty string':'unselected'}
+          };
+          const observations={},totals={passed:0,failed:0,unselected:0,unknown:0};
+          for(const [slug,zone,day,hour,offsetMinutes] of [['utc','UTC',24,18,0],['shanghai','Asia/Shanghai',25,2,-480]]){
+            const report=JSON.parse(fs.readFileSync(path.join(process.env.OWN,slug+'.json'),'utf8'));
+            const suites=report.testResults.map(s=>[path.relative(process.cwd(),s.name),s]);
+            assert.deepEqual(suites.map(x=>x[0]).sort(),[fmt,rv].sort());
+            const outcomes=[];
+            for(const [suite,r] of suites){
+              const tests=r.assertionResults.map(x=>[x.title,x.status]);
+              assert.deepEqual(tests.map(x=>x[0]).sort(),Object.keys(expected[suite]).sort());
+              for(const [title,status] of tests){
+                const kind=status==='passed'?'passed':status==='failed'?'failed':
+                  status==='pending'||status==='skipped'?'unselected':'unknown';
+                totals[kind]++;outcomes.push([suite,title,kind]);
+                console.log('C43_ORIGINAL_TEST',zone,kind,suite,title);
+              }
+            }
+            const lines=fs.readFileSync(path.join(process.env.OWN,slug+'.log'),'utf8')
+              .split(/\r?\n/).map(x=>x.replace(/\x1b\[[0-9;]*m/g,'').trim());
+            const binding='C43_CONFIG_BIND ';
+            const bound=lines.filter(x=>x.startsWith(binding)).map(x=>JSON.parse(x.slice(binding.length)));
+            assert.ok(bound.length>=1,'the original imported config and the one temporary addition must have been loaded');
+            for(const b of bound)assert.deepEqual(b,{inherited:true,environment:'jsdom',setup:'./scripts/observe-host-time-c43.mjs'});
+            const marker='C43_HOST_CONTEXT ';
+            const rows=lines.filter(x=>x.startsWith(marker)).map(x=>JSON.parse(x.slice(marker.length)));
+            assert.deepEqual(rows.map(o=>o.suite).sort(),[fmt,rv].sort(),'each executed original suite needs its own actual jsdom host observation');
+            for(const o of rows)assert.deepEqual(o,{suite:o.suite,zone,day,hour,offsetMinutes});
+            observations[zone]=rows;
+            for(const [suite,title,kind] of outcomes)assert.equal(kind,expected[suite][title]);
+            assert.equal(report.success,true);
+          }
+          assert.deepEqual(totals,{passed:4,failed:0,unselected:4,unknown:0});
+          assert.notEqual(observations.UTC[0].day,observations['Asia/Shanghai'][0].day);
+          assert.notEqual(observations.UTC[0].hour,observations['Asia/Shanghai'][0].hour);
+          assert.notEqual(observations.UTC[0].offsetMinutes,observations['Asia/Shanghai'][0].offsetMinutes);
+          console.log('C43_BUSINESS_TIME '+JSON.stringify({uniqueSelected:2,executions:4,uniqueUnselected:2,
+            unselectedOccurrences:4,counts:totals,hostObservations:observations}));
+          JS
+      - name: Verify that no original file changed and clean only this job's reports
+        if: always() && !cancelled() && steps.source.outcome == 'success' && env.OWN != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$OWN" = "$RUNNER_TEMP/df-c43-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -d "$OWN" && test ! -L "$OWN"
+          config_dir="$GITHUB_WORKSPACE/web/.c43-host-config-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if test -e "$config_dir" || test -L "$config_dir"; then
+            test "$config_dir" = "$C43_CONFIG_DIR" && test -d "$config_dir" && test ! -L "$config_dir"
+            test "$(find "$config_dir" -mindepth 1 -maxdepth 1 -printf '%f\n')" = host.config.mjs
+            test -f "$config_dir/host.config.mjs" && test ! -L "$config_dir/host.config.mjs"
+            cmp -- "$OWN/config.original" "$config_dir/host.config.mjs"
+            test "$(sha256sum "$config_dir/host.config.mjs" | cut -d' ' -f1)" = "$(cat "$OWN/config.sha256")"
+            rm -- "$config_dir/host.config.mjs"; rmdir -- "$config_dir"
+          fi
+          test ! -e "$config_dir" && test ! -L "$config_dir"
+          git diff --exit-code HEAD -- .; test -z "$(git status --porcelain=v1 --untracked-files=all)"
+          rm -r -- "$OWN"; test ! -e "$OWN"
+          echo 'C43_CLEAN true'
