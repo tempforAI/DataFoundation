@@ -11,12 +11,13 @@ type QueryResultPanelProps = {
   page: number;
   onPageChange: (page: number) => void;
   onNotice: (message: string) => void;
+  exportMaxRows?: number;
 };
 
 const PAGE_SIZE = 20;
 
 // Return a direct Fragment so the surrounding Ant Design Space preserves its item spacing.
-export function renderQueryResultPanel({ result, timezone, page, onPageChange, onNotice }: QueryResultPanelProps): ReactElement {
+export function renderQueryResultPanel({ result, timezone, page, onPageChange, onNotice, exportMaxRows }: QueryResultPanelProps): ReactElement {
   async function copyPage(): Promise<void> {
     if (!result) return;
     try { await navigator.clipboard.writeText(visiblePageCsv(result, page, PAGE_SIZE)); onNotice('已复制当前页的 CSV 文本（公式前缀已安全处理）。'); }
@@ -28,9 +29,17 @@ export function renderQueryResultPanel({ result, timezone, page, onPageChange, o
     catch { onNotice('剪贴板不可用，请手动复制查询编号。'); }
   }
 
+  const truncationMessage = result.truncated_by === 'bytes' ? `结果体积超限，仅显示前 ${result.row_count} 行。`
+    : result.truncated_by === 'rows' ? `结果超限，仅显示前 ${result.row_count} 行。`
+    : `结果已截断，仅显示前 ${result.row_count} 行。`;
+  const exportSuggestion = result.truncated === true && (result.truncated_by === 'rows' || result.truncated_by === 'bytes')
+    && Number.isSafeInteger(result.row_count) && result.row_count >= 0
+    && typeof exportMaxRows === 'number' && Number.isSafeInteger(exportMaxRows) && exportMaxRows > 0
+    ? `可在工具栏导出，最多 ${new Intl.NumberFormat('zh-CN').format(exportMaxRows)} 行。` : undefined;
+
   if (result.rows.length > 200) return <>
     <Alert type="info" showIcon message={result.applied.summary} />
-    {result.truncated && <Alert type="warning" showIcon message={result.truncated_by === 'bytes' ? `结果体积超限，仅显示前 ${result.row_count} 行。` : `结果超限，仅显示前 ${result.row_count} 行。`} />}
+    {result.truncated && <Alert type="warning" showIcon message={truncationMessage} description={exportSuggestion} />}
     <Space wrap><Typography.Text>{result.truncated ? '仅显示' : '共'} {result.row_count} 行 · {result.elapsed_ms} ms</Typography.Text>
       <Button size="small" onClick={() => { void copyId(); }}>复制查询编号</Button></Space>
     <Typography.Text type="secondary" copyable={false}>查询编号：{result.query_id}</Typography.Text>
@@ -39,7 +48,7 @@ export function renderQueryResultPanel({ result, timezone, page, onPageChange, o
 
   return <>
     <Alert type="info" showIcon message={result.applied.summary} />
-    {result.truncated && <Alert type="warning" showIcon message={result.truncated_by === 'bytes' ? `结果体积超限，仅显示前 ${result.row_count} 行。` : `结果超限，仅显示前 ${result.row_count} 行。`} />}
+    {result.truncated && <Alert type="warning" showIcon message={truncationMessage} description={exportSuggestion} />}
     <Space wrap><Typography.Text>{result.truncated ? '仅显示' : '共'} {result.row_count} 行 · {result.elapsed_ms} ms</Typography.Text>
       <Button size="small" onClick={() => { void copyId(); }}>复制查询编号</Button>
       <Button size="small" onClick={() => { void copyPage(); }}>复制当前页 CSV</Button></Space>

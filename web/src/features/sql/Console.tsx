@@ -247,7 +247,9 @@ export function Console(): ReactElement {
         </Card>}
         {busy && <Alert type="info" message="查询正在执行" showIcon />}
         {!busy && !result && error === null && <Empty description="运行查询后，结果将显示在这里" />}
-        {result && renderQueryResultPanel({ result, timezone: me.timezone, page: resultPage, onPageChange: setResultPage, onNotice: setNotice })}
+        {result && renderQueryResultPanel({ result, timezone: me.timezone, page: resultPage, onPageChange: setResultPage, onNotice: setNotice,
+          ...(canExport && !tree.busy && tree.error === null ? { exportMaxRows: me.limits.export.max_rows } : {}),
+        })}
         {exportError !== null && <RequestError error={exportError} />}
         {exported && <Card size="small" title="导出任务"><Space wrap><Typography.Text>任务 {exported.id} · {exported.status}</Typography.Text>
           <Button onClick={() => { void refreshExport(); }} disabled={exportBusy}>刷新状态</Button>
