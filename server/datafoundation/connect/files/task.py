@@ -36,6 +36,10 @@ from .snapshot import (
 )
 
 
+class _CsvParseFailure(FileFailure):
+    """Known width failure after this attempt identified a CSV."""
+
+
 def _selection(item: dict[str, Any]) -> Selection:
     if "text_override" not in item:
         return Selection(**item)
@@ -91,11 +95,16 @@ def _preview(
             raise FileFailure("file_parse_failed", "worksheet_selection")
         sheets: list[dict[str, Any]] = []
         if info.format == "csv":
-            columns, count, truncated_cells = _prepare_counted_columns(
-                lambda: _csv_rows_with_truncation(raw, info, delimiter=options.delimiter),
-                skip_rows=options.skip_rows,
-                header=options.header,
-            )
+            try:
+                columns, count, truncated_cells = _prepare_counted_columns(
+                    lambda: _csv_rows_with_truncation(raw, info, delimiter=options.delimiter),
+                    skip_rows=options.skip_rows,
+                    header=options.header,
+                )
+            except FileFailure as exc:
+                if exc.code == "file_parse_failed" and exc.limit == "inconsistent_columns":
+                    raise _CsvParseFailure(exc.code, exc.limit) from None
+                raise
             sheets.append(
                 {
                     "name": "CSV",
@@ -212,21 +221,47 @@ def register(registry: Registry, root: Path, extensions: Path) -> None:
             )
         except (FileFailure, ValueError, TypeError, duckdb.Error) as exc:
             code = exc.code if isinstance(exc, FileFailure) else "file_parse_failed"
+            details = None
+            if (
+                isinstance(exc, _CsvParseFailure)
+                and exc.code == "file_parse_failed"
+                and exc.limit == "inconsistent_columns"
+            ):
+                details = json.dumps(
+                    {
+                        "_df_csv_parse_reason": {
+                            "job_id": str(ctx.job.id),
+                            "reason": "inconsistent_columns",
+                        }
+                    }
+                )
             async with ctx.tenant() as tx:
                 await _mine(tx, ctx)
                 await tx.execute(
                     """UPDATE df.file_versions SET status='failed',error_code=$3,
+                        error_details=CASE
+                            WHEN jsonb_typeof(error_details)='object' THEN
+                                CASE WHEN $4::jsonb IS NULL
+                                    THEN error_details - '_df_csv_parse_reason'
+                                    ELSE error_details || $4::jsonb END
+                            WHEN error_details IS NULL OR jsonb_typeof(error_details)='null'
+                                THEN COALESCE($4::jsonb,error_details)
+                            ELSE error_details END,
                         parsed_at=clock_timestamp() WHERE id=$1 AND job_id=$2""",
                     version,
                     ctx.job.id,
                     code,
+                    details,
                 )
             raise JobFailed(code) from None
         async with ctx.tenant() as tx:
             await _mine(tx, ctx)
             current = await tx.fetchval(
                 """UPDATE df.file_versions SET status='ready',format=$3,encoding=$4,
-                    sheets=$5::jsonb,encoding_confidence=$6,error_code='',parsed_at=clock_timestamp()
+                    sheets=$5::jsonb,encoding_confidence=$6,error_code='',
+                    error_details=CASE WHEN jsonb_typeof(error_details)='object'
+                        THEN error_details - '_df_csv_parse_reason' ELSE error_details END,
+                    parsed_at=clock_timestamp()
                     WHERE id=$1 AND job_id=$2 AND status='parsing' RETURNING id""",
                 version,
                 ctx.job.id,

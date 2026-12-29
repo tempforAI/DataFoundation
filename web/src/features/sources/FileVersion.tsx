@@ -167,6 +167,22 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
     && typeof me.user?.id === 'string' && UUID.test(me.user.id)
     && source.data?.type === 'file' && ['draft', 'enabled'].includes(source.data.lifecycle)
     && file.original_deleted_at === null && me.deployment.tier === 1 && me.deployment.worker === true);
+  const csvParseDetails = file?.error_details;
+  const csvParseAdvice = Boolean(file?.status === 'failed' && file.error_code === 'file_parse_failed'
+    && (file.format === 'csv' || file.format === null)
+    && typeof file.job_id === 'string' && UUID.test(file.job_id)
+    && typeof csvParseDetails === 'object' && csvParseDetails !== null && !Array.isArray(csvParseDetails)
+    && Reflect.ownKeys(csvParseDetails).length === 1 && Object.hasOwn(csvParseDetails, 'csv_parse_reason')
+    && csvParseDetails.csv_parse_reason === 'inconsistent_columns'
+    && typeof me.tenant?.id === 'string' && UUID.test(me.tenant.id)
+    && typeof me.user?.id === 'string' && UUID.test(me.user.id)
+    && source.data?.type === 'file' && typeof source.data.id === 'string' && UUID.test(source.data.id)
+    && sourceId?.toLowerCase() === source.data.id.toLowerCase()
+    && !busy && !refreshing && !result.busy && result.error === null && error === null
+    && !source.busy && source.error === null && editing === null && receipt === null
+    && (reparse === null || (reparse.format === 'csv' && !reparse.uncertain && !reparse.notReady
+      && matchedReparse && file.format === 'csv' && storedOptions !== null
+      && !csvReparseChanged(reparse.options, storedOptions))));
   const csvSheet = file?.format === 'csv' && Array.isArray(file.sheets) && file.sheets.length === 1
     ? file.sheets[0] : undefined;
   const truncatedCells = file?.status === 'ready' && csvSheet?.name === 'CSV'
@@ -374,6 +390,7 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
         <Button disabled={busy} onClick={retry}>刷新</Button>
       </Space></Card>
       {reparse === null && file.error_code && <Alert type="warning" message={'解析未完成：' + file.error_code} />}
+      {csvParseAdvice && <Alert type="warning" message="解析时，后续记录的列数多于首条有效记录。请核对分隔符；如果开头有说明行，也请核对需要跳过的记录数。" />}
       {truncatedCells !== null && <Alert type="warning" showIcon
         message={'正文中有 ' + truncatedCells + ' 个单元格已截短（每格最多 32,767 字符）'} />}
       {reparse === null && <Card title="工作表结构"><List dataSource={file.sheets} renderItem={(sheet) => {

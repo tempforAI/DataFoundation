@@ -117,6 +117,26 @@ def _project_truncated_cells(result: dict[str, Any]) -> None:
         sheet.pop("truncated_cells", None)
 
 
+def _project_csv_parse_reason(result: dict[str, Any]) -> None:
+    details = result.get("error_details")
+    if not isinstance(details, dict):
+        return
+    marker = details.pop("_df_csv_parse_reason", None)
+    details.pop("csv_parse_reason", None)
+    job = result.get("job_id")
+    if (
+        result.get("status") == "failed"
+        and result.get("error_code") == "file_parse_failed"
+        and result.get("format") in (None, "csv")
+        and isinstance(job, UUID)
+        and isinstance(marker, dict)
+        and set(marker) == {"job_id", "reason"}
+        and marker["job_id"] == str(job)
+        and marker["reason"] == "inconsistent_columns"
+    ):
+        details["csv_parse_reason"] = "inconsistent_columns"
+
+
 def _text_override_name(
     selections: tuple[Selection, ...],
     overrides: dict[str, Any] | None,
@@ -236,6 +256,7 @@ class FileService:
                 if result[key] is not None:
                     result[key] = json.loads(result[key])
             _project_truncated_cells(result)
+            _project_csv_parse_reason(result)
             return result
 
     async def upload(
