@@ -155,8 +155,9 @@ def setup(
     app = make_app(routers=[routes.router])
 
     async def principal(db: Any, token: str) -> Principal:
-        assert token in {"first", "second"}
-        return SECOND if token == "second" else PRINCIPAL
+        sessions = {"first": PRINCIPAL, "second": SECOND}
+        assert token in sessions
+        return sessions[token]
 
     monkeypatch.setattr(api_routes, "resolve_session", principal)
     monkeypatch.setattr(routes, "_service", lambda request: fs)

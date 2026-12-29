@@ -34,7 +34,7 @@ jobs:
                       all[p.decode()]=(mode,oid,int(size))
               return all
           base="53fd306898df1ef90a08454d6e6159df720c2df4"; expected_tree="08b42c4aaa879b1728e6b45ab0f53b5bc3d1b0a7"; flow=".github/workflows/public-csv-text-land-c31.yml"; head=os.environ["GITHUB_SHA"]
-          base_products={"server/datafoundation/connect/files/routes.py":["77bfa598e6fec1d74206017c5de3519210c93c60",9824],"server/datafoundation/connect/files/service.py":["3efb45678aa24ecba081872d8f50de8b6ecbaada",16495],"server/datafoundation/connect/files/snapshot.py":["b011405765ae6628b26f556492a44611453785b5",14676],"server/datafoundation/connect/files/task.py":["3f05df1f4cfeb81fcff22b235d3a76ec6b1fa7e4",18219],"docs/12-数据基座接口契约.md":["1bdbb04b4a4c640e9ee9331f248d5cca7d5d139f",162615],"web/src/features/sources/FileVersion.tsx":["43a0be8d948038059e53da6fa84fecccf31f583f",26786],"web/src/api/openapi.json":["79c802b5e00facd77b4d7f43267e9af8f202f441",360722],"web/src/api/schema.d.ts":["583fd42747241181700f011757bd69c85ec22a62",227896]}; candidates=[{"server/datafoundation/connect/files/routes.py":["d81ba9cc8ddbffb5fbd278f9a64086b1381c3cf9",11151],"server/datafoundation/connect/files/service.py":["4dff6d88b2cc5e64ec6cff4be372d03448144a82",22842],"server/datafoundation/connect/files/snapshot.py":["4a6d1aaecf8e8072a253cac22c9919f4a669b4f3",16639],"server/datafoundation/connect/files/task.py":["6f6357e00e5719a97abb49d78eba819a466ccacc",18980],"docs/12-数据基座接口契约.md":["3a857de854493c1d5bcf6fb6e867d618629695ae",163175],"web/src/features/sources/FileVersion.tsx":["b8bcf84338c2f44df91c489409b3999c92419963",30757],"web/src/features/sources/CsvTextLanding.tsx":["49f0c017e085f2db7790c22b38391897cdaeda2b",3739],"web/src/api/openapi.json":["91329ac89842da9f8a62ad61c68d9f757afafa7b",361022],"web/src/api/schema.d.ts":["0bf9be2f72c761899b26d5c49836de98472d9d89",227992]}]; tests={"server/tests/connect/test_csv_text_override_contract.py":["53efb156bfaa298c6d1cee9f900f13a50f640432",16270],"server/tests/connect/test_csv_text_override_values.py":["95302523b27651dfb5628e22dcab64009c3ca00c",10376],"server/tests/connect/test_csv_text_override_chain.py":["92a8252080a5d597b59ef200a19bd6ef5a70d25d",7606],"web/src/features/sources/FileVersion.textLanding.test.tsx":["cdc395925261f0fdd612c5af44574d4844f92ab5",40116]}; test_history={"server/tests/connect/test_csv_text_override_contract.py":[["a7697610f824c143cefd9f87c749781d9e4d9f8e",16237],["53efb156bfaa298c6d1cee9f900f13a50f640432",16270]],"server/tests/connect/test_csv_text_override_values.py":[["63b5a0a65222e9a32f7a2d44da2892a6b5b373cd",10403],["95302523b27651dfb5628e22dcab64009c3ca00c",10376]],"server/tests/connect/test_csv_text_override_chain.py":[["956e43748c31845abc1b3c9d3bb76e245a953dff",7621],["92a8252080a5d597b59ef200a19bd6ef5a70d25d",7606]],"web/src/features/sources/FileVersion.textLanding.test.tsx":[["6ec80288fdf7eb94d8aa7bcfcdf4c40964cdd100",40118],["cdc395925261f0fdd612c5af44574d4844f92ab5",40116]]}
+          base_products={"server/datafoundation/connect/files/routes.py":["77bfa598e6fec1d74206017c5de3519210c93c60",9824],"server/datafoundation/connect/files/service.py":["3efb45678aa24ecba081872d8f50de8b6ecbaada",16495],"server/datafoundation/connect/files/snapshot.py":["b011405765ae6628b26f556492a44611453785b5",14676],"server/datafoundation/connect/files/task.py":["3f05df1f4cfeb81fcff22b235d3a76ec6b1fa7e4",18219],"docs/12-数据基座接口契约.md":["1bdbb04b4a4c640e9ee9331f248d5cca7d5d139f",162615],"web/src/features/sources/FileVersion.tsx":["43a0be8d948038059e53da6fa84fecccf31f583f",26786],"web/src/api/openapi.json":["79c802b5e00facd77b4d7f43267e9af8f202f441",360722],"web/src/api/schema.d.ts":["583fd42747241181700f011757bd69c85ec22a62",227896]}; candidates=[{"server/datafoundation/connect/files/routes.py":["d81ba9cc8ddbffb5fbd278f9a64086b1381c3cf9",11151],"server/datafoundation/connect/files/service.py":["4dff6d88b2cc5e64ec6cff4be372d03448144a82",22842],"server/datafoundation/connect/files/snapshot.py":["4a6d1aaecf8e8072a253cac22c9919f4a669b4f3",16639],"server/datafoundation/connect/files/task.py":["6f6357e00e5719a97abb49d78eba819a466ccacc",18980],"docs/12-数据基座接口契约.md":["3a857de854493c1d5bcf6fb6e867d618629695ae",163175],"web/src/features/sources/FileVersion.tsx":["b8bcf84338c2f44df91c489409b3999c92419963",30757],"web/src/features/sources/CsvTextLanding.tsx":["49f0c017e085f2db7790c22b38391897cdaeda2b",3739],"web/src/api/openapi.json":["91329ac89842da9f8a62ad61c68d9f757afafa7b",361022],"web/src/api/schema.d.ts":["0bf9be2f72c761899b26d5c49836de98472d9d89",227992]}]; tests={"server/tests/connect/test_csv_text_override_contract.py":["7fd40081e19dd68a5904e9bc2edc630b035a130b",16290],"server/tests/connect/test_csv_text_override_values.py":["95302523b27651dfb5628e22dcab64009c3ca00c",10376],"server/tests/connect/test_csv_text_override_chain.py":["92a8252080a5d597b59ef200a19bd6ef5a70d25d",7606],"web/src/features/sources/FileVersion.textLanding.test.tsx":["cdc395925261f0fdd612c5af44574d4844f92ab5",40116]}; test_history={"server/tests/connect/test_csv_text_override_contract.py":[["a7697610f824c143cefd9f87c749781d9e4d9f8e",16237],["53efb156bfaa298c6d1cee9f900f13a50f640432",16270],["7fd40081e19dd68a5904e9bc2edc630b035a130b",16290]],"server/tests/connect/test_csv_text_override_values.py":[["63b5a0a65222e9a32f7a2d44da2892a6b5b373cd",10403],["95302523b27651dfb5628e22dcab64009c3ca00c",10376]],"server/tests/connect/test_csv_text_override_chain.py":[["956e43748c31845abc1b3c9d3bb76e245a953dff",7621],["92a8252080a5d597b59ef200a19bd6ef5a70d25d",7606]],"web/src/features/sources/FileVersion.textLanding.test.tsx":[["6ec80288fdf7eb94d8aa7bcfcdf4c40964cdd100",40118],["cdc395925261f0fdd612c5af44574d4844f92ab5",40116]]}
           assert git("rev-parse","HEAD").decode().strip()==head and git("rev-parse",base+"^{tree}").decode().strip()==expected_tree
           old=tree(base); assert len(old)==1380 and all(old[p]==("100644",*v) for p,v in base_products.items())
           products=set(candidates[0]); expected_new=products-set(base_products)
@@ -64,8 +64,20 @@ jobs:
           for path in ["server/tests/connect/test_csv_text_override_contract.py","server/tests/connect/test_csv_text_override_values.py","server/tests/connect/test_csv_text_override_chain.py"]:
               prior_text=git("show",before_format+":"+path).decode("utf8")
               current_text=git("show",head+":"+path).decode("utf8")
+              if path=="server/tests/connect/test_csv_text_override_contract.py":
+                  first_marker="a528f65c95a440029da502c6ce1c8bd663a4f91d"
+                  assert first_marker in chain
+                  old_dispatch='        assert token in {"first", "second"}\n        return SECOND if token == "second" else PRINCIPAL'; new_dispatch='        sessions = {"first": PRINCIPAL, "second": SECOND}\n        assert token in sessions\n        return sessions[token]'
+                  assert current_text.count(new_dispatch)==1
+                  current_text=current_text.replace(new_dispatch,old_dispatch)
+                  assert current_text==git("show",first_marker+":"+path).decode("utf8")
+                  ordinary,alternate=object(),object()
+                  sessions={"first":ordinary,"second":alternate}
+                  for label in ("first","second","other",""):
+                      assert (label in sessions)==(label in {"first","second"})
+                      if label in sessions: assert sessions[label] is (alternate if label=="second" else ordinary)
               assert ast.dump(ast.parse(prior_text),include_attributes=False)==ast.dump(ast.parse(current_text),include_attributes=False),path
-          print("The three new Python tests have identical syntax trees to the first unchanged-product baseline.")
+          print("The same three Python tests have the original syntax trees after reversing only the checked equivalent fixture label lookup.")
           ui_sample="web/src/features/sources/FileVersion.textLanding.test.tsx"
           prev_ui=git("show",before_format+":"+ui_sample).decode("utf8")
           now_ui=git("show",head+":"+ui_sample).decode("utf8")
@@ -152,16 +164,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! "$OWN/venv/bin/ruff" format --check --no-cache server scripts; then
+          format_rc=0; lint_rc=0; mypy_rc=0
+          "$OWN/venv/bin/ruff" format --check --no-cache server scripts || format_rc=$?
+          if test "$format_rc" -ne 0; then
             available=()
             for p in server/datafoundation/connect/files/routes.py server/datafoundation/connect/files/service.py server/datafoundation/connect/files/snapshot.py server/datafoundation/connect/files/task.py server/tests/connect/test_csv_text_override_contract.py server/tests/connect/test_csv_text_override_values.py server/tests/connect/test_csv_text_override_chain.py; do
               if test -f "$p"; then available+=("$p"); fi
             done
             if test "${#available[@]}" -gt 0; then "$OWN/venv/bin/ruff" format --diff --no-cache "${available[@]}" || true; fi
-            exit 1
           fi
-          "$OWN/venv/bin/ruff" check --no-cache server scripts
-          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy")
+          "$OWN/venv/bin/ruff" check --no-cache server scripts || lint_rc=$?
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy") || mypy_rc=$?
+          printf 'TEXT_LAND_STATIC format=%s lint=%s mypy=%s\n' "$format_rc" "$lint_rc" "$mypy_rc"
+          test "$format_rc" -eq 0 && test "$lint_rc" -eq 0 && test "$mypy_rc" -eq 0
       - name: Exercise the fixed ordinary API, first-snapshot, registration and CSV cases
         if: always() && !cancelled() && steps.deps.outcome == 'success'
         working-directory: server
