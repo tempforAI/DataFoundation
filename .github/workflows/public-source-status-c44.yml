@@ -1,0 +1,182 @@
+name: Verify recorded connectivity and configuration-version status in the existing source display
+'on':
+  push:
+    branches: ['codex/public-source-status-c44-fbf86e0']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out only the exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 9
+          persist-credentials: false
+      - name: Verify the C42 product tree and the exact display-only changes
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = tempforAI/DataFoundation && test "$GITHUB_REF" = 'refs/heads/codex/public-source-status-c44-fbf86e0'
+          python3 - <<'PY'
+          import json,os,subprocess
+          def git(*args):return subprocess.check_output(['git',*args])
+          def tree(ref):
+              return {p.decode():tuple(h.decode().split()) for l in git('ls-tree','-rz',ref).split(b'\0') if l for h,p in [l.split(b'\t',1)]}
+          def parent(ref):
+              p=[l.split()[1].decode() for l in git('cat-file','-p',ref).split(b'\n\n',1)[0].splitlines() if l.startswith(b'parent ')]
+              assert len(p)==1;return p[0]
+          head=os.environ['GITHUB_SHA'];base='fbf86e026aa12ddc2b608fca4577469b70ce8d3b';flow='.github/workflows/public-source-status-c44.yml';test='web/src/features/sources/StatusLines.history.test.tsx';component='web/src/features/sources/StatusLines.tsx'
+          assert git('rev-parse','HEAD').decode().strip()==head and git('rev-parse',base+'^{tree}').decode().strip()=='1cf7414c4ff6f2d5f0eaa28a3e1b959bc3b81cb6'
+          orig=tree(base);here=tree(head)
+          assert len(orig)==1407 and len(here)==1409 and flow not in orig and test not in orig
+          assert orig[component]==('100644','blob','3a17ef1f078f5dfb3ec709e222bd5c4ba113cc1a')
+          assert here[flow][:2]==('100644','blob') and here[test]==('100644','blob','3b58253a71e18c13c73a494f4c08594b98c63b34')
+          assert all(git('hash-object','--',p).decode().strip()==here[p][2] for p in (flow,test,component))
+          for p,h in json.loads(r'''{"web/package.json":"8c5f0f840f91eac285d5eb8f7c3662f410354b74","web/package-lock.json":"0f653ffe0b91994b6090f4a6482cf3ad01eeb583","web/eslint.config.js":"4ded14860402274adf58defb1a7c376a3cd49c7f","web/tsconfig.json":"58ec6ef3518356c7c916c33bbbfa898165678940","web/vite.config.ts":"68184d069b95eb956a96c6e8190f7217fb64ebe9","web/index.html":"f7250b571e6928bef687b400ea14a53b17fcc566","web/src/main.tsx":"b5c8f173b2e66a0fc61c55bf05ff60bea3c8d57e","web/src/app/App.tsx":"5ce9e1a11643ec806b1a49caf494534b12feda87","web/src/app/router.tsx":"992958afbc4a5a3760a763b5344739b3efa1708c","web/src/app/Home.tsx":"2fb74382e08b8d437b3e9b8639b15be055feaedd","web/src/app/session.tsx":"28dd71b760178ef9951b17e53f5225a5ae9e8252","web/src/features/settings/GeneralSettings.tsx":"eef9c58b5d4deb9355154a1241993400038f779c","web/scripts/check-startup-budget.mjs":"87aebf6f202243f939e77e7a07c98d6a46cdd37a","web/scripts/measure-startup-budget.mjs":"4e1cdd36ea91126c177e8f3a55b4164566243f62","web/scripts/arch-check.mjs":"af6d10662551785a785504d8b6de902035bdc898","web/src/features/sources/SourceDetail.test.tsx":"d2e56a693e1f548d929f3953b76384915f65f0d8","web/src/features/sources/SourcesConnectivity.test.tsx":"106c88768eb751606d608f2e60cdd454f4f9f975","web/src/features/sources/SourcesConnectivityFilter.test.tsx":"da4a0f62e1929cb3a6480ae7ddec0485623bea81","web/src/features/sources/types.ts":"e306ba394cc3f174f4a45c43c47f596ec4e908ce","web/src/features/sources/Sources.tsx":"fe349b0ec419f9bf73a1b5e5dbc7088d06582d0e","web/src/features/sources/SourceDetail.tsx":"ec172f09a6992bb41096ea3724621542e4d74d7d","web/src/features/sources/SourceNew.tsx":"9d81196fa43dbd7ded42260f6565fa3cb5724aff","web/src/features/sources/SourceMutations.tsx":"3cd16d088bc00503a5f36b02c51e6f8a8e075a98","web/src/shared/useRequest.ts":"ebd62f391146f27ba41bd1b5f6650130c4da6964","web/src/api/client.ts":"82ba5441f056ef18ea227c740737714feb1da9b0","web/src/api/schema.d.ts":"0bf9be2f72c761899b26d5c49836de98472d9d89","web/src/api/openapi.json":"91329ac89842da9f8a62ad61c68d9f757afafa7b","server/datafoundation/connect/source_projection.py":"bf5918f4b109d4ee19f92d6e2478eab40971c141","server/datafoundation/connect/source_routes.py":"cb52117891e43e8170d159bd2e7a7de663fc8195","docs/13-前端页面规范.md":"d8a8f942631603c3b97c7136a9a763822e0e9afa","docs/12-数据基座接口契约.md":"b769f480b695eb692af3e9b66b14e1fe86f6bf25","docs/06-连接器规范.md":"8e5278349447c4848cd607207dcdf5b869f0c8c8",".github/workflows/public-request-id-c42.yml":"3887a6daa36fcca53594a09be4402faef8c7501a","web/src/shared/RequestIdHint.tsx":"4d09c9574fc92eb3273e3c768558789ebf4cc317","web/src/shared/RequestState.tsx":"db4dfcac8d62f9f11a545e98131fc8378cb032bf"}''').items():assert orig[p]==('100644','blob',h) and here[p]==orig[p]
+          baseline=orig|{flow:here[flow],test:here[test]}
+          p=parent(head)
+          if here==baseline:
+              assert p==base;phase='baseline'
+          else:
+              assert here==baseline|{component:('100644','blob','26597a9ce1a65bbd0f6d0bb01f1fef8ba76c0a95')} and tree(p)==baseline and parent(p)==base
+              phase='status'
+          assert not git('status','--porcelain=v1','--untracked-files=all')
+          print('C44_SOURCE',phase,'original',len(orig),'current',len(here),'all unrelated product, contract and test bytes frozen')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out:print('phase='+phase,file=out)
+          PY
+      - name: Set up the original Node build series
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install only the repository locked web dependencies
+        id: install
+        shell: bash
+        working-directory: web
+        run: |
+          set -euo pipefail
+          test "$(node -p process.versions.node)" = '24.22.3'
+          own="$RUNNER_TEMP/df-c44-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >>"$GITHUB_ENV"
+          npm ci --no-audit --no-fund
+      - name: Typecheck and lint the real application, tests and build tooling
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          type_rc=0; lint_rc=0
+          npm run typecheck || type_rc=$?
+          npm run lint || lint_rc=$?
+          echo "STARTUP_STATIC type=$type_rc lint_arch=$lint_rc"
+          test "$type_rc" -eq 0 && test "$lint_rc" -eq 0
+      - name: Run only the existing recorded-source regressions and new presentation cases
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 175s npm test -- 'src/features/sources/SourceDetail.test.tsx' 'src/features/sources/SourcesConnectivity.test.tsx' 'src/features/sources/SourcesConnectivityFilter.test.tsx' 'src/features/sources/StatusLines.history.test.tsx' --reporter=default --reporter=json --outputFile="$OWN/source-status.json" || rc=$?
+          echo "C44_TEST_RC $rc";exit "$rc"
+      - name: Verify every source status case and preserve original outcomes separately
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        env:
+          PHASE: ${{ steps.source.outputs.phase }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=commonjs <<'JS'
+          const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+          const expected={"src/features/sources/SourceDetail.test.tsx":["shows distinct lifecycle, connectivity and discovery, but no write controls to discover-only user","only exposes real write controls after effective server manage is present"],"src/features/sources/SourcesConnectivity.test.tsx":["shows recorded connectivity categories beside source names and distinguishes historical tests","uses a generic label for unclassified recorded connectivity failures"],"src/features/sources/SourcesConnectivityFilter.test.tsx":["opens the recorded home failure count, keeps its filter across pages and includes historical failures","resets the page when choosing or clearing connectivity and preserves other source filters and history","preserves the exact old default list request when no connectivity filter is present","keeps a zero recorded failure count navigable without running a connection check","restores the shareable unknown connectivity filter from its URL","restores the shareable ok connectivity filter from its URL","restores the shareable failed connectivity filter from its URL"],"src/features/sources/StatusLines.history.test.tsx":["distinguishes an explicitly never-tested initial projection","preserves the actual older ok record","preserves the actual older failed record","accepts returned offset and fractional RFC3339 evidence","keeps a same-version current ok record current","keeps a same-version current failed record current","does not infer history from conflicting versions or flags","does not infer a past result when evidence keys are absent","requires positive safe returned integers for both versions","requires known valid zoned calendar evidence for history","never turns an unknown status into a previous pass or failure","does not replace explicit initial nulls with missing or invalid values","keeps independent lifecycle and discovery: draft and never","keeps independent lifecycle and discovery: enabled and succeeded","keeps independent lifecycle and discovery: disabled and stale","removes stale wording when the mounted projection changes","keeps two concurrently displayed source projections separate"]},added='src/features/sources/StatusLines.history.test.tsx';
+          const q=JSON.parse(fs.readFileSync(path.join(process.env.OWN,'source-status.json'),'utf8'));
+          const results=q.testResults.map(s=>[path.relative(process.cwd(),s.name),s]);
+          assert.deepEqual(results.map(x=>x[0]).sort(),Object.keys(expected).sort());
+          const counts={prior:{passed:0,failed:0,notRun:0},new:{passed:0,failed:0,notRun:0}};
+          for(const [file,suite] of results){
+            const group=file===added?'new':'prior';
+            for(const item of suite.assertionResults){
+              const k=item.status==='passed'?'passed':item.status==='failed'?'failed':'notRun';counts[group][k]++;
+              console.log('C44_CASE',group,k,file,item.title);
+            }
+          }
+          console.log('C44_CASES',JSON.stringify({phase:process.env.PHASE,counts}));
+          for(const [file,suite] of results)assert.deepEqual(suite.assertionResults.map(t=>t.title).sort(),[...expected[file]].sort());
+          assert.deepEqual(counts,{prior:{passed:11,failed:0,notRun:0},new:{passed:17,failed:0,notRun:0}});
+          assert.equal(q.success,true);
+          JS
+      - name: Run the unchanged standard npm production build command
+        id: normal
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 210s npm run build >"$OWN/normal.log" 2>&1 || rc=$?
+          cat "$OWN/normal.log"
+          echo "STARTUP_STANDARD_BUILD_RC $rc"
+          exit "$rc"
+      - name: Independently compare normal assets byte-for-byte and measure the exact initial graph
+        id: observed
+        if: always() && !cancelled() && steps.install.outcome == 'success' && steps.normal.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 240s node scripts/measure-startup-budget.mjs >"$OWN/observation.log" 2>&1 || rc=$?
+          cat "$OWN/observation.log"
+          echo "STARTUP_OBSERVER_RC $rc"
+          exit "$rc"
+      - name: Compare the separately measured first-load asset URLs, bytes and hard limit
+        if: always() && !cancelled() && steps.install.outcome == 'success' && steps.normal.outcome == 'success'
+        working-directory: web
+        env:
+          STAGE: ${{ steps.source.outputs.phase }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const stage=process.env.STAGE,owned=process.env.OWN;
+          function records(file,prefix){return fs.readFileSync(path.join(owned,file),'utf8').split(/\r?\n/).map(line=>line.replace(/\x1b\[[0-9;]*m/g,'')).filter(line=>line.startsWith(prefix+' ')).map(line=>JSON.parse(line.slice(prefix.length+1)));}
+          const standard=records('normal.log','DF_STARTUP_BUDGET'), observations=records('observation.log','DF_STARTUP_OBSERVATION');
+          assert.equal(observations.length,1,'complete independent observation required');const independent=observations[0];
+          assert.equal(independent.stage,'production-output-compared-with-diagnostic-output');
+          assert.equal(independent.equivalentOutputs.exact,true);assert(independent.equivalentOutputs.allArtifactCount>=independent.equivalentOutputs.htmlJsCssCount&&independent.equivalentOutputs.htmlJsCssCount>=2);
+          const required=['src/main.tsx','src/app/router.tsx','src/app/App.tsx','src/app/Home.tsx'],settings='src/features/settings/GeneralSettings.tsx';
+          function shape(report,independentMeter){
+            assert.equal(report.base,'/app/');assert.equal(report.gzipLevel,6);assert.equal(report.limitBytes,350000);assert.equal(report.kiBLimitBytes,358400);
+            assert(Array.isArray(report.assets)&&report.assets.length>0);
+            const byUrl=report.assets.map(a=>{const file=independentMeter?a.file:a.fileName;assert.equal(a.url,'/app/'+file);assert(Number.isSafeInteger(a.rawBytes)&&a.rawBytes>0&&Number.isSafeInteger(a.gzipBytes)&&a.gzipBytes>0);return [a.url,a.rawBytes,a.gzipBytes];}).sort(([a],[b])=>a<b?-1:a>b?1:0);
+            const urls=new Set(byUrl.map(a=>a[0]));assert.equal(urls.size,byUrl.length);
+            assert.equal(report.totalRawBytes,byUrl.reduce((s,a)=>s+a[1],0));assert.equal(report.totalGzipBytes,byUrl.reduce((s,a)=>s+a[2],0));
+            assert.equal(report.withinDecimalBudget,report.totalGzipBytes<=350000);assert.equal(report.withinKiBBudget,report.totalGzipBytes<=358400);
+            const actual={};for(const id of required){const paths=report.moduleFiles[id];assert(Array.isArray(paths));actual[id]=paths.map(p=>independentMeter?'/app/'+p:p).filter(p=>urls.has(p)).sort();assert(actual[id].length>0);}
+            const settingsFiles=(independentMeter?report.moduleFiles[settings].map(p=>'/app/'+p):report.settingsFiles).slice().sort();assert(settingsFiles.length>0);
+            assert.equal(report.settingsInStartup,settingsFiles.some(p=>urls.has(p)));
+            return {assets:byUrl,raw:report.totalRawBytes,gzip:report.totalGzipBytes,fitSI:report.withinDecimalBudget,fitKiB:report.withinKiBBudget,owners:actual,settingsFiles,settingsInStartup:report.settingsInStartup,deferred:(independentMeter?report.deferredRouteFiles.map(p=>'/app/'+p):report.excludedRouteFiles).slice().sort()};
+          }
+          const a=shape(independent,true);
+          assert(['baseline','status'].includes(stage));assert.equal(standard.length,1);assert.deepEqual(shape(standard[0],false),a);assert.equal(a.settingsInStartup,false);
+          console.log('STARTUP_OBSERVERS_MATCH',JSON.stringify({stage,independent:true,defaultBuildGuard:standard.length===1,assets:a.assets,raw:a.raw,gzip:a.gzip,limit:350000,withinSI:a.fitSI,kiBLimit:358400,withinKiB:a.fitKiB,settingsInStartup:a.settingsInStartup,requiredModules:required.length,deferredRoutes:a.deferred.length,identicalArtifacts:independent.equivalentOutputs.allArtifactCount,identicalHtmlJsCss:independent.equivalentOutputs.htmlJsCssCount}));
+          assert(a.fitSI,'both display stages must meet the unchanged hard byte budget');
+          JS
+      - name: Verify unchanged originals and remove only owned temporary outputs
+        if: always() && !cancelled() && steps.source.outcome == 'success' && env.OWN != ''
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code -- .
+          test "$OWN" = "$RUNNER_TEMP/df-c44-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test -d "$OWN" && test ! -L "$OWN"; rm -r -- "$OWN"; test ! -e "$OWN"
+          echo 'STARTUP_CLEAN true'
