@@ -79,6 +79,44 @@ def _directory(path: Path) -> Path:
     return path
 
 
+def _project_truncated_cells(result: dict[str, Any]) -> None:
+    sheets = result["sheets"]
+    if not isinstance(sheets, list):
+        return
+    ready_csv = result.get("status") == "ready" and result.get("format") == "csv"
+    for sheet in sheets:
+        if not isinstance(sheet, dict) or "truncated_cells" not in sheet:
+            continue
+        rows = sheet.get("rows")
+        cols = sheet.get("cols")
+        columns = sheet.get("columns")
+        count = sheet["truncated_cells"]
+        if (
+            ready_csv
+            and len(sheets) == 1
+            and sheet.get("name") == "CSV"
+            and sheet.get("hidden") is False
+            and sheet.get("selected") is True
+            and type(rows) is int
+            and 0 <= rows <= 9_007_199_254_740_991
+            and type(cols) is int
+            and 0 < cols <= 9_007_199_254_740_991
+            and isinstance(columns, list)
+            and len(columns) == cols
+            and all(
+                isinstance(column, dict)
+                and isinstance(column.get("name"), str)
+                and bool(column["name"].strip())
+                for column in columns
+            )
+            and type(count) is int
+            and 0 < count <= 9_007_199_254_740_991
+            and count <= rows * cols
+        ):
+            continue
+        sheet.pop("truncated_cells", None)
+
+
 class FileService:
     def __init__(self, db: Database, sources: SourceService, data_dir: Path, *, tier: int) -> None:
         self.db, self.sources, self.data_dir, self.tier = db, sources, data_dir, tier
@@ -118,6 +156,7 @@ class FileService:
             for key in ("options", "sheets", "error_details"):
                 if result[key] is not None:
                     result[key] = json.loads(result[key])
+            _project_truncated_cells(result)
             return result
 
     async def upload(

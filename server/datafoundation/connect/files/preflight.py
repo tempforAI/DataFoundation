@@ -190,6 +190,14 @@ def inspect(path: Path, *, encoding: str | None = None) -> FileInfo:
 
 def csv_rows(path: Path, info: FileInfo, *, delimiter: str = "auto") -> Iterator[list[str]]:
     """Bound all rows/columns/field text, no evaluation of formula-like text."""
+    for values, _ in _csv_rows_with_truncation(path, info, delimiter=delimiter):
+        yield values
+
+
+def _csv_rows_with_truncation(
+    path: Path, info: FileInfo, *, delimiter: str = "auto"
+) -> Iterator[tuple[list[str], int]]:
+    """Yield bounded values and each decoded row's truncated-cell count."""
     if (
         info.format != "csv"
         or info.encoding not in ENCODINGS
@@ -220,7 +228,12 @@ def csv_rows(path: Path, info: FileInfo, *, delimiter: str = "auto") -> Iterator
                     raise FileFailure("file_limits_exceeded", "csv_rows_or_columns")
                 if any("\x00" in value for value in row):
                     raise FileFailure("file_parse_failed", "nul")
-                yield [value[:MAX_CELL] for value in row]
+                values: list[str] = []
+                truncated_cells = 0
+                for value in row:
+                    truncated_cells += len(value) > MAX_CELL
+                    values.append(value[:MAX_CELL])
+                yield values, truncated_cells
     except (UnicodeError, csv.Error):
         raise FileFailure("file_parse_failed", "csv_encoding_or_syntax") from None
 

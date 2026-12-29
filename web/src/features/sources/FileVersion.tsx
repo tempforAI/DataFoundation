@@ -158,6 +158,22 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
     && typeof me.user?.id === 'string' && UUID.test(me.user.id)
     && source.data?.type === 'file' && ['draft', 'enabled'].includes(source.data.lifecycle)
     && file.original_deleted_at === null && me.deployment.tier === 1 && me.deployment.worker === true);
+  const csvSheet = file?.format === 'csv' && Array.isArray(file.sheets) && file.sheets.length === 1
+    ? file.sheets[0] : undefined;
+  const truncatedCells = file?.status === 'ready' && csvSheet?.name === 'CSV'
+    && csvSheet.hidden === false && parsedSheet(csvSheet)
+    && typeof csvSheet.rows === 'number' && Number.isSafeInteger(csvSheet.rows) && csvSheet.rows >= 0
+    && typeof csvSheet.cols === 'number' && Number.isSafeInteger(csvSheet.cols) && csvSheet.cols > 0
+    && Array.isArray(csvSheet.columns) && csvSheet.columns.length === csvSheet.cols
+    && typeof csvSheet.truncated_cells === 'number' && Number.isSafeInteger(csvSheet.truncated_cells)
+    && csvSheet.truncated_cells > 0 && csvSheet.truncated_cells <= csvSheet.rows * csvSheet.cols
+    && typeof me.tenant?.id === 'string' && UUID.test(me.tenant.id)
+    && typeof me.user?.id === 'string' && UUID.test(me.user.id)
+    && source.data?.type === 'file' && typeof source.data.id === 'string' && UUID.test(source.data.id)
+    && sourceId?.toLowerCase() === source.data.id.toLowerCase()
+    && !busy && !refreshing && !result.busy && result.error === null && error === null
+    && !source.busy && source.error === null && editing === null && reparse === null && receipt === null
+    ? csvSheet.truncated_cells : null;
   const plan = file ? landingPlan(file, choices) : { sheets: [], error: null };
   const previewCurrent = preview !== null && canWrite && plan.error === null
     && JSON.stringify(preview) === JSON.stringify(plan.sheets);
@@ -314,6 +330,8 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
         <Button disabled={busy} onClick={retry}>刷新</Button>
       </Space></Card>
       {reparse === null && file.error_code && <Alert type="warning" message={'解析未完成：' + file.error_code} />}
+      {truncatedCells !== null && <Alert type="warning" showIcon
+        message={'正文中有 ' + truncatedCells + ' 个单元格已截短（每格最多 32,767 字符）'} />}
       {reparse === null && <Card title="工作表结构"><List dataSource={file.sheets} renderItem={(sheet) => {
         const name = typeof sheet.name === 'string' ? sheet.name : '';
         if (!name) return null;

@@ -194,12 +194,25 @@ def _prepare_columns(
     skip_rows: int,
     header: bool,
 ) -> tuple[tuple[_Column, ...], int]:
+    columns, count, _ = _prepare_counted_columns(
+        lambda: ((values, 0) for values in rows()), skip_rows=skip_rows, header=header
+    )
+    return columns, count
+
+
+def _prepare_counted_columns(
+    rows: Callable[[], Iterator[tuple[list[str], int]]],
+    *,
+    skip_rows: int,
+    header: bool,
+) -> tuple[tuple[_Column, ...], int, int]:
     inferred: list[Inference] = []
     names: list[str] = []
     count = 0
+    truncated_cells = 0
     width = 0
     started = False
-    for i, values in enumerate(rows()):
+    for i, (values, row_truncated_cells) in enumerate(rows()):
         if i < skip_rows or (not started and not any(values)):
             continue
         if not started:
@@ -219,6 +232,7 @@ def _prepare_columns(
         count += 1
         if count > MAX_ROWS:
             raise FileFailure("file_limits_exceeded", "rows")
+        truncated_cells += row_truncated_cells
     if not names:
         raise FileFailure("file_parse_failed", "empty_sheet")
     columns = []
@@ -230,7 +244,7 @@ def _prepare_columns(
             else None
         )
         columns.append(_Column(name, kind, dimensions))
-    return tuple(columns), count
+    return tuple(columns), count, truncated_cells
 
 
 def _prepare(

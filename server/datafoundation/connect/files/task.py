@@ -21,7 +21,7 @@ from datafoundation.policy.decision import PolicyError, decide_resource
 from datafoundation.policy.repository import load_snapshot_tx
 from datafoundation.store import Tx
 
-from .preflight import FileFailure, csv_rows, inspect
+from .preflight import FileFailure, _csv_rows_with_truncation, inspect
 from .service import UploadOptions
 from .snapshot import (
     Selection,
@@ -29,6 +29,7 @@ from .snapshot import (
     _excel_rows,
     _open_upload,
     _prepare_columns,
+    _prepare_counted_columns,
     _safe_child,
     land_confirmed,
 )
@@ -76,8 +77,8 @@ def _preview(
             raise FileFailure("file_parse_failed", "worksheet_selection")
         sheets: list[dict[str, Any]] = []
         if info.format == "csv":
-            columns, count = _prepare_columns(
-                lambda: csv_rows(raw, info, delimiter=options.delimiter),
+            columns, count, truncated_cells = _prepare_counted_columns(
+                lambda: _csv_rows_with_truncation(raw, info, delimiter=options.delimiter),
                 skip_rows=options.skip_rows,
                 header=options.header,
             )
@@ -98,6 +99,8 @@ def _preview(
                     ],
                 }
             )
+            if truncated_cells > 0:
+                sheets[-1]["truncated_cells"] = truncated_cells
         else:
             # All sheet metadata is listed, but at most the first twenty
             # visible sheets are selected/parsed by default.
