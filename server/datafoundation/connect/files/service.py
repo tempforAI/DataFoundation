@@ -128,11 +128,7 @@ def _text_override_name(
         if expected_preview_job_id is not None:
             raise FileFailure("file_parse_failed", "preview_condition_without_override")
         return None
-    if (
-        len(selections) != 1
-        or len(overrides) != 1
-        or not isinstance(expected_preview_job_id, UUID)
-    ):
+    if len(selections) != 1 or len(overrides) != 1 or not isinstance(expected_preview_job_id, UUID):
         raise FileFailure("file_parse_failed", "column_overrides")
     name, override = next(iter(overrides.items()))
     if (
