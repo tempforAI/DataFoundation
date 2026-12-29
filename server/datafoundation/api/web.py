@@ -20,6 +20,7 @@ from fastapi.responses import (
     Response,
 )
 
+from datafoundation.api.errors import ApiError, error_response
 from datafoundation.bridge.links import zens_web_url
 from datafoundation.config import Settings
 from datafoundation.store import Database
@@ -112,7 +113,9 @@ def create_web_router(settings: Settings, db: Database, root: Path = WEB_ROOT) -
                 return PlainTextResponse("找不到该资源", 404, headers=page_headers(settings))
             asset = _safe_file(root, Path("assets") / filename)
             if asset is None:
-                return PlainTextResponse("找不到该资源", 404, headers=page_headers(settings))
+                return error_response(
+                    ApiError("not_found", "找不到该资源", headers=page_headers(settings))
+                )
             return FileResponse(asset, headers=page_headers(settings, immutable=True))
         if (
             not _ROUTE.fullmatch(path)
@@ -122,7 +125,11 @@ def create_web_router(settings: Settings, db: Database, root: Path = WEB_ROOT) -
             return PlainTextResponse("找不到该页面", 404, headers=page_headers(settings))
         index = _safe_file(root, Path("index.html"))
         if index is None:
-            return PlainTextResponse("数据基座页面暂不可用", 503, headers=page_headers(settings))
+            return error_response(
+                ApiError(
+                    "web_build_unavailable", "数据基座页面暂不可用", headers=page_headers(settings)
+                )
+            )
         return FileResponse(index, media_type="text/html", headers=page_headers(settings))
 
     @router.get("/sso/logged-out", include_in_schema=False)

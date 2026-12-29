@@ -18,6 +18,7 @@ ERROR_STATUS: dict[str, int] = {
     "validation_failed": 422,
     "too_many_requests": 429,
     "internal_error": 500,
+    "web_build_unavailable": 503,
     # 12 §5.2
     "source_not_found": 404,
     "source_key_taken": 409,
