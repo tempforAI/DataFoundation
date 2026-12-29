@@ -1,13 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/client';
+import type * as ClientModule from '../../api/client';
 import type { components } from '../../api/schema';
 import { SourceMutations } from './SourceMutations';
 import type { Source } from './types';
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), network: vi.fn(), unsaved: vi.fn() }));
 vi.mock('../../api/client', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../../api/client')>(),
+  ...await importOriginal<typeof ClientModule>(),
   request: mocks.request,
 }));
 vi.mock('../../app/session', () => ({ useUnsaved: mocks.unsaved }));
@@ -76,7 +77,7 @@ function dialog(): HTMLElement {
 }
 
 function confirmButton(container = dialog()): HTMLButtonElement {
-  return within(container).getByRole('button', { name: '确认停用' }) as HTMLButtonElement;
+  return within(container).getByRole('button', { name: /^(?:loading )?确认停用$/ }) as HTMLButtonElement;
 }
 
 async function inspect(blocked = false): Promise<HTMLElement> {
