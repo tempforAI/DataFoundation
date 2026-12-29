@@ -166,7 +166,15 @@ it('keeps projected masking, null, empty, exact numbers and time display with un
   expect(screen.getByText('12345678901234.012345')).toBeTruthy();
   expect(screen.getByText('2026-12-25 02:00:00')).toBeTruthy();
   expect(screen.getByText('2026-12-24T18:00:00.123456')).toBeTruthy();
-  expect(screen.getByTitle('数据源本地时间，未换算').textContent).toBe('本地时间');
+  const localHeaders = screen.getAllByRole('columnheader')
+    .filter(header => header.textContent?.includes('local') && header.textContent.includes('TIMESTAMP'));
+  expect(localHeaders).toHaveLength(1);
+  const localLabels = screen.getAllByTitle('数据源本地时间，未换算');
+  expect(localLabels.map(label => label.textContent)).toEqual(['本地时间', '本地时间']);
+  expect(localLabels.filter(label => localHeaders[0]?.contains(label))).toHaveLength(1);
+  const measured = localLabels.filter(label => label.closest('tr.ant-table-measure-row[aria-hidden="true"]'));
+  expect(measured).toHaveLength(1);
+  expect(measured[0]?.closest('th')?.textContent).toContain('local');
   expect(screen.getByText('2026-12-24')).toBeTruthy();
   expect(screen.getByRole('table').textContent).toContain(memo);
   expect(screen.getByText('=1+1')).toBeTruthy();

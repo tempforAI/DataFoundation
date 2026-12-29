@@ -41,12 +41,18 @@ jobs:
           before='web/src/features/sql/Console.tsx'; assert orig[before]==blob('6168c683f4448fafb0a2961df2da1e3b5ce53049')
           assert all(p not in orig for p in (flow,'web/src/features/sql/QueryResultPanel.tsx','web/src/features/sql/QueryResultPanel.test.tsx')) and cur[flow][:2]==('100644','blob')
           original=orig|{flow:cur[flow]}
-          product=original|{p:blob(h) for p,h in json.loads(r'''{"web/src/features/sql/Console.tsx":"4fbba3aca6e06dd39f188cdfb327db8c5d697a71","web/src/features/sql/QueryResultPanel.tsx":"ce23c702c880ea3e8aa4a3c558ab99bc030e7b5d","web/src/features/sql/QueryResultPanel.test.tsx":"6cfffe78e6cd55116b50da9f2f5e1b7117b88659"}''').items()}
-          p=parent(head)
-          if cur==original:
-              assert p==base and len(cur)==1397; phase='baseline'
-          else:
-              assert cur==product and len(cur)==1399 and parent(p)==base and file_tree(p)==original
+          product=original|{p:blob(h) for p,h in json.loads(r'''{"web/src/features/sql/Console.tsx":"4fbba3aca6e06dd39f188cdfb327db8c5d697a71","web/src/features/sql/QueryResultPanel.tsx":"ce23c702c880ea3e8aa4a3c558ab99bc030e7b5d","web/src/features/sql/QueryResultPanel.test.tsx":"7c74f6e4b84737e1bf71d00f8c889746a23bc827"}''').items()}
+          p=parent(head); baseline='d0c84c24f68de1b4cec1754f43f04faa3e348d9b'; first='893946eecad96366a3622c70d361e31fc7328663'; prior_flow=blob('0cc6f4ff1f7974eaa1c5421e7f37cccca455e94d')
+          suite=orig|{flow:prior_flow}
+          assert parent(baseline)==base and git('rev-parse',baseline+'^{tree}').decode().strip()=='9bdf09535cd90eed09cc42de6142e77892b14c20' and file_tree(baseline)==suite
+          assert parent(first)==baseline and git('rev-parse',first+'^{tree}').decode().strip()=='37d18a5dbca0dcfba973e78bce83644cc13462bb'
+          path='web/src/features/sql/QueryResultPanel.test.tsx'; prior_product=product|{flow:prior_flow,path:blob('6cfffe78e6cd55116b50da9f2f5e1b7117b88659')}
+          assert file_tree(first)==prior_product and p==first and cur==product and len(cur)==1399
+          old_assert,new_assert=json.loads(r'''["  expect(screen.getByTitle('数据源本地时间，未换算').textContent).toBe('本地时间');","  const localHeaders = screen.getAllByRole('columnheader')\n    .filter(header => header.textContent?.includes('local') && header.textContent.includes('TIMESTAMP'));\n  expect(localHeaders).toHaveLength(1);\n  const localLabels = screen.getAllByTitle('数据源本地时间，未换算');\n  expect(localLabels.map(label => label.textContent)).toEqual(['本地时间', '本地时间']);\n  expect(localLabels.filter(label => localHeaders[0]?.contains(label))).toHaveLength(1);\n  const measured = localLabels.filter(label => label.closest('tr.ant-table-measure-row[aria-hidden=\"true\"]'));\n  expect(measured).toHaveLength(1);\n  expect(measured[0]?.closest('th')?.textContent).toContain('local');"]''')
+          test_source=git('show',head+':'+path).decode('utf-8')
+          assert test_source.count(new_assert)==1 and test_source.replace(new_assert,old_assert)==git('show',first+':'+path).decode('utf-8')
+          print('PANEL_TEST_EQUIVALENCE one local-time selector corrected; real and measurement headers distinct')
+          if cur==product:
               original_console=git('show',base+':'+before).decode('utf-8')
               candidate_console=git('show',head+':'+before).decode('utf-8')
               panel=git('show',head+':'+'web/src/features/sql/QueryResultPanel.tsx').decode('utf-8')
