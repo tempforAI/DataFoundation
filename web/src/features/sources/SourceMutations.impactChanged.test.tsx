@@ -205,7 +205,7 @@ describe('source disable impact confirmation', () => {
         .mockResolvedValueOnce(next)
         .mockResolvedValueOnce(emptyAfterRecheck)
         .mockResolvedValueOnce(disabledSource);
-      const callbacks = show();
+      const callbacks = show({ reducedMotion: true });
       let current = await inspect();
       fireEvent.click(confirmButton(current));
       await within(current).findByText(changedMessage);
