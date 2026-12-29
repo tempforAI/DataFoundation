@@ -1,0 +1,149 @@
+name: Verify full-stream CSV column inference in the original preview
+'on':
+  push:
+    branches: ['codex/public-csv-full-column-c41-75538c8']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out the exact public test candidate without persistent credentials
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the whole unchanged C39 tree and the two added files
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = tempforAI/DataFoundation
+          test "$GITHUB_REF" = 'refs/heads/codex/public-csv-full-column-c41-75538c8'
+          python3 - <<'PY'
+          import ast,json,os,subprocess
+          from pathlib import Path
+          def git(*args):return subprocess.check_output(['git',*args])
+          def tree(ref):
+              return {p.decode():tuple(h.decode().split()) for line in git('ls-tree','-rz',ref).split(b'\0') if line for h,p in [line.split(b'\t',1)]}
+          base='75538c82adae66d4920ac6d29ad8ee0bca056d74';head=os.environ['GITHUB_SHA'];test='server/tests/connect/test_csv_full_column_preview.py';flow='.github/workflows/public-csv-full-column-c41.yml'
+          assert git('rev-parse','HEAD').decode().strip()==head
+          assert git('rev-parse',base+'^{tree}').decode().strip()=='6989e8df568191a2ea37ef3c376ff3fb5339a4e5'
+          parents=[line.split()[1].decode() for line in git('cat-file','-p',head).split(b'\n\n',1)[0].splitlines() if line.startswith(b'parent ')]
+          assert parents==[base]
+          old=tree(base);new=tree(head);assert len(old)==1404 and len(new)==1406
+          assert flow not in old and test not in old
+          assert new[flow][:2]==('100644','blob') and new[test]==('100644','blob','76db36cdc109a0b2e7f640738e2ccdbb09812e4c')
+          assert new==old|{flow:new[flow],test:new[test]}
+          for p,h in json.loads(r'''{"server/pyproject.toml":"4dc522adcba641a2ecc3ae7f7867258094affb7e","server/requirements-dev.lock":"8f9d43149dc7c471e772897b6435081ac193b255","server/requirements.lock":"8715f1d6a98e44898f924381a493d9bb86cc045a","server/tests/conftest.py":"3491daf33bcb7a95e40188d18619396c44b94d63","server/tests/connect/test_file_preflight.py":"6a013e6231cc8d7df441c507872f83b59e10b3d3","server/tests/connect/test_native_csv_preview_rows_reparse.py":"5814b79eaf3a0bb03e02fad550b80c1a1ae37ab6","server/tests/connect/test_csv_truncated_cells.py":"0221d4727d861ffcd511f59f4f4747ee62d58405","server/datafoundation/connect/files/routes.py":"d81ba9cc8ddbffb5fbd278f9a64086b1381c3cf9","server/datafoundation/connect/files/service.py":"4b7542df1b662979b6777233f674f31561fb3323","server/datafoundation/connect/files/preflight.py":"5c84fc57c3ffbc6358146aec552c58f69f692c3d","server/datafoundation/connect/files/snapshot.py":"4a6d1aaecf8e8072a253cac22c9919f4a669b4f3","server/datafoundation/connect/files/task.py":"9b7c455f37ff63bcb7d62e68402c55b19c557976","server/datafoundation/engine/factory.py":"c594a5fc434d0bc973d761f6dd65d560c3d09801","server/datafoundation/engine/worker.py":"989bcaf5b94acc10bf45916575613fcd890ab14f","docs/06-连接器规范.md":"8e5278349447c4848cd607207dcdf5b869f0c8c8",".github/workflows/public-csv-reader-c28.yml":"96d62d09ee475334ea85035d8d21e1211113d34d"}''').items():assert old[p]==('100644','blob',h)
+          assert all(git('hash-object','--',p).decode().strip()==new[p][2] for p in [flow,test])
+          raw=Path(test).read_bytes();assert raw.count(b').encode()')==1 and b').encode("utf-8")' not in raw
+          restored=raw.replace(b').encode()',b').encode("utf-8")',1)
+          assert subprocess.check_output(['git','hash-object','--stdin'],input=restored).decode().strip()=='de454061da97246cbdd39325b12fed4cc9cb29e4'
+          module=ast.parse(raw.decode())
+          assert [n.name for n in module.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name.startswith('test_')]==['test_full_column_preview_promotes_only_after_late_decimal']
+          assert not git('status','--porcelain=v1','--untracked-files=all')
+          print('FULL_COLUMN_SOURCE verified original=1404 current=1406 only_A=2 pins=16')
+          PY
+          own="$RUNNER_TEMP/df-c41-full-column-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own" && test ! -L "$own";mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+      - name: Set up the repository Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install only the original public hash-locked wheels
+        id: deps
+        run: |
+          set -euo pipefail
+          python -m venv "$OWN/venv"
+          "$OWN/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$OWN/venv/bin/python" -m pip check
+          "$OWN/venv/bin/python" -c 'import sys,duckdb;assert sys.version_info[:2]==(3,12) and duckdb.__version__=="2.0.1";print("FULL_COLUMN_RUNTIME",sys.version.split()[0],duckdb.__version__)'
+      - name: Run the full original Python format lint and typing gates
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          fmt=0;lint=0;typ=0
+          "$OWN/venv/bin/ruff" format --check --no-cache server scripts || fmt=$?
+          if test "$fmt" -ne 0; then "$OWN/venv/bin/ruff" format --diff --no-cache 'server/tests/connect/test_csv_full_column_preview.py' || true; fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts || lint=$?
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy") || typ=$?
+          echo "FULL_COLUMN_STATIC format=$fmt lint=$lint mypy=$typ"
+          test "$fmt" -eq 0 && test "$lint" -eq 0 && test "$typ" -eq 0
+      - name: Exercise only the two fixed inference and actual preview nodes
+        id: tests
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          rc=0
+          PIP_NO_INDEX=1 DF_TEST_GATE=1 timeout 180s "$OWN/venv/bin/python" -m pytest -q -s --tb=short -p no:cacheprovider --basetemp="$OWN/cases" --junitxml="$OWN/two.xml" 'tests/connect/test_csv_full_column_preview.py::test_full_column_preview_promotes_only_after_late_decimal' 'tests/connect/test_file_preflight.py::test_full_stream_inference' >"$OWN/two.log" 2>&1 || rc=$?
+          echo "FULL_COLUMN_TEST_RC $rc"
+          exit "$rc"
+      - name: Check each actual result, the recorded logical types and the two owned source sizes
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$OWN/venv/bin/python" - <<'PY'
+          import json,os,re
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          work=Path(os.environ['OWN']);cases=list(ET.parse(work/'two.xml').getroot().iter('testcase'))
+          expected={('tests.connect.test_csv_full_column_preview','test_full_column_preview_promotes_only_after_late_decimal'):'current-preview',('tests.connect.test_file_preflight','test_full_stream_inference'):'original-inference'}
+          seen={}
+          for t in cases:
+              key=(t.attrib.get('classname'),t.attrib.get('name'));assert key in expected and key not in seen
+              bad=[x for x in t if x.tag in {'failure','error','skipped'}]
+              outcome='passed' if not bad else ','.join(x.tag for x in bad)
+              seen[key]=outcome
+              print('FULL_COLUMN_CASE',expected[key],key[0]+'::'+key[1],outcome)
+              for x in bad:
+                  spots=sorted(set(re.findall(r'(?:tests/connect/)?(test_csv_full_column_preview\.py:[0-9]+|test_file_preflight\.py:[0-9]+)',x.text or '')))
+                  print('FULL_COLUMN_LOC',expected[key],','.join(spots) or 'no-matching-source-line')
+          assert set(seen)==set(expected)
+          totals={'passed':sum(x=='passed' for x in seen.values()),'failed_or_unexecuted':sum(x!='passed' for x in seen.values())}
+          print('FULL_COLUMN_COUNTS',json.dumps(totals,sort_keys=True));assert totals=={'passed':2,'failed_or_unexecuted':0}
+          rows=[s.removeprefix('C41_COLUMN_PREVIEWS ') for s in (work/'two.log').read_text().splitlines() if s.startswith('C41_COLUMN_PREVIEWS ')]
+          assert len(rows)==1
+          evidence=json.loads(rows[0])
+          assert set(evidence)=={'prefix_rows','full_rows','columns','prefix_amount','full_amount','prefix_bytes','full_bytes'}
+          assert all(type(evidence[k]) is int for k in ('prefix_rows','full_rows','columns','prefix_bytes','full_bytes'))
+          assert (evidence['prefix_rows'],evidence['full_rows'],evidence['columns'])==(1000,50000,4)
+          assert (evidence['prefix_amount'],evidence['full_amount'])==('integer','decimal(5,2)')
+          assert 0<evidence['prefix_bytes']<evidence['full_bytes']<=4*1024*1024
+          # Header: 36 bytes. ASCII-date integer rows: 39 bytes; every third row's
+          # Chinese date adds 7 UTF-8 bytes. Only the final amount is one byte longer.
+          expected_sizes=(36+1000*39+(1000//3)*7,36+50000*39+(50000//3)*7+1)
+          assert expected_sizes==(41367,2066699) and (evidence['prefix_bytes'],evidence['full_bytes'])==expected_sizes
+          originals=[];parquets=[];temps=work/'cases'
+          for folder,dirs,files in os.walk(temps,followlinks=False):
+              root=Path(folder)
+              dirs[:]=[x for x in dirs if not (root/x).is_symlink()]
+              for name in files:
+                  if name.endswith('.upload'):
+                      path=root/name;assert path.is_file() and not path.is_symlink() and path.parent.parent.name=='incoming'
+                      stat=path.stat();originals.append((stat.st_dev,stat.st_ino,stat.st_size))
+                  if name.endswith('.parquet'):parquets.append(name)
+          assert len(originals)==2 and len({(dev,ino) for dev,ino,size in originals})==2 and not parquets
+          assert sorted(size for dev,ino,size in originals)==[evidence['prefix_bytes'],evidence['full_bytes']]
+          print('FULL_COLUMN_VERIFIED',json.dumps(evidence,sort_keys=True,separators=(',',':')),'owned_uploads=2 parquet=0')
+          PY
+      - name: Confirm the checkout stayed unchanged and clean this job's own test directory
+        if: always() && !cancelled() && steps.source.outcome == 'success' && env.OWN != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$OWN" = "$RUNNER_TEMP/df-c41-full-column-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" && test -d "$OWN" && test ! -L "$OWN"
+          rm -r -- "$OWN";test ! -e "$OWN"
+          git diff --exit-code HEAD -- .
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
+          echo 'FULL_COLUMN_CLEAN true'
