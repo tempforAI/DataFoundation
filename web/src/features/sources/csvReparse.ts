@@ -54,14 +54,26 @@ export function readCsvReparseOptions(stored: unknown): CsvReparseOptions | null
   };
 }
 
-/** Replace only the two editable values and retain every other validated stored option. */
+/** Parse only explicitly edited decimal text, without filling in a missing stored value. */
+export function parseCsvSkipRowsInput(text: string): number | null {
+  if (text.length < 1 || text.length > 3 || /[^0-9]/.test(text)) return null;
+  const value = Number(text);
+  return value <= 100 ? value : null;
+}
+
+/** Replace editable values and retain every other validated stored option. */
 export function buildCsvReparseOptions(
   stored: unknown,
-  edits: { encoding: unknown; delimiter: unknown },
+  edits: { encoding: unknown; delimiter: unknown; header?: unknown; skip_rows?: unknown },
 ): CsvReparseOptions | null {
   const original = readCsvReparseOptions(stored);
   if (!original || !isEncoding(edits.encoding) || !isDelimiter(edits.delimiter)) return null;
-  return { ...original, encoding: edits.encoding, delimiter: edits.delimiter };
+  const header = Object.hasOwn(edits, 'header') ? edits.header : original.header;
+  const skipRows = Object.hasOwn(edits, 'skip_rows') ? edits.skip_rows : original.skip_rows;
+  if (typeof header !== 'boolean' || typeof skipRows !== 'number'
+    || !Number.isFinite(skipRows) || !Number.isInteger(skipRows)
+    || skipRows < 0 || skipRows > 100) return null;
+  return { ...original, encoding: edits.encoding, delimiter: edits.delimiter, header, skip_rows: skipRows };
 }
 
 /** Compare all six validated wire fields, including retained options in a fresh response. */
