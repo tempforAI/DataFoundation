@@ -1,0 +1,251 @@
+name: Verify CSV header and leading-record edits without changing the import API
+'on':
+  push:
+    branches: ['codex/public-csv-row-options-c30-26694da']
+permissions:
+  contents: read
+jobs:
+  source:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out this exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Verify the exact C29 product tree and the two ordinary editor sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import os, subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          def entries(ref):
+              values={}
+              for row in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if row:
+                      meta,p=row.split(b"\t",1); mode,kind,oid,size=meta.decode().split()
+                      assert kind=="blob" and mode in {"100644","100755"}
+                      values[p.decode()]=(mode,oid,int(size))
+              return values
+          base="26694dadf66bee6fc3550f9341f6717fe80c58c0"; tree="639ac3d64218b89839890826790c38bf31831008"; head=os.environ["GITHUB_SHA"]; flow=".github/workflows/public-csv-row-options-c30.yml"
+          products={"web/src/features/sources/csvReparse.ts":["a9e75e7607ea0a01514bfaab29357beb59424338",3207],"web/src/features/sources/CsvReparseDialog.tsx":["21036f4e4c7b6587e7a726cb90762b307f3eee20",3652]}; versions=[products,*[{"web/src/features/sources/csvReparse.ts":["e13a30513fb3530e025b3f9389e75cd948502870",3931],"web/src/features/sources/CsvReparseDialog.tsx":["6c48faed245032bd7c8e6ca15a28fea21e50b7cd",5006]}]]
+          tests={"server/tests/connect/test_native_csv_preview_rows_reparse.py":["3ba2eed78f4335e87dce336c76b11011207f64b0",5050],"web/src/features/sources/FileVersion.csvRows.test.tsx":["1a99adc7d06f44b27edb6555befd41b1ba85ca0a",34150]}; allowed_tests={"server/tests/connect/test_native_csv_preview_rows_reparse.py":[["3ba2eed78f4335e87dce336c76b11011207f64b0",5050]],"web/src/features/sources/FileVersion.csvRows.test.tsx":[["1a99adc7d06f44b27edb6555befd41b1ba85ca0a",34150]]}
+          assert git("rev-parse","HEAD").decode().strip()==head and git("rev-parse",base+"^{tree}").decode().strip()==tree
+          original=entries(base); assert len(original)==1377 and set(products)=={"web/src/features/sources/csvReparse.ts","web/src/features/sources/CsvReparseDialog.tsx"}
+          assert all(original[p]==("100644",*v) for p,v in products.items())
+          assert all(set(v)==set(products) for v in versions)
+          adds={flow,*tests};assert len(adds)==3 and not set(original)&adds
+          history=git("rev-list","--first-parent",base+".."+head).decode().splitlines()
+          assert 1<=len(history)<=9 and history[0]==head
+          for i,ref in enumerate(history):
+              parent=history[i+1] if i+1<len(history) else base
+              assert git("show","-s","--format=%P",ref).decode().split()==[parent]
+              now=entries(ref); assert set(now)==set(original)|adds and len(now)==1380
+              assert all(now[p]==v for p,v in original.items() if p not in products)
+              assert all(now[p][0]=="100644" for p in set(products)|adds)
+              current={p:list(now[p][1:]) for p in products}; assert current in versions
+              if parent==base: assert current==products
+              elif any(now[p]!=entries(parent)[p] for p in products):
+                  prior=entries(parent); assert all(now[p]==prior[p] for p in adds)
+              assert all(list(now[p][1:]) in allowed_tests[p] for p in tests)
+          live=entries(head); assert all(list(live[p][1:])==v for p,v in tests.items())
+          print("Confirmed C29 source entries:",len(original),"; candidate:",len(live),"; editor mode:","original" if all(live[p]==original[p] for p in products) else "reviewed row settings")
+          print("Original server, parsing, submission, file view, identity and dependency locks are unchanged.")
+          PY
+  backend:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - name: Check out this exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Set up the existing Python version
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install the repository's hash-locked, binary-only Python dependencies
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-csv-row-settings-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+          "$own/venv/bin/python" -c 'import sys,duckdb; assert sys.version_info[:2] == (3, 12) and duckdb.__version__ == "2.0.1"; print("Python",sys.version.split()[0],"DuckDB",duckdb.__version__)'
+      - name: Check Python formatting, lint and configured types
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! "$OWN/venv/bin/ruff" format --check --no-cache server scripts; then
+            "$OWN/venv/bin/ruff" format --diff --no-cache server/tests/connect/test_native_csv_preview_rows_reparse.py || true
+            exit 1
+          fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy")
+      - name: Compare the real parser results for three explicit settings of one owned synthetic CSV
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        working-directory: server
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          PIP_NO_INDEX=1 DF_TEST_GATE=1 timeout 300s "$OWN/venv/bin/pytest" -q --tb=short --show-capture=no --basetemp="$OWN/examples" --junitxml="$OWN/results.xml" tests/connect/test_csv_reparse_options_contract.py tests/connect/test_csv_truncated_cells.py tests/connect/test_native_csv_preview_rows_reparse.py >"$OWN/pytest-console.txt" 2>&1
+          status=$?
+          set -e
+          "$OWN/venv/bin/python" - "$status" <<'PY'
+          import json, os, re, sys
+          from xml.etree import ElementTree as ET
+          old={"test_csv_reparse_options_contract":["test_explicit_encoding_preserves_six_options_and_csv_values[utf-8]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-8-sig]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-16]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-16-le]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-16-be]","test_explicit_encoding_preserves_six_options_and_csv_values[gb18030]","test_explicit_encoding_preserves_six_options_and_csv_values[big5]","test_explicit_encoding_preserves_six_options_and_csv_values[latin-1]","test_gb18030_semicolon_skip_seven_without_header","test_utf8_tab_header_and_skip_preserve_null_format","test_auto_encoding_delimiter_and_null_format_round_trip","test_changing_only_delimiter_changes_columns_not_other_options"],"test_csv_truncated_cells":["test_csv_unicode_limit_and_original_interfaces[unicode-exact-limit]","test_csv_unicode_limit_and_original_interfaces[unicode-one-over]","test_csv_counts_cells_not_removed_characters_or_rows","test_csv_excludes_logical_skip_and_first_nonempty_header","test_csv_without_header_counts_first_nonempty_record","test_csv_empty_and_short_body_records_do_not_add_cells","test_csv_quoted_newline_counts_one_logical_cell[double-quoted]","test_csv_quoted_newline_counts_one_logical_cell[single-quoted]","test_csv_repeated_preview_and_first_snapshot_keep_one_count"]}; new={"test_native_csv_preview_rows_reparse":["test_native_csv_preview_reparse_skip_rows_and_header"]}
+          assert sum(map(len,old.values()))==21 and sum(map(len,new.values()))==1 and not set(old)&set(new)
+          expected=old|new; rows=ET.parse(os.path.join(os.environ["OWN"],"results.xml")).getroot().findall(".//testcase")
+          seen=[(r.attrib["classname"].split(".")[-1],r.attrib["name"]) for r in rows]
+          assert sorted(seen)==sorted((module,n) for module,names in expected.items() for n in names)
+          counts={g:dict(passed=0,failure=0,error=0,skipped=0) for g in ("prior","new")}
+          for (module,name),row in zip(seen,rows,strict=True):
+              state=next((t for t in ("failure","error","skipped") if row.find(t) is not None),"passed")
+              counts["prior" if module in old else "new"][state]+=1
+              print("CSV_ROWS_CASE",module,name,state)
+              if state in ("failure","error"):
+                  child=row.find(state); points=re.findall(r"(?m)(?:^|\s)((?:tests|datafoundation)/[a-zA-Z0-9_/]+\.py:[0-9]+)",(child.text or "") if child is not None else "")
+                  if points: print("CSV_ROWS_LOCATION",module,name,points[-1])
+          print("CSV_ROWS_BACKEND",json.dumps(counts,sort_keys=True))
+          assert int(sys.argv[1])==0 and counts["prior"]["passed"]==21 and counts["new"]["passed"]==1
+          PY
+      - name: Confirm original dependency lock and clean tracked tree
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object server/requirements-dev.lock)" = 8f9d43149dc7c471e772897b6435081ac193b255
+          git diff --exit-code; git diff --cached --exit-code
+          test -z "$(git ls-files --others --exclude-standard)"
+  web:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out this exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Set up the established Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install the unchanged locked frontend dependencies
+        id: install
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Check the original two-option caller and new raw row settings independently of the DOM cases
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          HELPER_BLOB="$(git rev-parse HEAD:web/src/features/sources/csvReparse.ts)" node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import * as h from './src/features/sources/csvReparse.ts';
+          const base='a9e75e7607ea0a01514bfaab29357beb59424338', changed='e13a30513fb3530e025b3f9389e75cd948502870';
+          assert.ok([base,changed].includes(process.env.HELPER_BLOB));
+          const stored={encoding:null,delimiter:';',skip_rows:7,header:false,format_hint:null,sheets:[]};
+          const edit={encoding:'gb18030',delimiter:'|'};
+          assert.deepEqual(h.buildCsvReparseOptions(stored,edit),{...edit,skip_rows:7,header:false,format:null,sheets:[]});
+          assert.deepEqual(stored,{encoding:null,delimiter:';',skip_rows:7,header:false,format_hint:null,sheets:[]});
+          if(process.env.HELPER_BLOB===base){
+            assert.equal(Object.hasOwn(h,'parseCsvSkipRowsInput'),false);
+            console.log('CSV_ROWS_HELPER old two-key caller passed; raw row-edit contract not applicable on the original C29 helper.');
+          } else {
+            for(const x of ['1\n','1\r','1\r\n','\n1','0\n0']) assert.equal(h.parseCsvSkipRowsInput(x),null);
+            assert.equal(h.parseCsvSkipRowsInput('001'),1);assert.equal(h.parseCsvSkipRowsInput('000'),0);
+            assert.equal(h.parseCsvSkipRowsInput('100'),100);assert.equal(h.parseCsvSkipRowsInput('101'),null);
+            assert.equal(h.buildCsvReparseOptions(stored,{...edit,header:undefined}),null);
+            assert.equal(h.buildCsvReparseOptions(stored,{...edit,skip_rows:undefined}),null);
+            assert.deepEqual(h.buildCsvReparseOptions(stored,{...edit,skip_rows:0,header:true}),{...edit,skip_rows:0,header:true,format:null,sheets:[]});
+            console.log('CSV_ROWS_HELPER old two-key caller and raw row-edit contract passed, separate from UI and worker.');
+          }
+          JS
+      - name: Typecheck the application and tests
+        working-directory: web
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        run: npm run typecheck
+      - name: Lint the application and check the original architecture boundaries
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run lint
+      - name: Build the normal frontend without deploying
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run build
+      - name: Exercise the original file views plus the changed CSV row settings on this SHA
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          set -u
+          failed=0
+          run_group() {
+            group="$1"; shift
+            timeout 280s npm test -- "$@" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/df-c30-$group.json" || failed=1
+          }
+          run_group receipt src/features/sources/FileVersion.landingReceipt.test.tsx
+          run_group upload src/features/sources/SourceDetail.upload.test.tsx
+          run_group workbook src/features/sources/FileVersion.xlsxReparse.test.tsx
+          run_group csv src/features/sources/FileVersion.reparse.test.tsx
+          run_group map src/features/sources/FileVersion.landing.test.tsx
+          run_group views src/features/sources/FileVersion.test.tsx src/features/sources/FileVersion.metadata.test.tsx src/features/sources/SourceDetail.test.tsx
+          run_group count src/features/sources/FileVersion.truncation.test.tsx
+          run_group rowopts src/features/sources/FileVersion.csvRows.test.tsx
+          exit "$failed"
+      - name: Check all normal file-view and new row-editor case names on the same source
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const c27=fs.readFileSync('../.github/workflows/public-file-task-c27.yml','utf8').split('\n').map(x=>x.trim()).find(x=>x.startsWith('const expected='));
+          const prior189=JSON.parse(c27.slice('const expected='.length,-1));
+          const c29=fs.readFileSync('../.github/workflows/public-csv-truncation-c29.yml','utf8').split('\n').find(x=>x.includes(',added=')&&x.includes(',expected={...old,...added}'));
+          const prior54=JSON.parse(c29.split(',added=')[1].split(',expected={...old,...added}')[0]);
+          const old={...prior189,...prior54},added={"src/features/sources/FileVersion.csvRows.test.tsx":["uses the production route for a confirmed skip edit and shows the synthetic two-row two-column result only after a matching fresh read and manual view","confirms header false without changing the other five wire fields and displays only the returned synthetic three-record metadata","initializes saved false and zero exactly and explains logical records without enabling an unchanged submission","submits the inclusive skipped-record boundary 0 only after the second confirmation","submits the inclusive skipped-record boundary 100 only after the second confirmation","keeps the legal input 001 until review and sends the numeric value 1 rather than a string","keeps the legal input 000 until review and sends the numeric value 0 rather than a string","keeps empty input visible and blocks review without clamping, defaulting or writing","keeps space only input visible and blocks review without clamping, defaulting or writing","keeps leading space input visible and blocks review without clamping, defaulting or writing","keeps trailing space input visible and blocks review without clamping, defaulting or writing","keeps negative input visible and blocks review without clamping, defaulting or writing","keeps explicit plus input visible and blocks review without clamping, defaulting or writing","keeps fraction input visible and blocks review without clamping, defaulting or writing","keeps exponent input visible and blocks review without clamping, defaulting or writing","keeps above 100 input visible and blocks review without clamping, defaulting or writing","keeps four digits input visible and blocks review without clamping, defaulting or writing","keeps non-ASCII digits input visible and blocks review without clamping, defaulting or writing","keeps not a number input visible and blocks review without clamping, defaulting or writing","disables review again after both editable row settings are returned to their exact saved values","cancels row edits without changing metadata and reopens the saved values instead of the abandoned draft","cancels the second confirmation without submitting and does not replay its row options on reopen","returns from confirmation for deliberate row editing without losing the other four saved fields","allows a deliberate row edit on an already identified failed CSV without guessing a format or changing retained options","never opens CSV row editing for an unidentified ready file based on its CSV suffix","never opens CSV row editing for an unidentified failed file based on its CSV suffix","does not invent missing saved header before offering row edits","does not invent missing saved skip_rows before offering row edits","does not convert an unknown saved header state into either boolean control value","keeps the new row controls unavailable with missing management feature","keeps the new row controls unavailable with source management not returned","keeps the new row controls unavailable with worker unavailable","requires manual clearing of a landing draft before row editing and never discards the mapping automatically","does not show this task preview when a fresh ready response returns a different skip_rows","does not show this task preview when a fresh ready response returns a different header","waits for the actually returned matching row options before offering manual preview and does not render it automatically","abandons an unsubmitted row confirmation on a version change and initializes the original saved values on return","abandons row confirmation when the normal session identity changes rather than replaying the old draft","never resubmits confirmed row options after an unknown request outcome","locks confirmed row options on an invalid task receipt instead of manufacturing a link or replaying the POST","requires a user-requested fresh read after an explicit not-ready rejection before new row edits can begin","ignores a delayed old-version row acceptance instead of attaching its task or preview to the next version"]},expected={...old,...added};
+          assert.equal(Object.values(prior189).flat().length,189);assert.equal(Object.values(prior54).flat().length,54);assert.equal(Object.keys(expected).length,10);
+          const seen=new Set,issues=[],counts={prior:{passed:0,failed:0,notRun:0},new:{passed:0,failed:0,notRun:0}};
+          for(const group of ['receipt','upload','workbook','csv','map','views','count','rowopts']){
+            const report=path.join(process.env.RUNNER_TEMP,'df-c30-'+group+'.json');
+            if(!fs.existsSync(report)){issues.push(group+': missing result');continue;}
+            const r=JSON.parse(fs.readFileSync(report,'utf8'));if(!r.success)issues.push(group+': suite failed');
+            for(const f of r.testResults){
+              const name=path.relative(process.cwd(),f.name);assert.ok(Object.hasOwn(expected,name)&&!seen.has(name));seen.add(name);
+              const titles=[],values={passed:0,failed:0,notRun:0};
+              for(const a of f.assertionResults){
+                titles.push(a.title);const k=a.status==='passed'?'passed':a.status==='failed'?'failed':'notRun';
+                values[k]++;counts[Object.hasOwn(old,name)?'prior':'new'][k]++;if(k!=='passed')issues.push(name+': '+k+': '+a.title);
+              }
+              console.log(name,JSON.stringify(values));assert.deepEqual(titles.sort(),[...expected[name]].sort(),name+': complete test names');
+            }
+          }
+          console.log('CSV_ROWS_WEB',JSON.stringify({files:seen.size,counts,issues}));
+          assert.equal(seen.size,10);assert.equal(counts.prior.passed,243);assert.equal(counts.new.passed,42);assert.deepEqual(issues,[]);
+          JS
+      - name: Recheck source and original frontend lock
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object web/package-lock.json)" = 0f653ffe0b91994b6090f4a6482cf3ad01eeb583
+          git diff --exit-code; git diff --cached --exit-code
