@@ -219,7 +219,7 @@ function literalRouteTargets(source) {
   if (begin < 0 || end < 0 || source.indexOf(rootMarker, begin + rootMarker.length) !== -1 || calls.length !== literals.length) return targets;
   /** @type {Map<number, string>} */
   const lazyPositions = new Map();
-  const route = /^    \{ path: '([^']+)', lazy: async \(\) => \{ const \{ [\w$]+ \} = await import\('([^']+)'\)/gm;
+  const route = /^ {4}\{ path: '([^']+)', lazy: async \(\) => \{ const \{ [\w$]+ \} = await import\('([^']+)'\)/gm;
   for (const match of source.matchAll(route)) {
     if ((match.index ?? -1) < begin || (match.index ?? end) >= end) continue;
     const path = match[1] ?? '';
