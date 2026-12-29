@@ -1,0 +1,240 @@
+name: Check the real API type freshness command on a current and historical generated pair
+'on':
+  push:
+    branches: ['codex/public-api-check-c38-1b8591a']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out exactly the public acceptance candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 32
+          persist-credentials: false
+      - name: Verify the two additions, all original paths and the real historical contract change
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = tempforAI/DataFoundation
+          test "$GITHUB_REF" = 'refs/heads/codex/public-api-check-c38-1b8591a'
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+          def files(ref):
+              return {p.decode("utf-8"):tuple(h.decode("ascii").split()) for row in git("ls-tree","-rz",ref).split(b"\0") if row for h,p in [row.split(b"\t",1)]}
+          def read(ref,path):
+              return git("show",ref+":"+path)
+          def regular(sha):
+              return ("100644","blob",sha)
+          head=os.environ["GITHUB_SHA"];base="1b8591ac403dd4b97771215b6a03632422ad7ccc";historic="53fd306898df1ef90a08454d6e6159df720c2df4"
+          workflow=".github/workflows/public-api-check-c38.yml";runner="scripts/ci-public-api-check-c38.mjs"
+          assert git("rev-parse","HEAD").decode().strip()==head
+          parents=[s.split()[1].decode() for s in git("cat-file","-p",head).split(b"\n\n",1)[0].splitlines() if s.startswith(b"parent ")]
+          assert parents==[base] and git("rev-parse",base+"^{tree}").decode().strip()=="4cc4e08dafdc47eb193fb1e9db940e4c856070e1"
+          assert git("rev-list","--count",historic+".."+base).decode().strip()=="22"
+          subprocess.run(["git","merge-base","--is-ancestor",historic,base],check=True)
+          orig,here=files(base),files(head);assert len(orig)==1402 and len(here)==1404
+          assert runner not in orig and workflow not in orig and here[workflow][:2]==("100644","blob")
+          assert here==(orig|{workflow:here[workflow],runner:regular("846627af382f154c093f2efdcde90aa2ec7f2d62")})
+          pins=json.loads(r'''{"web/package.json":"8c5f0f840f91eac285d5eb8f7c3662f410354b74","web/package-lock.json":"0f653ffe0b91994b6090f4a6482cf3ad01eeb583","web/scripts/gen-api.mjs":"c35f7714b248b871d97ef09ef69158089fd773fe","web/scripts/api-check.mjs":"041c1e8ca85e4d1c6260f2f7ac9b1a237d9e5662","web/src/api/openapi.json":"91329ac89842da9f8a62ad61c68d9f757afafa7b","web/src/api/schema.d.ts":"0bf9be2f72c761899b26d5c49836de98472d9d89","server/requirements-dev.lock":"8f9d43149dc7c471e772897b6435081ac193b255","server/requirements.lock":"8715f1d6a98e44898f924381a493d9bb86cc045a","server/datafoundation/api/export_openapi.py":"2d60004fa189d5e749dce21fccce71f63fd2c2c3","server/datafoundation/connect/files/routes.py":"d81ba9cc8ddbffb5fbd278f9a64086b1381c3cf9","server/datafoundation/connect/files/service.py":"4b7542df1b662979b6777233f674f31561fb3323","docs/13-前端页面规范.md":"d8a8f942631603c3b97c7136a9a763822e0e9afa",".github/workflows/public-csv-text-land-c31.yml":"e4b65bc5758daa0e98b61baa92d91dcb0a72412c",".github/workflows/public-csv-parse-reason-c32.yml":"c90c73a617fe4894fa0763aae37968b4fba06e92",".github/workflows/public-result-window-c37.yml":"6da87c281af383ad97ab7c9a30c3bcf4bd3ee4dc"}''')
+          assert all(orig[p]==regular(s) and here[p]==orig[p] for p,s in pins.items())
+          previous=json.loads(r'''{"web/scripts/api-check.mjs":"041c1e8ca85e4d1c6260f2f7ac9b1a237d9e5662","web/scripts/gen-api.mjs":"c35f7714b248b871d97ef09ef69158089fd773fe","web/src/api/openapi.json":"79c802b5e00facd77b4d7f43267e9af8f202f441","web/src/api/schema.d.ts":"583fd42747241181700f011757bd69c85ec22a62"}''')
+          assert all(git("rev-parse",historic+":"+p).decode().strip()==s for p,s in previous.items())
+          api="web/src/api/openapi.json";ts="web/src/api/schema.d.ts"
+          old_doc,new_doc=read(historic,api),read(base,api)
+          old,new=map(json.loads,(old_doc,new_doc))
+          assert len(old["paths"])==len(new["paths"])==79
+          field="expected_preview_job_id"
+          before_model,model=(a["components"]["schemas"]["LandBody"] for a in (old,new))
+          assert field not in before_model["properties"] and field not in model.get("required",[])
+          assert model["properties"].pop(field)=={"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}],"title":"Expected Preview Job Id"}
+          assert new==old
+          new_types=read(base,ts);old_types=read(historic,ts)
+          def verify_label(schema,types):
+              marker="// 由 gen-api 生成,勿手改。输入 src/api/openapi.json 的 SHA-256:"+hashlib.sha256(schema).hexdigest()
+              assert types.split(b"\n",1)[0]==marker.encode("utf-8")
+          verify_label(old_doc,old_types);verify_label(new_doc,new_types)
+          added=b"            /** Expected Preview Job Id */\n            expected_preview_job_id?: string | null;\n"
+          assert new_types.count(added)==1 and new_types.replace(added,b"",1).split(b"\n",1)[1]==old_types.split(b"\n",1)[1]
+          print("API_FRESHNESS_SOURCE original=1402 additions=2 identical_products=1402 paths=79 old_to_current=one_optional_property")
+          PY
+      - name: Use the original Python version
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Use the original Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Prepare an owned copy containing only the exporter package and original web tools
+        id: copy
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$RUNNER_TEMP" && test -d "$RUNNER_TEMP"
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]] && test "$GITHUB_RUN_ATTEMPT" = 1
+          own="$RUNNER_TEMP/df-c38-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own" && test ! -L "$own"
+          mkdir -m 700 -- "$own"
+          printf '%s\n' "$GITHUB_SHA" >"$own/.owned-by-this-run"
+          echo "C38_OWN=$own" >>"$GITHUB_ENV"
+          mkdir -m 700 -- "$own/project" "$own/tmp" "$own/home" "$own/npm-cache"
+          git archive --format=tar '1b8591ac403dd4b97771215b6a03632422ad7ccc' -- server/datafoundation web/package.json web/package-lock.json web/scripts/gen-api.mjs web/scripts/api-check.mjs web/src/api/openapi.json web/src/api/schema.d.ts | tar --extract --no-same-owner -C "$own/project"
+          C38_TEMPORARY_ROOT="$own/project" python - <<'PY'
+          import hashlib, os, pathlib, subprocess
+          base="1b8591ac403dd4b97771215b6a03632422ad7ccc";copy=pathlib.Path(os.environ["C38_TEMPORARY_ROOT"])
+          assert copy.is_dir() and not copy.is_symlink()
+          web=["web/package.json","web/package-lock.json","web/scripts/gen-api.mjs","web/scripts/api-check.mjs","web/src/api/openapi.json","web/src/api/schema.d.ts"]
+          raw=subprocess.check_output(["git","ls-tree","-rz",base,"--","server/datafoundation",*web])
+          source={}
+          for record in raw.split(b"\0"):
+              if not record: continue
+              hdr,name=record.split(b"\t",1);mode,kind,oid=hdr.decode("ascii").split()
+              assert mode=="100644" and kind=="blob";source[name.decode("utf8")]=oid
+          assert len(source)==333 and len(web)==6
+          for relative,expected in source.items():
+              file=copy/relative;assert file.is_file() and not file.is_symlink()
+              data=file.read_bytes()
+              assert hashlib.sha1(b"blob "+str(len(data)).encode("ascii")+b"\0"+data).hexdigest()==expected
+          present={p.relative_to(copy).as_posix() for p in (copy/"server"/"datafoundation").rglob("*") if p.is_file() or p.is_symlink()}
+          assert present=={p for p in source if p.startswith("server/datafoundation/")}
+          print("API_FRESHNESS_COPY unchanged_source_count=333 exporter_package_files=327 web_inputs=6")
+          PY
+      - name: Install only the repository locked build requirements inside the owned directory
+        id: install
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$C38_OWN"
+          test "$own" = "$RUNNER_TEMP/df-c38-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test "$(cat "$own/.owned-by-this-run")" = "$GITHUB_SHA"
+          test "$(node --version)" = v24.22.3
+          python -c "import sys;assert sys.version_info[:2] == (3,12)"
+          python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --no-cache-dir --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+          npm ci --prefix "$own/project/web" --cache "$own/npm-cache" --no-audit --no-fund
+          test -d "$own/project/web/node_modules"
+          echo "API_FRESHNESS_DEPENDENCIES original_hash_locks=true isolated=true"
+      - name: Observe the four states of the unchanged npm run api:check command
+        id: exercise
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$C38_OWN"
+          rc=0
+          timeout 240s node scripts/ci-public-api-check-c38.mjs >"$own/result.log" 2>&1 || rc=$?
+          test -f "$own/result.log" && test ! -L "$own/result.log"
+          echo "API_FRESHNESS_SCRIPT_RC $rc"
+          exit "$rc"
+      - name: Independently attest each normal or stale state against the actual fixed file bytes
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, json, os, pathlib, subprocess
+          owned=pathlib.Path(os.environ["C38_OWN"])
+          assert owned.is_dir() and not owned.is_symlink()
+          output=owned/"result.log";report=owned/"report.json"
+          assert output.is_file() and not output.is_symlink() and output.stat().st_size<=192*1024
+          assert report.is_file() and not report.is_symlink() and report.stat().st_size<=112*1024
+          cases=[];summaries=[]
+          for line in output.read_text("utf8").splitlines():
+              if line.startswith("C38_CASE "):
+                  cases.append(json.loads(line[len("C38_CASE "):]))
+              elif line.startswith("C38_SUMMARY "):
+                  summaries.append(json.loads(line[len("C38_SUMMARY "):]))
+              else:
+                  raise ValueError("Unexpected output from the fixed acceptance runner")
+          summary=json.loads(report.read_text("utf8"))
+          assert summaries==[summary] and summary["version"]==1 and summary["cases"]==cases
+          expected=["current_bindings","historical_bindings","schema_comment_only","restored_current_bindings"]
+          if summary.get("failure") is not None:
+              info=summary["failure"]
+              stage=info.get("stage");reason=info.get("reason")
+              stages={"environment","original_source","historical_inputs","restore_source_copy","verify_original_checkout","final_report",*expected}
+              reasons={"git_read_failed","git_read_stderr","source_path_is_not_direct","source_is_not_regular","unexpected_tracked_entry","wrong_original_file_count","original_checkout_is_not_clean","original_generated_artifact_changed","wrong_copied_file_count","copied_source_bytes_changed","unexpected_openapi_path_count","unexpected_historical_property","historical_api_diff_not_unique","historical_type_diff_not_unique","historical_type_body_differs","historical_input_marker_differs","wrong_github_environment","bad_run_identity","wrong_workspace","bad_owned_directory","bad_owned_tmp","missing_owned_python","bad_owned_runtime_directories","wrong_sole_parent","wrong_source_diff","pinned_input_changed","wrong_copied_source_set","historical_blob_changed","unexpected_cli_exit","unexpected_cli_output","cli_modified_input","unexpected_exception","restore_verification_failed","original_verification_failed","incomplete_four_state_evidence","report_write_failed"}
+              print("API_FRESHNESS_FAILURE",stage if stage in stages else "unrecognized_stage",reason if reason in reasons else "unrecognized_reason",flush=True)
+          assert summary["expected_case_names"]==expected and summary["command"]=="npm run api:check"
+          assert summary["original_tracked_files"]==1404 and summary["copied_source_files"]==333
+          assert len(cases)<=4
+          for i,observed in enumerate(cases):
+              assert observed["name"]==expected[i]
+              rc=observed.get("status")
+              assert rc is None or type(rc) is int
+              print("API_FRESHNESS_OBSERVED",expected[i],"rc",rc,"normal",observed.get("exited_normally") is True,"matched_stdout",observed.get("stdout_matches") is True,"matched_stderr",observed.get("stderr_matches") is True,"same_pair",observed.get("before")==observed.get("after"),flush=True)
+          print("API_FRESHNESS_COLLECTION observed",len(cases),"not_observed",4-len(cases),flush=True)
+          assert len(cases)==4 and [x["name"] for x in cases]==expected
+          def read(ref,p):
+              return subprocess.check_output(["git","show",ref+":"+p])
+          def stamp(data):
+              return {"bytes":len(data),"git_blob":hashlib.sha1(b"blob "+str(len(data)).encode("ascii")+b"\0"+data).hexdigest(),"sha256":hashlib.sha256(data).hexdigest()}
+          paths=["web/src/api/openapi.json","web/src/api/schema.d.ts"]
+          current=[read("1b8591ac403dd4b97771215b6a03632422ad7ccc",p) for p in paths];historic=[read("53fd306898df1ef90a08454d6e6159df720c2df4",p) for p in paths]
+          changed=[current[0],current[1]+b"// C38: controlled local generated-file drift.\n"]
+          openapi_error="api:check 失败:src/api/openapi.json 与后端当前导出不一致:后端接口变了,请运行 npm run api:update"
+          schema_error="api:check 失败:src/api/schema.d.ts 与重新生成的结果不一致:不要手改,运行 npm run api:update"
+          statuses=[0,1,1,0];messages=[[],[openapi_error,schema_error],[schema_error],[]]
+          for index,(case,files) in enumerate(zip(cases,[current,historic,changed,current],strict=True)):
+              assert type(case["status"]) is int and case["status"]==case["expected_status"]==statuses[index]
+              assert case["exited_normally"] is True and case["stdout_matches"] is True and case["stderr_matches"] is True
+              assert case["diagnostics"]==messages[index]
+              assert case["before"]==case["after"]==dict(zip(paths,map(stamp,files),strict=True))
+              print("API_FRESHNESS_CASE_VERIFIED",expected[index],"rc",case["status"],"exact_error_lines",len(messages[index]),"unchanged_pair",True)
+          assert type(summary["passed"]) is int and summary["passed"]==4 and summary["failure"] is None
+          assert summary["source_copy_restored"] is True and summary["original_checkout_unchanged"] is True
+          print("API_FRESHNESS_MATRIX verified=4/4 statuses=0,1,1,0 exact_error_lines=0,2,1,0 reverted=true")
+          PY
+      - name: Verify the original 333-file copied source is restored after observing the command
+        if: always() && !cancelled() && steps.copy.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          C38_TEMPORARY_ROOT="$C38_OWN/project" python - <<'PY'
+          import hashlib, os, pathlib, subprocess
+          base="1b8591ac403dd4b97771215b6a03632422ad7ccc";copy=pathlib.Path(os.environ["C38_TEMPORARY_ROOT"])
+          assert copy.is_dir() and not copy.is_symlink()
+          web=["web/package.json","web/package-lock.json","web/scripts/gen-api.mjs","web/scripts/api-check.mjs","web/src/api/openapi.json","web/src/api/schema.d.ts"]
+          raw=subprocess.check_output(["git","ls-tree","-rz",base,"--","server/datafoundation",*web])
+          source={}
+          for record in raw.split(b"\0"):
+              if not record: continue
+              hdr,name=record.split(b"\t",1);mode,kind,oid=hdr.decode("ascii").split()
+              assert mode=="100644" and kind=="blob";source[name.decode("utf8")]=oid
+          assert len(source)==333 and len(web)==6
+          for relative,expected in source.items():
+              file=copy/relative;assert file.is_file() and not file.is_symlink()
+              data=file.read_bytes()
+              assert hashlib.sha1(b"blob "+str(len(data)).encode("ascii")+b"\0"+data).hexdigest()==expected
+          present={p.relative_to(copy).as_posix() for p in (copy/"server"/"datafoundation").rglob("*") if p.is_file() or p.is_symlink()}
+          assert present=={p for p in source if p.startswith("server/datafoundation/")}
+          print("API_FRESHNESS_COPY unchanged_source_count=333 exporter_package_files=327 web_inputs=6")
+          PY
+      - name: Verify the actual checkout is unchanged and remove only this run's temporary resources
+        if: always() && steps.source.outcome == 'success' && env.C38_OWN != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$C38_OWN"
+          test "$own" = "$RUNNER_TEMP/df-c38-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -d "$own" && test ! -L "$own" && test -f "$own/.owned-by-this-run"
+          test "$(cat "$own/.owned-by-this-run")" = "$GITHUB_SHA"
+          rc=0
+          test -z "$(git status --porcelain --untracked-files=normal)" || rc=1
+          git diff --quiet HEAD -- . || rc=1
+          rm -r -- "$own"
+          test ! -e "$own" && test ! -L "$own"
+          echo "API_FRESHNESS_CLEAN checkout_unchanged_rc=$rc owned_removed=true"
+          exit "$rc"
