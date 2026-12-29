@@ -3,7 +3,6 @@ import { createBrowserRouter } from 'react-router';
 import type { ReactElement, ReactNode } from 'react';
 import { App } from './App';
 import { Home } from './Home';
-import { Settings } from './Settings';
 import { pageAccess, PAGES } from './navigation';
 import { useSession } from './session';
 
@@ -24,7 +23,7 @@ function DatasetGuard({ children }: { children: ReactNode }): ReactElement {
 export function createAppRouter(): ReturnType<typeof createBrowserRouter> {
   return createBrowserRouter([{ path: '/', element: <App />, children: [
     { index: true, element: <Home /> },
-    { path: 'settings/general', element: <Guard path="/settings/general"><Settings /></Guard> },
+    { path: 'settings/general', lazy: async () => { const { Settings } = await import('./Settings'); return { Component: () => <Guard path="/settings/general"><Settings /></Guard> }; } },
     { path: 'settings/ai', lazy: async () => { const { AiSettings } = await import('../features/settings/AiSettings'); return { Component: () => <Guard path="/settings/ai"><AiSettings /></Guard> }; } },
     { path: 'settings/connection', lazy: async () => { const { ConnectionSettings } = await import('../features/settings/ConnectionSettings'); return { Component: () => <Guard path="/settings/connection"><ConnectionSettings /></Guard> }; } },
     { path: 'sources', lazy: async () => { const { Sources } = await import('../features/sources/Sources'); return { Component: () => <Guard path="/sources"><Sources /></Guard> }; } },
