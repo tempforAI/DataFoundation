@@ -1,0 +1,118 @@
+name: Verify quoted CSV imports without losing original logical rows
+'on':
+  push:
+    branches: ['codex/public-csv-reader-c28-b836eca']
+permissions:
+  contents: read
+jobs:
+  csv:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out the isolated public test branch
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - name: Verify the exact C27 ancestry, allowed changes and frozen source and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import os,subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          def entries(ref):
+              values={}
+              for row in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if row:
+                      meta,path=row.split(b"\t",1); mode,kind,sha,size=meta.decode().split()
+                      assert kind=="blob" and mode in {"100644","100755"}
+                      values[path.decode()]=(mode,sha,int(size))
+              return values
+          base="b836eca2c85f41e79c35ae6bddc071cf4962e058"; head=os.environ["GITHUB_SHA"]
+          flow=".github/workflows/public-csv-reader-c28.yml"; product="server/datafoundation/connect/files/preflight.py"
+          tests={"server/tests/connect/test_csv_quoted_import.py":["833539d3598744baed0cb678274c4cef78bf41ce",15593],"server/tests/connect/test_csv_reparse_options_contract.py":["cfa57db6ed2fd61067103e955d37aad0bfb07dbf",8650],"server/tests/connect/test_native_csv_preview_reparse.py":["b6e1791a6d1e09c1031babc21b2a4b00f974943b",5292],"server/tests/connect/test_csv_confirmed_snapshot_values.py":["085bad906604220cc46cf2b41f91776c2c45b62e",5758],"server/tests/connect/test_csv_logical_rows.py":["7e64f861a55bc2d4a5f3e8870585cb917480d145",7710]}
+          test_history={"server/tests/connect/test_csv_quoted_import.py":[["833539d3598744baed0cb678274c4cef78bf41ce",15593]],"server/tests/connect/test_csv_reparse_options_contract.py":[["cfa57db6ed2fd61067103e955d37aad0bfb07dbf",8650]],"server/tests/connect/test_native_csv_preview_reparse.py":[["b6e1791a6d1e09c1031babc21b2a4b00f974943b",5292]],"server/tests/connect/test_csv_confirmed_snapshot_values.py":[["085bad906604220cc46cf2b41f91776c2c45b62e",5758]],"server/tests/connect/test_csv_logical_rows.py":[["7e64f861a55bc2d4a5f3e8870585cb917480d145",7710]]}
+          product_history=[["88f28e911a23ba0a81f7a3a71ce106f8c9236939",11800],["948eb176c5ec1177ca1ae8a49cd2996cb93a0f2d",12239]]
+          assert git("rev-parse","HEAD").decode().strip()==head
+          assert git("rev-parse",base+"^{tree}").decode().strip()=="7cef06a8404c09e724ccd41540e2ba5b75c25b0f"
+          old=entries(base); adds={flow,*tests}; assert len(old)==1367 and not adds&set(old)
+          assert list(old[product][1:])==product_history[0] and old[product][0]=="100644"
+          hist=git("rev-list","--first-parent",base+".."+head).decode().splitlines()
+          assert 1<=len(hist)<=6 and hist[0]==head
+          for n,ref in enumerate(hist):
+              assert git("show","-s","--format=%P",ref).decode().split()==[hist[n+1] if n+1<len(hist) else base]
+              current=entries(ref); assert len(current)==1373 and set(current)-set(old)==adds
+              assert all(current[k]==v for k,v in old.items() if k!=product)
+              assert current[product][0]=="100644" and list(current[product][1:]) in product_history
+              if n==len(hist)-1: assert current[product]==old[product]
+              assert all(current[k][0]=="100644" for k in adds)
+              assert all(list(current[k][1:]) in test_history[k] for k in tests)
+          live=entries(head); assert all(list(live[k][1:])==v for k,v in tests.items())
+          assert list(live[product][1:]) in product_history[:2]
+          print("C27 ordinary CSV source mode:","original" if live[product]==old[product] else "bounded quote change","; product source and all five test modules pinned.")
+          PY
+      - name: Set up the existing Python version
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install the repository's hash-locked, binary-only Python dependencies
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-csv-import-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+          "$own/venv/bin/python" -c 'import sys,duckdb; assert sys.version_info[:2] == (3, 12) and duckdb.__version__ == "2.0.1"; print("Python",sys.version.split()[0],"DuckDB",duckdb.__version__)'
+      - name: Check Python formatting, lint and configured types
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! "$OWN/venv/bin/ruff" format --check --no-cache server scripts; then
+            "$OWN/venv/bin/ruff" format --diff --no-cache server/datafoundation/connect/files/preflight.py server/tests/connect/test_csv_quoted_import.py server/tests/connect/test_csv_reparse_options_contract.py server/tests/connect/test_native_csv_preview_reparse.py server/tests/connect/test_csv_confirmed_snapshot_values.py server/tests/connect/test_csv_logical_rows.py || true
+            exit 1
+          fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy")
+      - name: Exercise all five modules on the same product source
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        working-directory: server
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          PIP_NO_INDEX=1 DF_TEST_GATE=1 timeout 300s "$OWN/venv/bin/pytest" -q --tb=line --show-capture=no --basetemp="$OWN/examples" --junitxml="$OWN/results.xml" "tests/connect/test_csv_quoted_import.py" "tests/connect/test_csv_reparse_options_contract.py" "tests/connect/test_native_csv_preview_reparse.py" "tests/connect/test_csv_confirmed_snapshot_values.py" "tests/connect/test_csv_logical_rows.py"
+          status=$?
+          set -e
+          "$OWN/venv/bin/python" - "$status" <<'PY'
+          import os,sys
+          from xml.etree import ElementTree as ET
+          expected={"test_csv_quoted_import":["test_quoted_csv_preview_and_first_snapshot_values[double_quote_utf8_comma]","test_quoted_csv_preview_and_first_snapshot_values[single_quote_utf8_auto]","test_quoted_csv_preview_and_first_snapshot_values[single_quote_utf8_semicolon]","test_quoted_csv_preview_and_first_snapshot_values[single_quote_gb18030_skip_two]","test_quoted_csv_preview_and_first_snapshot_values[single_quote_gb18030_batch_257]"],"test_csv_reparse_options_contract":["test_explicit_encoding_preserves_six_options_and_csv_values[utf-8]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-8-sig]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-16]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-16-le]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-16-be]","test_explicit_encoding_preserves_six_options_and_csv_values[gb18030]","test_explicit_encoding_preserves_six_options_and_csv_values[big5]","test_explicit_encoding_preserves_six_options_and_csv_values[latin-1]","test_gb18030_semicolon_skip_seven_without_header","test_utf8_tab_header_and_skip_preserve_null_format","test_auto_encoding_delimiter_and_null_format_round_trip","test_changing_only_delimiter_changes_columns_not_other_options"],"test_native_csv_preview_reparse":["test_native_csv_preview_reparse_changes_only_encoding","test_native_csv_preview_reparse_changes_only_delimiter"],"test_csv_confirmed_snapshot_values":["test_confirmed_csv_options_preserve_physical_values"],"test_csv_logical_rows":["test_csv_skip_zero_rejects_leading_narrow_row_without_snapshot","test_csv_middle_empty_row_and_escaped_text_survive_first_snapshot"]}
+          rows=ET.parse(os.path.join(os.environ["OWN"],"results.xml")).getroot().findall(".//testcase")
+          cases=[(r.attrib["classname"].split(".")[-1],r.attrib["name"]) for r in rows]
+          assert sorted(cases)==sorted((m,n) for m,ns in expected.items() for n in ns)
+          fails=errors=skips=0
+          for (module,name),row in zip(cases,rows,strict=True):
+              state=next((tag for tag in ("error","failure","skipped") if row.find(tag) is not None),"passed")
+              fails+=state=="failure"; errors+=state=="error"; skips+=state=="skipped"
+              print("CSV_IMPORT_CASE",module,name,state)
+          print("Scoped business CSV cases:",len(cases),"passed:",len(rows)-fails-errors-skips,"failed:",fails,"errors:",errors,"skipped:",skips)
+          assert len(rows)==22 and int(sys.argv[1])==fails==errors==skips==0
+          PY
+      - name: Prove tracked source and its original lock remain unchanged
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object server/requirements-dev.lock)" = 8f9d43149dc7c471e772897b6435081ac193b255
+          git diff --exit-code
+          git diff --cached --exit-code
+          test -z "$(git ls-files --others --exclude-standard)"
