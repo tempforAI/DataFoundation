@@ -185,7 +185,7 @@ describe('independent actual-output startup measurement contract', () => {
     const { input } = fixture();
     const main = input.modulesByFile['assets/main.js'];
     if (!main) throw new Error('Missing source fixture evidence');
-    delete main[module];
+    input.modulesByFile['assets/main.js'] = Object.fromEntries(Object.entries(main).filter(([key]) => key !== module));
     expect(() => measureStartup(input)).toThrow(/no positive rendered-length evidence/);
   });
 

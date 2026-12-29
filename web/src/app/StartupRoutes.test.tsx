@@ -111,7 +111,7 @@ it('keeps the actual initial Home present and requests its original data before 
     expect(fake.request.mock.calls.filter(([, path]) => path === '/settings/usage')).toHaveLength(1);
     await act(async () => { await router.navigate('/'); });
     await screen.findByRole('heading', { name: '首页概览' });
-    await waitFor(() => expect(window.location.pathname).toBe('/app/'));
+    await waitFor(() => expect(window.location.pathname).toBe('/app'));
     expect(screen.queryByRole('heading', { name: '基本设置与限额' })).toBeNull();
     expect(fake.request.mock.calls.filter(([, path]) => path === '/settings/limits')).toHaveLength(1);
   });
