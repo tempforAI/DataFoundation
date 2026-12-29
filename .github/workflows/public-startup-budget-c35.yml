@@ -1,0 +1,188 @@
+name: Verify the actual shell and Home startup JavaScript budget
+'on':
+  push:
+    branches: ['codex/public-startup-budget-c35-1c39f38']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out only the exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 9
+          persist-credentials: false
+      - name: Verify the whole C34 product tree and the allowed build stage
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = 'refs/heads/codex/public-startup-budget-c35-1c39f38'
+          python3 - <<'PY'
+          import json, os, subprocess
+          def git(*args):
+              return subprocess.check_output(['git',*args])
+          def files(rev):
+              return {p.decode():tuple(h.decode().split()) for row in git('ls-tree','-rz',rev).split(b'\0') if row for h,p in [row.split(b'\t',1)]}
+          def exactly_one_parent(rev):
+              values=[s.split()[1].decode() for s in git('cat-file','-p',rev).split(b'\n\n',1)[0].splitlines() if s.startswith(b'parent ')]
+              assert len(values)==1
+              return values[0]
+          base="1c39f383fcd35f98c6fdb3d641b9018a21018d97"; tree="59d7420295b383bb4fae7bae38bbdb239f86dc14"; head=os.environ['GITHUB_SHA']; flow=".github/workflows/public-startup-budget-c35.yml"
+          assert git('rev-parse','HEAD').decode().strip()==head and git('rev-parse',base+'^{tree}').decode().strip()==tree
+          orig=files(base); cur=files(head); assert len(orig)==1391
+          pins=json.loads(r'''{"web/package.json":"8c5f0f840f91eac285d5eb8f7c3662f410354b74","web/package-lock.json":"0f653ffe0b91994b6090f4a6482cf3ad01eeb583","web/tsconfig.json":"58ec6ef3518356c7c916c33bbbfa898165678940","web/index.html":"f7250b571e6928bef687b400ea14a53b17fcc566","web/src/main.tsx":"b5c8f173b2e66a0fc61c55bf05ff60bea3c8d57e","web/src/app/App.tsx":"5ce9e1a11643ec806b1a49caf494534b12feda87","web/src/app/Home.tsx":"2fb74382e08b8d437b3e9b8639b15be055feaedd","web/src/app/navigation.ts":"7326ed5d35c14477fa314006af36ba6a240ede26","web/src/app/session.tsx":"28dd71b760178ef9951b17e53f5225a5ae9e8252","web/src/app/Settings.tsx":"f686e61a32f137a18492b290d4850ae77f6e8586","web/src/features/settings/GeneralSettings.tsx":"eef9c58b5d4deb9355154a1241993400038f779c","web/src/features/sql/Console.tsx":"6168c683f4448fafb0a2961df2da1e3b5ce53049","web/src/api/openapi.json":"91329ac89842da9f8a62ad61c68d9f757afafa7b","web/src/api/schema.d.ts":"0bf9be2f72c761899b26d5c49836de98472d9d89","web/scripts/arch-check.mjs":"af6d10662551785a785504d8b6de902035bdc898","web/src/app/HomeRecentJobs.test.tsx":"75de4b9ba4a64553102010728d645aeaeb8001cb","web/src/features/settings/Settings.test.tsx":"f05e65cb1fff7c2a8b93d9bc940843adc048091b"}'''); assert all(orig[p]==('100644','blob',h) and cur[p]==orig[p] for p,h in pins.items())
+          test=json.loads(r'''{"web/scripts/measure-startup-budget.mjs":"4e1cdd36ea91126c177e8f3a55b4164566243f62","web/scripts/measure-startup-budget.test.mjs":"819f0f9e770976659a561d7e289e8aaa009abee9","web/src/app/StartupRoutes.test.tsx":"0726b02354b1d2832814304cd354a1a29ecd00a7"}'''); old=json.loads(r'''{"web/vite.config.ts":"03a666686cb0335b8311edf1b53503b9c5c3dafa","web/src/app/router.tsx":"89adc7413e48a2f0badd85eccbe7b91eadbc17a3"}'''); prod=json.loads(r'''{"web/src/app/router.tsx":"992958afbc4a5a3760a763b5344739b3efa1708c","web/vite.config.ts":"68184d069b95eb956a96c6e8190f7217fb64ebe9","web/scripts/check-startup-budget.mjs":"d6cffd3fa62937d09b9d04485b1da31bf9551226"}''')
+          assert all(orig[p]==('100644','blob',h) for p,h in old.items())
+          assert not(set(orig)&({flow,"web/scripts/check-startup-budget.mjs"}|set(test))) and cur[flow][:2]==('100644','blob')
+          def entry(h): return ('100644','blob',h)
+          # Graph and output observer files live outside browser sources. The original entry, Home and authorization are pinned above.
+          base_suite=orig|{p:entry(h) for p,h in test.items()}|{flow:cur[flow]}
+          guarded=base_suite|{p:entry(prod[p]) for p in ["web/vite.config.ts","web/scripts/check-startup-budget.mjs"]}
+          corrected=guarded|{"web/src/app/router.tsx":entry(prod["web/src/app/router.tsx"])}
+          p=exactly_one_parent(head)
+          if cur==base_suite:
+              assert p==base; phase='baseline'
+          elif cur==guarded:
+              assert files(p)==base_suite and exactly_one_parent(p)==base; phase='guard'
+          else:
+              assert cur==corrected
+              if files(p)==guarded:
+                  q=exactly_one_parent(p); assert files(q)==base_suite and exactly_one_parent(q)==base
+              else:
+                  assert files(p)==base_suite and exactly_one_parent(p)==base
+              phase='corrected'
+          assert len(cur)==(1395 if phase=='baseline' else 1396)
+          print('STARTUP_SOURCE',phase,'original',len(orig),'candidate',len(cur),'genuine repo/ref/sole-parent')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out: print('phase='+phase,file=out)
+          PY
+      - name: Set up the original Node build series
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install only the repository locked web dependencies
+        id: install
+        shell: bash
+        working-directory: web
+        run: |
+          set -euo pipefail
+          test "$(node -p process.versions.node)" = '24.22.3'
+          own="$RUNNER_TEMP/df-c35-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >>"$GITHUB_ENV"
+          npm ci --no-audit --no-fund
+      - name: Typecheck and lint the real application, tests and build tooling
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          type_rc=0; lint_rc=0
+          npm run typecheck || type_rc=$?
+          npm run lint || lint_rc=$?
+          echo "STARTUP_STATIC type=$type_rc lint_arch=$lint_rc"
+          test "$type_rc" -eq 0 && test "$lint_rc" -eq 0
+      - name: Test first-load measurement and normal Home and Settings routing
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 210s npm test -- 'scripts/measure-startup-budget.test.mjs' 'src/app/StartupRoutes.test.tsx' 'src/app/HomeRecentJobs.test.tsx' --reporter=default --reporter=json --outputFile="$OWN/tests.json" || rc=$?
+          echo "STARTUP_VITEST_RC $rc"
+          test "$rc" -eq 0
+      - name: Attest every selected result without treating a skipped item as success
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const expected={"src/app/HomeRecentJobs.test.tsx":["shows the ten returned own jobs in server order without changing the existing home cards","shows an honest empty recent jobs card while keeping the task centre link"],"scripts/measure-startup-budget.test.mjs":["deduplicates shared static dependencies across entry and modulepreload roots","includes a modulepreload-only root and its transitive static imports","excludes a non-home dynamic route without pretending its source disappeared","honestly counts GeneralSettings when the original build includes it in the initial closure","charges an unproved dynamic edge instead of assuming that all dynamic imports are routes","charges a Home asynchronous child and its dependency despite a separate proved deferred route","recognizes only a direct non-home route lazy callback in the actual router expression","retains a second ordinary non-route use of the same dynamic target as unproved","does not prove route exclusions when a router dynamic import is not literal","traverses a normal shared dependency cycle exactly once","compresses each exact file separately at level six rather than concatenating assets","will not move a necessary Home module into an uncounted dynamic chunk","does not guess a positive length when the compiler did not provide it","requires the real GeneralSettings implementation rather than merely its re-export","fails closed for no HTML root","fails closed for missing manifest root","fails closed for missing static dependency","requires actual positive rendered evidence for src/main.tsx","requires actual positive rendered evidence for src/app/router.tsx","requires actual positive rendered evidence for src/app/App.tsx","requires actual positive rendered evidence for src/app/Home.tsx","keeps the SI hard budget and KiB comparison distinct at 349999 bytes","keeps the SI hard budget and KiB comparison distinct at 350000 bytes","keeps the SI hard budget and KiB comparison distinct at 350001 bytes","keeps the SI hard budget and KiB comparison distinct at 358400 bytes","keeps the SI hard budget and KiB comparison distinct at 358401 bytes"],"src/app/StartupRoutes.test.tsx":["keeps the actual initial Home present and requests its original data before opening Settings","keeps the original authorized direct Settings route and real read-only metadata","keeps the original Guard on an ordinary direct route without granting Settings"]},report=JSON.parse(fs.readFileSync(path.join(process.env.OWN,'tests.json'),'utf8'));
+          const seen=new Set(),counts={passed:0,failed:0,notRun:0};
+          for(const suite of report.testResults){
+            const name=path.relative(process.cwd(),suite.name);assert(Object.hasOwn(expected,name)&&!seen.has(name));seen.add(name);
+            const names=suite.assertionResults.map(a=>a.title).sort();
+            assert.deepEqual(names,[...expected[name]].sort());
+            for(const a of suite.assertionResults){const r=a.status==='passed'?'passed':a.status==='failed'?'failed':'notRun';counts[r]++;console.log('STARTUP_CASE',r,name,a.title);}
+          }
+          assert.equal(seen.size,Object.keys(expected).length);
+          console.log('STARTUP_CASES',JSON.stringify(counts));
+          assert(report.success);assert.deepEqual(counts,{passed:31,failed:0,notRun:0});
+          JS
+      - name: Run the unchanged standard npm production build command
+        id: normal
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 210s npm run build >"$OWN/normal.log" 2>&1 || rc=$?
+          cat "$OWN/normal.log"
+          echo "STARTUP_STANDARD_BUILD_RC $rc"
+          exit "$rc"
+      - name: Independently compare normal assets byte-for-byte and measure the exact initial graph
+        id: observed
+        if: always() && !cancelled() && steps.install.outcome == 'success' && steps.normal.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 240s node scripts/measure-startup-budget.mjs >"$OWN/observation.log" 2>&1 || rc=$?
+          cat "$OWN/observation.log"
+          echo "STARTUP_OBSERVER_RC $rc"
+          exit "$rc"
+      - name: Compare the separately measured first-load asset URLs, bytes and hard limit
+        if: always() && !cancelled() && steps.install.outcome == 'success' && steps.normal.outcome == 'success'
+        working-directory: web
+        env:
+          STAGE: ${{ steps.source.outputs.phase }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const stage=process.env.STAGE,owned=process.env.OWN;
+          function records(file,prefix){return fs.readFileSync(path.join(owned,file),'utf8').split(/\r?\n/).map(line=>line.replace(/\x1b\[[0-9;]*m/g,'')).filter(line=>line.startsWith(prefix+' ')).map(line=>JSON.parse(line.slice(prefix.length+1)));}
+          const standard=records('normal.log','DF_STARTUP_BUDGET'), observations=records('observation.log','DF_STARTUP_OBSERVATION');
+          assert.equal(observations.length,1,'complete independent observation required');const independent=observations[0];
+          assert.equal(independent.stage,'production-output-compared-with-diagnostic-output');
+          assert.equal(independent.equivalentOutputs.exact,true);assert(independent.equivalentOutputs.allArtifactCount>=independent.equivalentOutputs.htmlJsCssCount&&independent.equivalentOutputs.htmlJsCssCount>=2);
+          const required=['src/main.tsx','src/app/router.tsx','src/app/App.tsx','src/app/Home.tsx'],settings='src/features/settings/GeneralSettings.tsx';
+          function shape(report,independentMeter){
+            assert.equal(report.base,'/app/');assert.equal(report.gzipLevel,6);assert.equal(report.limitBytes,350000);assert.equal(report.kiBLimitBytes,358400);
+            assert(Array.isArray(report.assets)&&report.assets.length>0);
+            const byUrl=report.assets.map(a=>{const file=independentMeter?a.file:a.fileName;assert.equal(a.url,'/app/'+file);assert(Number.isSafeInteger(a.rawBytes)&&a.rawBytes>0&&Number.isSafeInteger(a.gzipBytes)&&a.gzipBytes>0);return [a.url,a.rawBytes,a.gzipBytes];}).sort(([a],[b])=>a<b?-1:a>b?1:0);
+            const urls=new Set(byUrl.map(a=>a[0]));assert.equal(urls.size,byUrl.length);
+            assert.equal(report.totalRawBytes,byUrl.reduce((s,a)=>s+a[1],0));assert.equal(report.totalGzipBytes,byUrl.reduce((s,a)=>s+a[2],0));
+            assert.equal(report.withinDecimalBudget,report.totalGzipBytes<=350000);assert.equal(report.withinKiBBudget,report.totalGzipBytes<=358400);
+            const actual={};for(const id of required){const paths=report.moduleFiles[id];assert(Array.isArray(paths));actual[id]=paths.map(p=>independentMeter?'/app/'+p:p).filter(p=>urls.has(p)).sort();assert(actual[id].length>0);}
+            const settingsFiles=(independentMeter?report.moduleFiles[settings].map(p=>'/app/'+p):report.settingsFiles).slice().sort();assert(settingsFiles.length>0);
+            assert.equal(report.settingsInStartup,settingsFiles.some(p=>urls.has(p)));
+            return {assets:byUrl,raw:report.totalRawBytes,gzip:report.totalGzipBytes,fitSI:report.withinDecimalBudget,fitKiB:report.withinKiBBudget,owners:actual,settingsFiles,settingsInStartup:report.settingsInStartup,deferred:(independentMeter?report.deferredRouteFiles.map(p=>'/app/'+p):report.excludedRouteFiles).slice().sort()};
+          }
+          const a=shape(independent,true);
+          if(stage==='baseline'){assert.equal(standard.length,0,'old product has no budget guard');assert.equal(a.settingsInStartup,true);}
+          else{assert.equal(standard.length,1);assert.deepEqual(shape(standard[0],false),a);assert.equal(a.settingsInStartup,stage!=='corrected');}
+          console.log('STARTUP_OBSERVERS_MATCH',JSON.stringify({stage,independent:true,defaultBuildGuard:standard.length===1,assets:a.assets,raw:a.raw,gzip:a.gzip,limit:350000,withinSI:a.fitSI,kiBLimit:358400,withinKiB:a.fitKiB,settingsInStartup:a.settingsInStartup,requiredModules:required.length,deferredRoutes:a.deferred.length,identicalArtifacts:independent.equivalentOutputs.allArtifactCount,identicalHtmlJsCss:independent.equivalentOutputs.htmlJsCssCount}));
+          if(stage==='corrected')assert(a.fitSI,'the final build must meet the hard byte budget');
+          JS
+      - name: Verify unchanged originals and remove only owned temporary outputs
+        if: always() && !cancelled() && steps.source.outcome == 'success' && env.OWN != ''
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code -- .
+          test "$OWN" = "$RUNNER_TEMP/df-c35-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test -d "$OWN" && test ! -L "$OWN"; rm -r -- "$OWN"; test ! -e "$OWN"
+          echo 'STARTUP_CLEAN true'
