@@ -429,14 +429,15 @@ async def _land(ctx: JobContext, root: Path, extensions: Path) -> dict[str, Any]
                 for ordinal, column in enumerate(item.column_specs, 1):
                     await tx.execute(
                         """INSERT INTO df.dataset_columns(tenant_id,dataset_id,ordinal,name,
-                            logical_type,engine_type,sensitivity_pending)
-                            VALUES($1,$2,$3,$4,$5,$6,true)""",
+                            logical_type,engine_type,sensitivity_pending,label)
+                            VALUES($1,$2,$3,$4,$5,$6,true,$7)""",
                         ctx.job.tenant_id,
                         dataset,
                         ordinal,
                         column.name,
                         column.logical_type,
                         column.engine_type,
+                        column.label,
                     )
                 # New committed dataset only: provenance uses the already
                 # authorized, locked current file-version/source binding.

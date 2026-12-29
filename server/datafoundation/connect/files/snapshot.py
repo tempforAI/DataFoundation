@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import stat
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -80,6 +81,7 @@ class _Column:
     name: str
     kind: str
     decimal_dimensions: tuple[int, int] | None = None
+    label: str = ""
 
     @property
     def logical_type(self) -> str:
@@ -171,6 +173,27 @@ def _name(value: str, index: int, used: set[str]) -> str:
         suffix += 1
     used.add(result)
     return result
+
+
+def _header_labels(values: list[str], names: list[str]) -> tuple[str, ...]:
+    if len(values) != len(names):
+        return ("",) * len(names)
+    bases = [_name(value, index + 1, set()) for index, value in enumerate(values)]
+    originals, normalized = Counter(values), Counter(bases)
+    return tuple(
+        value
+        if (
+            1 <= len(value) <= 50
+            and value.isprintable()
+            and value == value.strip()
+            and (not value.isascii() or re.search(r"[a-zA-Z0-9]", value) is not None)
+            and originals[value] == 1
+            and normalized[base] == 1
+            and base == name
+        )
+        else ""
+        for value, base, name in zip(values, bases, names, strict=True)
+    )
 
 
 def _sql_ident(name: str) -> str:
@@ -289,7 +312,11 @@ def _prepare(
 
 
 def _data_rows(
-    rows: Callable[[], Iterator[list[str]]], *, skip_rows: int, header: bool
+    rows: Callable[[], Iterator[list[str]]],
+    *,
+    skip_rows: int,
+    header: bool,
+    on_header: Callable[[list[str]], None] | None = None,
 ) -> Iterator[list[str]]:
     started = False
     for i, row in enumerate(rows()):
@@ -298,6 +325,8 @@ def _data_rows(
         if not started:
             started = True
             if header:
+                if on_header is not None:
+                    on_header(row)
                 continue
         yield row
 
@@ -310,6 +339,7 @@ def _write(
     *,
     skip_rows: int,
     header: bool,
+    preserve_labels: bool = False,
 ) -> tuple[tuple[_Column, ...], int]:
     columns, count = _prepare_columns(rows, skip_rows=skip_rows, header=header)
     override = selection.text_override
@@ -334,7 +364,13 @@ def _write(
     sql = "INSERT INTO df_file_ingest VALUES (" + ",".join("?" for _ in names) + ")"  # noqa: S608 -- placeholders only.
     batch = []
     seen = 0
-    for row in _data_rows(rows, skip_rows=skip_rows, header=header):
+    labels: list[str] = []
+
+    def capture_header(values: list[str]) -> None:
+        labels.extend(_header_labels(values, names))
+
+    on_header = capture_header if preserve_labels and header else None
+    for row in _data_rows(rows, skip_rows=skip_rows, header=header, on_header=on_header):
         padded = row + [""] * (len(names) - len(row))
         batch.append(tuple(_cast(v, k) for v, k in zip(padded, kinds, strict=True)))
         seen += 1
@@ -349,6 +385,11 @@ def _write(
     con.execute(
         "COPY df_file_ingest TO ? (FORMAT PARQUET)", [str(dest / (selection.name + ".parquet"))]
     )
+    if labels:
+        columns = tuple(
+            _Column(column.name, column.kind, column.decimal_dimensions, label)
+            for column, label in zip(columns, labels, strict=True)
+        )
     return columns, count
 
 
@@ -410,7 +451,13 @@ def land_confirmed(
                         yield from csv_rows(raw, info, delimiter=delimiter)
 
                     columns, count = _write(
-                        con, rows, stage, selection, skip_rows=skip_rows, header=header
+                        con,
+                        rows,
+                        stage,
+                        selection,
+                        skip_rows=skip_rows,
+                        header=header,
+                        preserve_labels=True,
                     )
                 else:
                     sheet = selection.sheet
