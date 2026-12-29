@@ -33,8 +33,8 @@ jobs:
               return values
           base="b836eca2c85f41e79c35ae6bddc071cf4962e058"; head=os.environ["GITHUB_SHA"]
           flow=".github/workflows/public-csv-reader-c28.yml"; product="server/datafoundation/connect/files/preflight.py"
-          tests={"server/tests/connect/test_csv_quoted_import.py":["833539d3598744baed0cb678274c4cef78bf41ce",15593],"server/tests/connect/test_csv_reparse_options_contract.py":["cfa57db6ed2fd61067103e955d37aad0bfb07dbf",8650],"server/tests/connect/test_native_csv_preview_reparse.py":["b6e1791a6d1e09c1031babc21b2a4b00f974943b",5292],"server/tests/connect/test_csv_confirmed_snapshot_values.py":["085bad906604220cc46cf2b41f91776c2c45b62e",5758],"server/tests/connect/test_csv_logical_rows.py":["7e64f861a55bc2d4a5f3e8870585cb917480d145",7710]}
-          test_history={"server/tests/connect/test_csv_quoted_import.py":[["833539d3598744baed0cb678274c4cef78bf41ce",15593]],"server/tests/connect/test_csv_reparse_options_contract.py":[["cfa57db6ed2fd61067103e955d37aad0bfb07dbf",8650]],"server/tests/connect/test_native_csv_preview_reparse.py":[["b6e1791a6d1e09c1031babc21b2a4b00f974943b",5292]],"server/tests/connect/test_csv_confirmed_snapshot_values.py":[["085bad906604220cc46cf2b41f91776c2c45b62e",5758]],"server/tests/connect/test_csv_logical_rows.py":[["7e64f861a55bc2d4a5f3e8870585cb917480d145",7710]]}
+          tests={"server/tests/connect/test_csv_quoted_import.py":["877779f4fae552f75f4ca587616aefee914926af",15578],"server/tests/connect/test_csv_reparse_options_contract.py":["cfa57db6ed2fd61067103e955d37aad0bfb07dbf",8650],"server/tests/connect/test_native_csv_preview_reparse.py":["b6e1791a6d1e09c1031babc21b2a4b00f974943b",5292],"server/tests/connect/test_csv_confirmed_snapshot_values.py":["085bad906604220cc46cf2b41f91776c2c45b62e",5758],"server/tests/connect/test_csv_logical_rows.py":["7e64f861a55bc2d4a5f3e8870585cb917480d145",7710]}
+          test_history={"server/tests/connect/test_csv_quoted_import.py":[["877779f4fae552f75f4ca587616aefee914926af",15578],["833539d3598744baed0cb678274c4cef78bf41ce",15593]],"server/tests/connect/test_csv_reparse_options_contract.py":[["cfa57db6ed2fd61067103e955d37aad0bfb07dbf",8650]],"server/tests/connect/test_native_csv_preview_reparse.py":[["b6e1791a6d1e09c1031babc21b2a4b00f974943b",5292]],"server/tests/connect/test_csv_confirmed_snapshot_values.py":[["085bad906604220cc46cf2b41f91776c2c45b62e",5758]],"server/tests/connect/test_csv_logical_rows.py":[["7e64f861a55bc2d4a5f3e8870585cb917480d145",7710]]}
           product_history=[["88f28e911a23ba0a81f7a3a71ce106f8c9236939",11800],["948eb176c5ec1177ca1ae8a49cd2996cb93a0f2d",12239]]
           assert git("rev-parse","HEAD").decode().strip()==head
           assert git("rev-parse",base+"^{tree}").decode().strip()=="7cef06a8404c09e724ccd41540e2ba5b75c25b0f"
@@ -52,6 +52,14 @@ jobs:
               assert all(list(current[k][1:]) in test_history[k] for k in tests)
           live=entries(head); assert all(list(live[k][1:])==v for k,v in tests.items())
           assert list(live[product][1:]) in product_history[:2]
+          import ast
+          first="2008f3a83dfd0343f10c03508c0e6df08f1a5469"
+          quoted="server/tests/connect/test_csv_quoted_import.py"
+          assert first in hist
+          before=ast.dump(ast.parse(git("show",first+":"+quoted)),include_attributes=False)
+          after=ast.dump(ast.parse(git("show",head+":"+quoted)),include_attributes=False)
+          assert before==after
+          print("The quoted-value test AST matches the first unchanged-product baseline.")
           print("C27 ordinary CSV source mode:","original" if live[product]==old[product] else "bounded quote change","; product source and all five test modules pinned.")
           PY
       - name: Set up the existing Python version

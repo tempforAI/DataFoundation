@@ -312,8 +312,7 @@ def _case(name: str) -> tuple[str, str, str, int, list[tuple[str, str | None, da
         )
     if name == "single_quote_gb18030_skip_two":
         return (
-            "测试说明\n仅作合成\ncode;item;day\n"
-            "001;'红茶;牛奶';2026-01-02\n002;;2026-01-03\n",
+            "测试说明\n仅作合成\ncode;item;day\n001;'红茶;牛奶';2026-01-02\n002;;2026-01-03\n",
             "gb18030",
             ";",
             2,
