@@ -11,10 +11,10 @@ const hosts = new Map([
 
 beforeEach(() => {
   const testPath = expect.getState().testPath;
-  assert.equal(typeof testPath, 'string', 'Expected the current original test file');
+  assert.ok(typeof testPath === 'string', 'Expected the current original test file');
   const suite = relative(process.cwd(), testPath);
   assert.ok(suites.has(suite), 'Observer must be active only on the two selected suites');
-  const expected = hosts.get(process.env.TZ);
+  const expected = typeof process.env.TZ === 'string' ? hosts.get(process.env.TZ) : undefined;
   assert.ok(expected, 'Expected one of the two independently launched host zones');
 
   // Observe the actual jsdom realm, not a substitute clock or a tenant formatter.
