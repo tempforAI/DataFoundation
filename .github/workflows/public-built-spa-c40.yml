@@ -1,0 +1,217 @@
+name: Verify the production SPA mount and caching against this exact build
+'on':
+  push:
+    branches: ['codex/public-built-spa-c40-75538c8']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out only the exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact C39 parent and only two new CI files
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = tempforAI/DataFoundation
+          test "$GITHUB_REF" = 'refs/heads/codex/public-built-spa-c40-75538c8'
+          python3 - <<'PY'
+          import ast,fnmatch,json,os,subprocess,tomllib
+          from pathlib import Path
+          def git(*args):return subprocess.check_output(['git',*args])
+          def tree(ref):
+              return {p.decode():tuple(h.decode().split()) for line in git('ls-tree','-rz',ref).split(b'\0') if line for h,p in [line.split(b'\t',1)]}
+          base='75538c82adae66d4920ac6d29ad8ee0bca056d74';head=os.environ['GITHUB_SHA'];test='server/tests/api/production_spa_delivery.py';flow='.github/workflows/public-built-spa-c40.yml'
+          assert git('rev-parse','HEAD').decode().strip()==head and git('rev-parse',base+'^{tree}').decode().strip()=='6989e8df568191a2ea37ef3c376ff3fb5339a4e5'
+          parents=[line.split()[1].decode() for line in git('cat-file','-p',head).split(b'\n\n',1)[0].splitlines() if line.startswith(b'parent ')]
+          assert parents==[base]
+          before=tree(base);after=tree(head);assert len(before)==1404 and len(after)==1406
+          assert flow not in before and test not in before
+          assert after[flow][:2]==('100644','blob') and after[test]==('100644','blob','9aad2d038c367b2fe394ef684c1399c687710118')
+          assert after==before|{flow:after[flow],test:after[test]}
+          for p,h in json.loads(r'''{"server/requirements.lock":"8715f1d6a98e44898f924381a493d9bb86cc045a","server/requirements-dev.lock":"8f9d43149dc7c471e772897b6435081ac193b255","server/pyproject.toml":"4dc522adcba641a2ecc3ae7f7867258094affb7e","server/tests/conftest.py":"3491daf33bcb7a95e40188d18619396c44b94d63","server/tests/support/apptest.py":"17f421690b0d35f54554678d47b1cc15c2316e97","server/tests/support/env.py":"69e72d88856837b213409fa21c557b16de896caa","server/datafoundation/api/app.py":"93cbe3e287a1735bb72b4d42771aefc20f0646b2","server/datafoundation/api/web.py":"60a5fa859830ea536528cb02cce602a30f45d13c","server/tests/api/test_static_delivery_errors.py":"7f84fdcbd894938f63d46165a8a186698202a4b2","web/package.json":"8c5f0f840f91eac285d5eb8f7c3662f410354b74","web/package-lock.json":"0f653ffe0b91994b6090f4a6482cf3ad01eeb583","web/vite.config.ts":"68184d069b95eb956a96c6e8190f7217fb64ebe9","web/tsconfig.json":"58ec6ef3518356c7c916c33bbbfa898165678940","web/index.html":"f7250b571e6928bef687b400ea14a53b17fcc566","web/src/main.tsx":"b5c8f173b2e66a0fc61c55bf05ff60bea3c8d57e","web/src/app/router.tsx":"992958afbc4a5a3760a763b5344739b3efa1708c","web/src/app/App.tsx":"5ce9e1a11643ec806b1a49caf494534b12feda87","web/src/app/Home.tsx":"2fb74382e08b8d437b3e9b8639b15be055feaedd","web/src/features/settings/GeneralSettings.tsx":"eef9c58b5d4deb9355154a1241993400038f779c","web/src/features/sql/Console.tsx":"42a91b0a88835d9449df7fc4d76f8a6d220624f5","web/src/features/sql/QueryResultPanel.tsx":"c9fde7e84585cd5817989afa69f06cc662288dde","web/src/features/sql/VirtualResultRows.tsx":"a24a5cedcb1d3a28c47eed392ac9091fa76c2eb4","web/scripts/check-startup-budget.mjs":"87aebf6f202243f939e77e7a07c98d6a46cdd37a","web/scripts/arch-check.mjs":"af6d10662551785a785504d8b6de902035bdc898","deploy/Dockerfile":"1d6e289968bfe82df3a28aca8cd9f11b9c87ac12",".github/workflows/public-truncation-hint-c39.yml":"09a1e97668dc74de90f4f0789e39348f4a95bf71"}''').items():assert before[p]==('100644','blob',h)
+          assert all(git('hash-object','--',p).decode().strip()==after[p][2] for p in [flow,test])
+          options=tomllib.loads(Path('server/pyproject.toml').read_text())['tool']['pytest']['ini_options']
+          assert options['testpaths']==['tests']
+          assert not any(fnmatch.fnmatchcase(Path(test).name,q) for q in options.get('python_files',['test_*.py','*_test.py']))
+          module=ast.parse(Path(test).read_text())
+          assert [n.name for n in module.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name.startswith('test_')]==['test_serves_the_current_production_build']
+          assert not git('status','--porcelain=v1','--untracked-files=all')
+          print('SPA_SOURCE verified original=1404 current=1406 new=2 pins=26')
+          PY
+          own="$RUNNER_TEMP/df-c40-spa-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own" && test ! -L "$own"
+          for path in web/node_modules web/dist; do test ! -e "$path" && test ! -L "$path"; done
+          mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+      - name: Set up the repository Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Set up the repository Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install only the original public locked web dependencies and hash-locked wheels
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node -p process.versions.node)" = '24.22.3'
+          python -c 'import sys; assert sys.version_info[:2] == (3,12)'
+          (cd web && npm ci --no-audit --no-fund)
+          python -m venv "$OWN/venv"
+          "$OWN/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$OWN/venv/bin/python" -m pip check
+      - name: Check the unchanged full web static rules and the original Python static rules
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          type_rc=0;web_rc=0;fmt_rc=0;lint_rc=0;mypy_rc=0
+          (cd web && npm run typecheck) || type_rc=$?
+          (cd web && npm run lint) || web_rc=$?
+          "$OWN/venv/bin/ruff" format --check --no-cache server scripts || fmt_rc=$?
+          if test "$fmt_rc" -ne 0; then "$OWN/venv/bin/ruff" format --diff --no-cache 'server/tests/api/production_spa_delivery.py' || true; fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts || lint_rc=$?
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy") || mypy_rc=$?
+          echo "SPA_STATIC type=$type_rc web_lint_arch=$web_rc format=$fmt_rc lint=$lint_rc mypy=$mypy_rc"
+          test "$type_rc" -eq 0 && test "$web_rc" -eq 0 && test "$fmt_rc" -eq 0 && test "$lint_rc" -eq 0 && test "$mypy_rc" -eq 0
+      - name: Create the original production build with its normal startup budget
+        id: build
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e dist && test ! -L dist
+          rc=0;timeout 210s npm run build >"$OWN/build.log" 2>&1 || rc=$?
+          cat "$OWN/build.log"
+          echo "SPA_BUILD_RC $rc"
+          test "$rc" -eq 0
+      - name: Inventory only files emitted by this build and verify its real root budget record
+        id: inventory
+        if: always() && !cancelled() && steps.build.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$OWN/venv/bin/python" - <<'PY'
+          import hashlib,json,os,re
+          from html.parser import HTMLParser
+          from pathlib import Path
+          own=Path(os.environ['OWN']);root=Path('web/dist');index=root/'index.html';assets=root/'assets'
+          assert root.is_dir() and not root.is_symlink() and assets.is_dir() and not assets.is_symlink()
+          assert {x.name for x in root.iterdir()}=={'index.html','assets'}
+          assert index.is_file() and not index.is_symlink()
+          files={}
+          for path in sorted(assets.iterdir()):
+              assert not path.is_symlink() and path.is_file()
+              assert re.fullmatch(r'[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(?:js|css|svg|png|jpg|jpeg|webp|woff2?|ico)',path.name)
+              data=path.read_bytes();assert data
+              files[path.relative_to(root).as_posix()]={'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()}
+          assert files
+          html=index.read_bytes();assert html
+          sets={k:set() for k in ('modules','styles','preloads')}
+          class Refs(HTMLParser):
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs);categories=[];field='href'
+                  if tag=='script' and (a.get('type') or '').lower()=='module':categories=['modules'];field='src'
+                  elif tag=='link':
+                      rel=(a.get('rel') or '').lower().split()
+                      categories=[k for token,k in [('stylesheet','styles'),('modulepreload','preloads')] if token in rel]
+                  if categories:
+                      url=a[field];assert isinstance(url,str) and url.startswith('/app/assets/') and url.removeprefix('/app/') in files
+                      for k in categories:sets[k].add(url)
+          parser=Refs();parser.feed(html.decode('utf-8'));parser.close();assert sets['modules']
+          lines=[l.removeprefix('DF_STARTUP_BUDGET ') for l in (own/'build.log').read_text().splitlines() if l.startswith('DF_STARTUP_BUDGET ')]
+          assert len(lines)==1;budget=json.loads(lines[0])
+          assert budget['base']=='/app/' and budget['gzipLevel']==6 and budget['limitBytes']==350000 and budget['kiBLimitBytes']==358400
+          assert budget['withinDecimalBudget'] is True and 0<budget['totalGzipBytes']<=350000 and budget['settingsInStartup'] is False
+          assert set(budget['requiredModules'])=={'src/main.tsx','src/app/router.tsx','src/app/App.tsx','src/app/Home.tsx'}
+          assert sets['modules']<={x['url'] for x in budget['assets']}
+          for a in budget['assets']:
+              assert a['url']=='/app/'+a['fileName'] and files[a['fileName']]['bytes']==a['rawBytes']
+          expected={'asset_count':len(files),'asset_bytes':sum(x['bytes'] for x in files.values()),'index_bytes':len(html),'get_count':3+len(files),'html_reference_count':len(set.union(*sets.values())),'module_entries':len(sets['modules']),'stylesheet_entries':len(sets['styles']),'preload_entries':len(sets['preloads'])}
+          files['index.html']={'bytes':len(html),'sha256':hashlib.sha256(html).hexdigest()}
+          (own/'expected.json').write_text(json.dumps(expected,sort_keys=True))
+          (own/'manifest.json').write_text(json.dumps(files,sort_keys=True))
+          print('SPA_INVENTORY',json.dumps(expected,sort_keys=True,separators=(',',':')))
+          print('SPA_STARTUP',budget['totalGzipBytes'],budget['limitBytes'])
+          PY
+      - name: Make only normal in-process ASGI GETs using the original application and this build
+        id: delivery
+        if: always() && !cancelled() && steps.inventory.outcome == 'success'
+        working-directory: server
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          PIP_NO_INDEX=1 DF_TEST_GATE=1 timeout 100s "$OWN/venv/bin/python" -m pytest -q -s --tb=short -p no:cacheprovider --basetemp="$OWN/cases" --junitxml="$OWN/delivery.xml" 'tests/api/production_spa_delivery.py::test_serves_the_current_production_build' >"$OWN/delivery.log" 2>&1 || rc=$?
+          echo "SPA_DELIVERY_RC $rc"
+          exit "$rc"
+      - name: Attest the one actual test, its observed delivery counts and unchanged build bytes
+        if: always() && !cancelled() && steps.inventory.outcome == 'success'
+        working-directory: server
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$OWN/venv/bin/python" - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          own=Path(os.environ['OWN']);root=Path('../web/dist');xml=ET.parse(own/'delivery.xml').getroot()
+          nodes=list(xml.iter('testcase'));assert len(nodes)==1
+          case=nodes[0];assert case.attrib.get('classname')=='tests.api.production_spa_delivery' and case.attrib.get('name')=='test_serves_the_current_production_build'
+          errors=[child for child in case if child.tag in {'failure','error','skipped'}]
+          print('SPA_CASE',case.attrib['classname']+'::'+case.attrib['name'],'passed' if not errors else ','.join(e.tag for e in errors))
+          if errors:
+              import re
+              for e in errors:
+                  lines=sorted(set(re.findall(r'(?:tests/api/)?production_spa_delivery\.py:([0-9]+)',e.text or '')))
+                  print('SPA_CASE_LOC',e.tag,','.join(lines) or 'no-matching-source-line')
+          assert not errors
+          lines=[s.removeprefix('C40_SPA_DELIVERY ') for s in (own/'delivery.log').read_text().splitlines() if s.startswith('C40_SPA_DELIVERY ')]
+          assert len(lines)==1;actual=json.loads(lines[0]);expected=json.loads((own/'expected.json').read_text())
+          assert set(actual)==set(expected) and all(type(x) is int and x>=0 for x in actual.values()) and actual==expected
+          frozen=json.loads((own/'manifest.json').read_text())
+          assert not root.is_symlink() and not (root/'assets').is_symlink()
+          assert {x.name for x in root.iterdir()}=={'assets','index.html'}
+          assert {x.relative_to(root).as_posix() for x in (root/'assets').iterdir()}|{'index.html'}==set(frozen)
+          for rel,metadata in frozen.items():
+              path=root/rel;assert path.is_file() and not path.is_symlink()
+              raw=path.read_bytes();assert len(raw)==metadata['bytes'] and hashlib.sha256(raw).hexdigest()==metadata['sha256']
+          print('SPA_DELIVERY_VERIFIED',json.dumps(actual,sort_keys=True,separators=(',',':')),'unchanged',len(frozen))
+          PY
+      - name: Confirm the checkout is unchanged and remove only this job's own work
+        if: always() && !cancelled() && steps.source.outcome == 'success' && env.OWN != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$OWN" = "$RUNNER_TEMP/df-c40-spa-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -d "$OWN" && test ! -L "$OWN"
+          python3 - <<'PY'
+          import os,shutil
+          from pathlib import Path
+          workspace=Path(os.environ['GITHUB_WORKSPACE'])
+          for rel in ('web/dist','web/node_modules'):
+              path=workspace/rel
+              if path.exists() or path.is_symlink():
+                  assert path.is_dir() and not path.is_symlink() and path.parent.resolve()==(workspace/'web').resolve()
+                  shutil.rmtree(path)
+              assert not path.exists() and not path.is_symlink()
+          PY
+          rm -r -- "$OWN";test ! -e "$OWN"
+          git diff --exit-code HEAD -- .
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
+          echo 'SPA_CLEAN true'
