@@ -1,0 +1,112 @@
+name: Check ordinary CSV dialect behavior on the locked native worker
+'on':
+  push:
+    branches: ['codex/public-csv-dialect-cap-b836eca']
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out the isolated public test branch
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - name: Check every original file, its mode and the two allowed additions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 - <<'PY'
+          import os,subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          def entries(ref):
+              values={}
+              for row in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if row:
+                      meta,path=row.split(b"\t",1); mode,kind,sha,size=meta.decode().split()
+                      assert kind=="blob" and mode in {"100644","100755"}
+                      values[path.decode()]=(mode,sha,int(size))
+              return values
+          base="b836eca2c85f41e79c35ae6bddc071cf4962e058"; head=os.environ["GITHUB_SHA"]
+          flow=".github/workflows/public-csv-dialect-cap.yml"; test="server/tests/connect/test_csv_native_dialect_contract.py"
+          assert git("rev-parse","HEAD").decode().strip()==head
+          assert git("rev-parse",base+"^{tree}").decode().strip()=="7cef06a8404c09e724ccd41540e2ba5b75c25b0f"
+          old=entries(base); assert len(old)==1367 and not {test,flow}&set(old)
+          pins={"server/datafoundation/connect/files/preflight.py":["100644","88f28e911a23ba0a81f7a3a71ce106f8c9236939",11800],"server/datafoundation/connect/files/routes.py":["100644","77bfa598e6fec1d74206017c5de3519210c93c60",9824],"server/datafoundation/connect/files/service.py":["100644","66a67cefcf47d0879aa079c68cee2467c367efb6",15089],"server/datafoundation/connect/files/snapshot.py":["100644","69bef5bd47347685d3220bd2186855b85526ff0a",14219],"server/datafoundation/connect/files/task.py":["100644","fa63b4c9584be3d27661023006d3f79185fe021d",18030],"server/datafoundation/engine/factory.py":["100644","c594a5fc434d0bc973d761f6dd65d560c3d09801",11292],"server/datafoundation/engine/worker.py":["100644","989bcaf5b94acc10bf45916575613fcd890ab14f",4215],"server/pyproject.toml":["100644","4dc522adcba641a2ecc3ae7f7867258094affb7e",5488],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255",99129],"server/requirements.lock":["100644","8715f1d6a98e44898f924381a493d9bb86cc045a",65760],"server/tests/conftest.py":["100644","3491daf33bcb7a95e40188d18619396c44b94d63",9063]}
+          assert all(old[path]==tuple(value) for path,value in pins.items())
+          hist=git("rev-list","--first-parent",base+".."+head).decode().splitlines()
+          assert 1<=len(hist)<=3 and hist[0]==head
+          for n,ref in enumerate(hist):
+              assert git("show","-s","--format=%P",ref).decode().split()==[hist[n+1] if n+1<len(hist) else base]
+              new=entries(ref); assert len(new)==1369 and set(new)-set(old)=={test,flow}
+              assert all(new[k]==v for k,v in old.items()) and new[test][0]==new[flow][0]=="100644"
+          assert entries(head)[test]==("100644","17a19bb272291f5c3744431ae6080073ca3aa27e",8742)
+          print("C27 original files unchanged:",len(old),"new ordinary test and dedicated workflow only.")
+          PY
+      - name: Set up the existing Python version
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install the repository's hash-locked, binary-only Python dependencies
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-csv-dialect-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+          "$own/venv/bin/python" -c 'import sys,duckdb; assert sys.version_info[:2] == (3, 12) and duckdb.__version__ == "2.0.1"; print("Python",sys.version.split()[0],"DuckDB",duckdb.__version__)'
+      - name: Check Python formatting, lint and configured types
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! "$OWN/venv/bin/ruff" format --check --no-cache server scripts; then
+            "$OWN/venv/bin/ruff" format --diff --no-cache server/tests/connect/test_csv_native_dialect_contract.py || true
+            exit 1
+          fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy")
+      - name: Check fixed dialects and ordinary row boundaries inside the existing native factory
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        working-directory: server
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          PIP_NO_INDEX=1 DF_TEST_GATE=1 timeout 120s "$OWN/venv/bin/pytest" -q --tb=line --show-capture=no --basetemp="$OWN/examples" --junitxml="$OWN/results.xml" "tests/connect/test_csv_native_dialect_contract.py"
+          status=$?
+          set -e
+          "$OWN/venv/bin/python" - "$status" <<'PY'
+          import os,sys
+          from xml.etree import ElementTree as ET
+          expected=["test_native_csv_detects_comma_and_double_quotes","test_native_csv_detects_semicolon_and_single_quotes","test_native_csv_detects_quotes_after_strict_gb18030_transcode","test_native_csv_skip_zero_rejects_narrow_preamble_without_losing_it","test_native_csv_skip_one_keeps_header_row_when_header_is_false","test_native_csv_retains_middle_empty_row_count","test_native_csv_pads_short_data_row_without_losing_it","test_native_csv_explicit_semicolon_keeps_auto_quote_detection"]
+          rows=ET.parse(os.path.join(os.environ["OWN"],"results.xml")).getroot().findall(".//testcase")
+          names=[r.attrib["name"] for r in rows]
+          assert sorted(names)==sorted(expected)
+          failures=sum(r.find("failure") is not None for r in rows)
+          errors=sum(r.find("error") is not None for r in rows)
+          skipped=sum(r.find("skipped") is not None for r in rows)
+          for row in rows:
+              state=next((tag for tag in ("error","failure","skipped") if row.find(tag) is not None),"passed")
+              print("CSV_DIALECT_CASE",row.attrib["name"],state)
+          print("Scoped native CSV dialect cases:",len(rows),"passed:",len(rows)-failures-errors-skipped,"failed:",failures,"errors:",errors,"skipped:",skipped)
+          assert int(sys.argv[1])==failures==errors==skipped==0
+          PY
+      - name: Prove tracked source and its original lock remain unchanged
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object server/requirements-dev.lock)" = 8f9d43149dc7c471e772897b6435081ac193b255
+          git diff --exit-code
+          git diff --cached --exit-code
+          test -z "$(git ls-files --others --exclude-standard)"
