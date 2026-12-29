@@ -34,8 +34,8 @@ jobs:
           base="f6b34f5a7a080ea9eef20bc0c95a71d69b30768d"; tree="2b83b39e56effecb207135e0be8b463ee47cbe00"; head=os.environ["GITHUB_SHA"]
           flow=".github/workflows/public-csv-truncation-c29.yml"; original=entries(base)
           products={"server/datafoundation/connect/files/preflight.py":["948eb176c5ec1177ca1ae8a49cd2996cb93a0f2d",12239],"server/datafoundation/connect/files/snapshot.py":["69bef5bd47347685d3220bd2186855b85526ff0a",14219],"server/datafoundation/connect/files/task.py":["fa63b4c9584be3d27661023006d3f79185fe021d",18030],"server/datafoundation/connect/files/service.py":["66a67cefcf47d0879aa079c68cee2467c367efb6",15089],"docs/12-数据基座接口契约.md":["0668a37a632fae5fe4eaa053424de320b18643ca",162269],"web/src/features/sources/FileVersion.tsx":["0dbd4127179faf392ca1fb6d3e7b8b71e0882406",25321]}; versions=[products,*[{"server/datafoundation/connect/files/preflight.py":["5c84fc57c3ffbc6358146aec552c58f69f692c3d",12757],"server/datafoundation/connect/files/snapshot.py":["b011405765ae6628b26f556492a44611453785b5",14676],"server/datafoundation/connect/files/task.py":["3f05df1f4cfeb81fcff22b235d3a76ec6b1fa7e4",18219],"server/datafoundation/connect/files/service.py":["3efb45678aa24ecba081872d8f50de8b6ecbaada",16495],"docs/12-数据基座接口契约.md":["1bdbb04b4a4c640e9ee9331f248d5cca7d5d139f",162615],"web/src/features/sources/FileVersion.tsx":["43a0be8d948038059e53da6fa84fecccf31f583f",26786]}]]
-          tests={"server/tests/connect/test_csv_truncated_cells.py":["b0ac924f35b73ba0edea5e2dd5adaa0e3b74a385",8871],"server/tests/connect/test_csv_truncated_cells_view.py":["224154bd2812d7f502cb0ea5391864bc959679cb",6205],"web/src/features/sources/FileVersion.truncation.test.tsx":["61f12af6328bcb9c0754b4be33554fd12b880832",18969]}
-          test_history={"server/tests/connect/test_csv_truncated_cells.py":[["b0ac924f35b73ba0edea5e2dd5adaa0e3b74a385",8871]],"server/tests/connect/test_csv_truncated_cells_view.py":[["224154bd2812d7f502cb0ea5391864bc959679cb",6205]],"web/src/features/sources/FileVersion.truncation.test.tsx":[["61f12af6328bcb9c0754b4be33554fd12b880832",18969]]}
+          tests={"server/tests/connect/test_csv_truncated_cells.py":["0221d4727d861ffcd511f59f4f4747ee62d58405",8938],"server/tests/connect/test_csv_truncated_cells_view.py":["224154bd2812d7f502cb0ea5391864bc959679cb",6205],"web/src/features/sources/FileVersion.truncation.test.tsx":["dcb6199d9bf52e97b8a9a802e6f446333e0dd0d1",18959]}
+          test_history={"server/tests/connect/test_csv_truncated_cells.py":[["b0ac924f35b73ba0edea5e2dd5adaa0e3b74a385",8871],["0221d4727d861ffcd511f59f4f4747ee62d58405",8938]],"server/tests/connect/test_csv_truncated_cells_view.py":[["224154bd2812d7f502cb0ea5391864bc959679cb",6205]],"web/src/features/sources/FileVersion.truncation.test.tsx":[["61f12af6328bcb9c0754b4be33554fd12b880832",18969],["dcb6199d9bf52e97b8a9a802e6f446333e0dd0d1",18959]]}
           assert all(set(v)==set(products) for v in versions)
           assert git("rev-parse",base+"^{tree}").decode().strip()==tree and git("rev-parse","HEAD").decode().strip()==head
           assert len(original)==1373 and all(original[p]==("100644",*v) for p,v in products.items())
@@ -67,6 +67,20 @@ jobs:
           assert changed==([] if cur_svc==old_svc else [263])
           if changed: assert b"truncated_cells?" in cur_doc[262]
           print("Original file-version SELECT and source permission path are byte-identical; the only contract edit, if present, is the FileVersion field.")
+          first="19951a5c01d217b8338325f27cbb7f89ebea6a75"; assert first in hist
+          mapper=[["\n\ndef _identity(","\n_UPLOAD_TENANT = UUID(int=601)\n_UPLOAD_VERSION = UUID(int=602)\n\n\ndef _identity("],["tenant: UUID = UUID(int=601)","tenant: UUID = _UPLOAD_TENANT"],["version: UUID = UUID(int=602)","version: UUID = _UPLOAD_VERSION"]]
+          fixture="server/tests/connect/test_csv_truncated_cells.py"
+          expected_test=git("show",first+":"+fixture)
+          for old,new in mapper:
+              assert expected_test.count(old.encode())==1
+              expected_test=expected_test.replace(old.encode(),new.encode())
+          assert git("show",head+":"+fixture)==expected_test
+          print("The two synthetic UUID defaults moved unchanged to module constants. All CSV assertions and inputs are unchanged.")
+          web_fixture="web/src/features/sources/FileVersion.truncation.test.tsx"
+          before=git("show",first+":"+web_fixture)
+          edit=["  const value = sheet(changes);\n  for (const key of Object.keys(value)) if (value[key] === undefined) delete value[key];","  const value = Object.fromEntries(Object.entries(sheet(changes)).filter(([, field]) => field !== undefined));"]
+          assert before.count(edit[0].encode())==1 and before.replace(edit[0].encode(),edit[1].encode())==git("show",head+":"+web_fixture)
+          print("Only undefined keys are omitted on equivalent ordinary synthetic metadata records; all frontend assertions unchanged.")
           print("Public C28 originals:",len(original),"; exact source entries:",len(live),"; mode:","unchanged baseline" if all(live[p]==original[p] for p in products) else "reviewed sparse-count product.")
           PY
   backend:

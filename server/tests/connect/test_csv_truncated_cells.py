@@ -22,6 +22,9 @@ from datafoundation.connect.files.snapshot import Selection, _prepare_columns, l
 from datafoundation.connect.files.task import _preview
 from datafoundation.engine.factory import SnapshotSpec, open_locked_snapshot
 
+_UPLOAD_TENANT = UUID(int=601)
+_UPLOAD_VERSION = UUID(int=602)
+
 
 def _identity(path: Path) -> tuple[int, int, int, int, int]:
     value = path.stat()
@@ -70,8 +73,8 @@ def _upload(
     tmp_path: Path,
     text: str,
     *,
-    tenant: UUID = UUID(int=601),
-    version: UUID = UUID(int=602),
+    tenant: UUID = _UPLOAD_TENANT,
+    version: UUID = _UPLOAD_VERSION,
 ) -> _Upload:
     root = tmp_path.resolve()
     incoming = root / "incoming" / str(tenant)

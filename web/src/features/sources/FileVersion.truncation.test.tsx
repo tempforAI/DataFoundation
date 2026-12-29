@@ -234,8 +234,7 @@ const incompleteSheets: [string, Record<string, unknown>][] = [
   ['missing parsed columns', { columns: undefined }],
 ];
 it.each(incompleteSheets)('does not report a count for incomplete parsed metadata: %s', async (_name, changes) => {
-  const value = sheet(changes);
-  for (const key of Object.keys(value)) if (value[key] === undefined) delete value[key];
+  const value = Object.fromEntries(Object.entries(sheet(changes)).filter(([, field]) => field !== undefined));
   versions[VERSION] = file(VERSION, { sheets: [value] });
   mount(); await ready(); noWarning();
 });
