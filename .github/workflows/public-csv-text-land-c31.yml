@@ -1,0 +1,289 @@
+name: Verify one explicitly confirmed CSV column as text on first landing
+'on':
+  push:
+    branches: ['codex/public-csv-text-land-c31-53fd306']
+permissions:
+  contents: read
+jobs:
+  source:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out this exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Verify every original entry, the exact review candidates and the real parent chain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = 'refs/heads/codex/public-csv-text-land-c31-53fd306'
+          python3 - <<'PY'
+          import os, subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          def tree(ref):
+              all={}
+              for row in git("ls-tree","-rlz",ref).split(b"\0"):
+                  if row:
+                      meta,p=row.split(b"\t",1)
+                      mode,kind,oid,size=meta.decode().split()
+                      assert kind=="blob" and mode in {"100644","100755"}
+                      all[p.decode()]=(mode,oid,int(size))
+              return all
+          base="53fd306898df1ef90a08454d6e6159df720c2df4"; expected_tree="08b42c4aaa879b1728e6b45ab0f53b5bc3d1b0a7"; flow=".github/workflows/public-csv-text-land-c31.yml"; head=os.environ["GITHUB_SHA"]
+          base_products={"server/datafoundation/connect/files/routes.py":["77bfa598e6fec1d74206017c5de3519210c93c60",9824],"server/datafoundation/connect/files/service.py":["3efb45678aa24ecba081872d8f50de8b6ecbaada",16495],"server/datafoundation/connect/files/snapshot.py":["b011405765ae6628b26f556492a44611453785b5",14676],"server/datafoundation/connect/files/task.py":["3f05df1f4cfeb81fcff22b235d3a76ec6b1fa7e4",18219],"docs/12-数据基座接口契约.md":["1bdbb04b4a4c640e9ee9331f248d5cca7d5d139f",162615],"web/src/features/sources/FileVersion.tsx":["43a0be8d948038059e53da6fa84fecccf31f583f",26786],"web/src/api/openapi.json":["79c802b5e00facd77b4d7f43267e9af8f202f441",360722],"web/src/api/schema.d.ts":["583fd42747241181700f011757bd69c85ec22a62",227896]}; candidates=[{"server/datafoundation/connect/files/routes.py":["d81ba9cc8ddbffb5fbd278f9a64086b1381c3cf9",11151],"server/datafoundation/connect/files/service.py":["4dff6d88b2cc5e64ec6cff4be372d03448144a82",22842],"server/datafoundation/connect/files/snapshot.py":["4a6d1aaecf8e8072a253cac22c9919f4a669b4f3",16639],"server/datafoundation/connect/files/task.py":["6f6357e00e5719a97abb49d78eba819a466ccacc",18980],"docs/12-数据基座接口契约.md":["3a857de854493c1d5bcf6fb6e867d618629695ae",163175],"web/src/features/sources/FileVersion.tsx":["b8bcf84338c2f44df91c489409b3999c92419963",30757],"web/src/features/sources/CsvTextLanding.tsx":["49f0c017e085f2db7790c22b38391897cdaeda2b",3739],"web/src/api/openapi.json":["91329ac89842da9f8a62ad61c68d9f757afafa7b",361022],"web/src/api/schema.d.ts":["0bf9be2f72c761899b26d5c49836de98472d9d89",227992]}]; tests={"server/tests/connect/test_csv_text_override_contract.py":["a7697610f824c143cefd9f87c749781d9e4d9f8e",16237],"server/tests/connect/test_csv_text_override_values.py":["63b5a0a65222e9a32f7a2d44da2892a6b5b373cd",10403],"server/tests/connect/test_csv_text_override_chain.py":["956e43748c31845abc1b3c9d3bb76e245a953dff",7621],"web/src/features/sources/FileVersion.textLanding.test.tsx":["6ec80288fdf7eb94d8aa7bcfcdf4c40964cdd100",40118]}; test_history={"server/tests/connect/test_csv_text_override_contract.py":[["a7697610f824c143cefd9f87c749781d9e4d9f8e",16237]],"server/tests/connect/test_csv_text_override_values.py":[["63b5a0a65222e9a32f7a2d44da2892a6b5b373cd",10403]],"server/tests/connect/test_csv_text_override_chain.py":[["956e43748c31845abc1b3c9d3bb76e245a953dff",7621]],"web/src/features/sources/FileVersion.textLanding.test.tsx":[["6ec80288fdf7eb94d8aa7bcfcdf4c40964cdd100",40118]]}
+          assert git("rev-parse","HEAD").decode().strip()==head and git("rev-parse",base+"^{tree}").decode().strip()==expected_tree
+          old=tree(base); assert len(old)==1380 and all(old[p]==("100644",*v) for p,v in base_products.items())
+          products=set(candidates[0]); expected_new=products-set(base_products)
+          assert all(set(version)==products for version in candidates) and expected_new.isdisjoint(old)
+          assert products.isdisjoint(tests) and not old.keys()&(set(tests)|{flow})
+          assert set(tests)==set(test_history) and all(tests[p] in test_history[p] for p in tests)
+          chain=git("rev-list","--first-parent",base+".."+head).decode().splitlines()
+          assert 1<=len(chain)<=10 and chain[0]==head
+          for idx,ref in enumerate(chain):
+              parent=chain[idx+1] if idx+1<len(chain) else base
+              assert git("show","-s","--format=%P",ref).decode().split()==[parent]
+              now=tree(ref); source={p:list(now[p][1:]) for p in products if p in now}
+              assert source==base_products or source in candidates
+              assert set(now)==(set(old)-products)|set(source)|set(tests)|{flow}
+              assert all(now[p]==v for p,v in old.items() if p not in products)
+              assert all(now[p][0]=="100644" for p in set(source)|set(tests)|{flow})
+              assert all(list(now[p][1:]) in test_history[p] for p in tests)
+              if parent==base: assert source==base_products
+              else:
+                  prev=tree(parent); prior={p:list(prev[p][1:]) for p in products if p in prev}
+                  if source!=prior:
+                      assert source in candidates and all(prev[p]==now[p] for p in set(tests)|{flow})
+          current=tree(head); assert all(list(current[p][1:])==v for p,v in tests.items())
+          actual={p:list(current[p][1:]) for p in products if p in current}
+          print("Verified C30 baseline 1380; exact current files",len(current),"phase:","unchanged product" if actual==base_products else "reviewed CSV text variant")
+          print("No source may mix the original and new file handling, OpenAPI, generated binding or interface note.")
+          PY
+  bindings:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out this exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Set up original Python
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Set up original Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install only the locked Python and frontend requirements on this runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-c31-bind-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"; python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+          echo "DF_PYTHON=$own/venv/bin/python" >> "$GITHUB_ENV"
+          npm ci --prefix web --no-audit --no-fund
+      - name: Verify real backend export and generated TypeScript byte for byte
+        working-directory: web
+        run: npm run api:check
+      - name: Check both locks and source are unchanged after API verification
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object server/requirements-dev.lock)" = 8f9d43149dc7c471e772897b6435081ac193b255
+          test "$(git hash-object web/package-lock.json)" = 0f653ffe0b91994b6090f4a6482cf3ad01eeb583
+          git diff --exit-code; git diff --cached --exit-code
+          test -z "$(git ls-files --others --exclude-standard)"
+  backend:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Check out this exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Set up the existing Python version
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install the repository's hash-locked, binary-only Python dependencies
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          own="$RUNNER_TEMP/df-c31-landing-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+          "$own/venv/bin/python" -c 'import sys,duckdb; assert sys.version_info[:2] == (3, 12) and duckdb.__version__ == "2.0.1"; print("Python",sys.version.split()[0],"DuckDB",duckdb.__version__)'
+      - name: Check Python formatting, lint and all configured types
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! "$OWN/venv/bin/ruff" format --check --no-cache server scripts; then
+            available=()
+            for p in server/datafoundation/connect/files/routes.py server/datafoundation/connect/files/service.py server/datafoundation/connect/files/snapshot.py server/datafoundation/connect/files/task.py server/tests/connect/test_csv_text_override_contract.py server/tests/connect/test_csv_text_override_values.py server/tests/connect/test_csv_text_override_chain.py; do
+              if test -f "$p"; then available+=("$p"); fi
+            done
+            if test "${#available[@]}" -gt 0; then "$OWN/venv/bin/ruff" format --diff --no-cache "${available[@]}" || true; fi
+            exit 1
+          fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy")
+      - name: Exercise the fixed ordinary API, first-snapshot, registration and CSV cases
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        working-directory: server
+        shell: bash
+        run: |
+          set -euo pipefail
+          PIP_NO_INDEX=1 DF_TEST_GATE=1 "$OWN/venv/bin/python" - <<'PY'
+          import json, os, re, subprocess, sys
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          old={"test_csv_quoted_import":["test_quoted_csv_preview_and_first_snapshot_values[double_quote_utf8_comma]","test_quoted_csv_preview_and_first_snapshot_values[single_quote_utf8_auto]","test_quoted_csv_preview_and_first_snapshot_values[single_quote_utf8_semicolon]","test_quoted_csv_preview_and_first_snapshot_values[single_quote_gb18030_skip_two]","test_quoted_csv_preview_and_first_snapshot_values[single_quote_gb18030_batch_257]"],"test_csv_reparse_options_contract":["test_explicit_encoding_preserves_six_options_and_csv_values[utf-8]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-8-sig]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-16]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-16-le]","test_explicit_encoding_preserves_six_options_and_csv_values[utf-16-be]","test_explicit_encoding_preserves_six_options_and_csv_values[gb18030]","test_explicit_encoding_preserves_six_options_and_csv_values[big5]","test_explicit_encoding_preserves_six_options_and_csv_values[latin-1]","test_gb18030_semicolon_skip_seven_without_header","test_utf8_tab_header_and_skip_preserve_null_format","test_auto_encoding_delimiter_and_null_format_round_trip","test_changing_only_delimiter_changes_columns_not_other_options"],"test_native_csv_preview_reparse":["test_native_csv_preview_reparse_changes_only_encoding","test_native_csv_preview_reparse_changes_only_delimiter"],"test_csv_confirmed_snapshot_values":["test_confirmed_csv_options_preserve_physical_values"],"test_csv_logical_rows":["test_csv_skip_zero_rejects_leading_narrow_row_without_snapshot","test_csv_middle_empty_row_and_escaped_text_survive_first_snapshot"],"test_csv_truncated_cells":["test_csv_unicode_limit_and_original_interfaces[unicode-exact-limit]","test_csv_unicode_limit_and_original_interfaces[unicode-one-over]","test_csv_counts_cells_not_removed_characters_or_rows","test_csv_excludes_logical_skip_and_first_nonempty_header","test_csv_without_header_counts_first_nonempty_record","test_csv_empty_and_short_body_records_do_not_add_cells","test_csv_quoted_newline_counts_one_logical_cell[double-quoted]","test_csv_quoted_newline_counts_one_logical_cell[single-quoted]","test_csv_repeated_preview_and_first_snapshot_keep_one_count"],"test_csv_truncated_cells_view":["test_csv_view_keeps_only_known_positive_counts[historical-missing-is-unknown]","test_csv_view_keeps_only_known_positive_counts[positive-one]","test_csv_view_keeps_only_known_positive_counts[positive-grid-size]","test_csv_view_keeps_only_known_positive_counts[zero-is-not-reported]","test_csv_view_keeps_only_known_positive_counts[negative-is-unknown]","test_csv_view_keeps_only_known_positive_counts[boolean-is-not-count]","test_csv_view_keeps_only_known_positive_counts[fraction-is-not-count]","test_csv_view_keeps_only_known_positive_counts[text-is-not-count]","test_csv_view_keeps_only_known_positive_counts[null-is-unknown]","test_csv_view_keeps_only_known_positive_counts[larger-than-grid]","test_csv_view_keeps_only_known_positive_counts[not-safe-integer]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[not-csv-sheet-name]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[hidden]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[not-selected]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[missing-row-count]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[boolean-rows]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[negative-rows]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[zero-rows]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[zero-columns]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[boolean-columns]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[not-safe-rows]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[column-list-length]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[empty-column-name]","test_csv_view_omits_count_but_preserves_other_sheet_metadata[blank-column-name]","test_csv_view_omits_stored_count_outside_ready_csv[uploaded]","test_csv_view_omits_stored_count_outside_ready_csv[parsing]","test_csv_view_omits_stored_count_outside_ready_csv[failed]","test_csv_view_omits_stored_count_outside_ready_csv[xlsx]","test_csv_view_omits_count_when_csv_sheet_is_not_unique","test_csv_preview_metadata_reaches_original_memory_view"],"test_native_csv_preview_rows_reparse":["test_native_csv_preview_reparse_skip_rows_and_header"],"test_file_routes_unit":["test_page_route_recording_multipart_and_actions"],"test_file_task_unit":["test_land_recorded_metadata_and_real_parquet","test_land_observed_decimal_precision_and_metadata"]}
+          added={"test_csv_text_override_contract":["test_default_http_keeps_original_service_arguments[omitted]","test_default_http_keeps_original_service_arguments[empty]","test_default_http_keeps_original_service_arguments[null-condition]","test_default_service_keeps_original_sql_calls_and_queue","test_current_preview_enqueues_only_derived_single_text_descriptor[observed-date]","test_current_preview_enqueues_only_derived_single_text_descriptor[observed-decimal]","test_unsupported_override_contract_is_422_without_enqueue[condition-with-empty-override]","test_unsupported_override_contract_is_422_without_enqueue[list-shape]","test_unsupported_override_contract_is_422_without_enqueue[null-shape]","test_unsupported_override_contract_is_422_without_enqueue[scalar-value]","test_unsupported_override_contract_is_422_without_enqueue[missing-type]","test_unsupported_override_contract_is_422_without_enqueue[null-value]","test_unsupported_override_contract_is_422_without_enqueue[boolean-type]","test_unsupported_override_contract_is_422_without_enqueue[unsupported-integer]","test_unsupported_override_contract_is_422_without_enqueue[unsupported-date]","test_unsupported_override_contract_is_422_without_enqueue[extra-option]","test_unsupported_override_contract_is_422_without_enqueue[two-columns]","test_unsupported_override_contract_is_422_without_enqueue[not-returned-name]","test_unsupported_override_contract_is_422_without_enqueue[not-canonical-name]","test_text_override_requires_a_uuid_preview_condition[missing]","test_text_override_requires_a_uuid_preview_condition[null]","test_text_override_requires_a_uuid_preview_condition[not-uuid]","test_text_override_requires_a_uuid_preview_condition[list]","test_text_override_requires_a_uuid_preview_condition[number]","test_text_override_requires_a_uuid_preview_condition[compact-uuid]","test_text_override_requires_a_uuid_preview_condition[urn-uuid]","test_text_override_requires_a_uuid_preview_condition[braced-uuid]","test_override_uses_only_complete_unique_returned_csv_metadata[duplicate-name]","test_override_uses_only_complete_unique_returned_csv_metadata[missing-columns]","test_override_uses_only_complete_unique_returned_csv_metadata[wrong-width]","test_override_uses_only_complete_unique_returned_csv_metadata[hidden]","test_override_uses_only_complete_unique_returned_csv_metadata[unselected]","test_override_uses_only_complete_unique_returned_csv_metadata[two-sheets]","test_text_override_does_not_enable_other_landing_modes[append]","test_text_override_does_not_enable_other_landing_modes[xlsx]","test_text_override_does_not_enable_other_landing_modes[wrong-sheet]","test_text_override_does_not_enable_other_landing_modes[two-sheets]","test_changed_preview_is_known_409_with_no_recorded_write[different-job]","test_changed_preview_is_known_409_with_no_recorded_write[not-completed-parse-binding]","test_two_normal_sessions_same_columns_cannot_confirm_an_old_generation","test_same_preview_waiting_for_job_completion_is_not_reported_as_changed"],"test_csv_text_override_values":["test_worker_first_landing_text_keeps_original_date_spelling_and_decimal[default-date]","test_worker_first_landing_text_keeps_original_date_spelling_and_decimal[explicit-text]","test_text_correction_retains_original_cell_limit_and_null","test_worker_declines_changed_column_descriptor_before_publishing[ordinal-changed]","test_worker_declines_changed_column_descriptor_before_publishing[name-changed]","test_worker_declines_changed_column_descriptor_before_publishing[inferred-type-changed]"],"test_csv_text_override_chain":["test_real_preview_page_queue_payload_reaches_first_worker_snapshot"]}
+          assert not set(old)&set(added) and sum(map(len,old.values()))==65 and sum(map(len,added.values()))==48
+          expect=old|added; own=Path(os.environ["OWN"])
+          nodes=["tests/connect/"+mod+".py::"+name for mod,titles in expect.items() for name in titles]
+          assert len(set(nodes))==len(nodes)
+          cmd=[sys.executable,"-m","pytest","-q","--tb=short","--show-capture=no","--basetemp="+str(own/"examples"),"--junitxml="+str(own/"results.xml"),*nodes]
+          with (own/"pytest-console.txt").open("wb") as out:
+              proc=subprocess.run(cmd,timeout=420,stdout=out,stderr=subprocess.STDOUT,check=False)
+          if not (own/"results.xml").is_file():
+              lines=(own/"pytest-console.txt").read_text(errors="replace").splitlines()
+              print("Pytest did not produce its report; no case is counted passed.")
+              for line in lines:
+                  if re.fullmatch(r"(?:ERROR: )?not found: [a-zA-Z0-9_./:\[\]-]+",line): print(line)
+              raise SystemExit(1)
+          rows=ET.parse(own/"results.xml").getroot().findall(".//testcase")
+          seen=[(r.attrib["classname"].split(".")[-1],r.attrib["name"]) for r in rows]
+          assert sorted(seen)==sorted((m,n) for m,ns in expect.items() for n in ns)
+          counts={g:dict(passed=0,failure=0,error=0,skipped=0) for g in ("prior","new")}
+          for (mod,name),row in zip(seen,rows,strict=True):
+              outcome=next((t for t in ("failure","error","skipped") if row.find(t) is not None),"passed")
+              counts["prior" if mod in old else "new"][outcome]+=1
+              print("TEXT_LAND_CASE",mod,name,outcome)
+              if outcome in ("failure","error"):
+                  entry=row.find(outcome); trace=(entry.text or "") if entry is not None else ""
+                  loc=re.findall(r"(?m)(?:^|\s)((?:tests|datafoundation)/[a-zA-Z0-9_/]+\.py:[0-9]+)",trace)
+                  if loc: print("TEXT_LAND_LOCATIONS",mod,name,*(dict.fromkeys(loc[:2]+loc[-2:])))
+          print("TEXT_LAND_BACKEND",json.dumps(counts,sort_keys=True))
+          assert proc.returncode==0 and counts["prior"]["passed"]==65 and counts["new"]["passed"]==48
+          PY
+      - name: Confirm original dependency lock and clean tracked tree
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object server/requirements-dev.lock)" = 8f9d43149dc7c471e772897b6435081ac193b255
+          git diff --exit-code; git diff --cached --exit-code
+          test -z "$(git ls-files --others --exclude-standard)"
+  web:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - name: Check out this exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Set up the established Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install the unchanged locked frontend dependencies
+        id: install
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck the application and tests
+        working-directory: web
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        run: npm run typecheck
+      - name: Lint the application and check the original architecture boundaries
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run lint
+      - name: Build the normal frontend without deploying
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        run: npm run build
+      - name: Exercise each original file view and the current user's explicitly confirmed text correction
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: web
+        run: |
+          set -u
+          failed=0
+          run_group() {
+            group="$1"; shift
+            timeout 280s npm test -- "$@" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/df-c31-$group.json" || failed=1
+          }
+          run_group receipt src/features/sources/FileVersion.landingReceipt.test.tsx
+          run_group upload src/features/sources/SourceDetail.upload.test.tsx
+          run_group workbook src/features/sources/FileVersion.xlsxReparse.test.tsx
+          run_group csv src/features/sources/FileVersion.reparse.test.tsx
+          run_group map src/features/sources/FileVersion.landing.test.tsx
+          run_group views src/features/sources/FileVersion.test.tsx src/features/sources/FileVersion.metadata.test.tsx src/features/sources/SourceDetail.test.tsx
+          run_group count src/features/sources/FileVersion.truncation.test.tsx
+          run_group rowopts src/features/sources/FileVersion.csvRows.test.tsx
+          run_group text src/features/sources/FileVersion.textLanding.test.tsx
+          exit "$failed"
+      - name: Attest every ordinary UI case name and its result at this SHA
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const c27=fs.readFileSync('../.github/workflows/public-file-task-c27.yml','utf8').split('\n').map(x=>x.trim()).find(x=>x.startsWith('const expected='));
+          const prior189=JSON.parse(c27.slice('const expected='.length,-1));
+          const c29=fs.readFileSync('../.github/workflows/public-csv-truncation-c29.yml','utf8').split('\n').find(x=>x.includes(',added=')&&x.includes(',expected={...old,...added}'));
+          const prior54=JSON.parse(c29.split(',added=')[1].split(',expected={...old,...added}')[0]);
+          const c30=fs.readFileSync('../.github/workflows/public-csv-row-options-c30.yml','utf8').split('\n').find(x=>x.includes('const old={...prior189,...prior54},added=')&&x.includes(',expected={...old,...added}'));
+          const prior42=JSON.parse(c30.split(',added=')[1].split(',expected={...old,...added}')[0]);
+          const old={...prior189,...prior54,...prior42},added={"src/features/sources/FileVersion.textLanding.test.tsx":["uses the real app route and confirms date to text only for one returned column at the current preview job","keeps the old no-correction JSON byte-for-byte and never adds a preview condition","replaces a chosen text column rather than accumulating overrides","requires explicit removal of a live correction before using the original unchanged POST","does not apply the table-only df_ prefix prohibition to an actual normalized column","does not offer a meaningless text-to-text correction for an all-string preview","cancels the existing second confirmation without writing and previews the current edited table name","allows the original no-override POST only after explicitly cancelling an invalidated correction","keeps a correction and its old confirmation unusable after a failed metadata refresh","does not transfer a correction or confirmation to another returned source","does not transfer the correction to another version or restore it on return","retains an invalidated draft rather than converting a vanished column to a no-override submission","treats only the exact override rejection as unaccepted and requires a manual fresh preview and new choice","does not unlock the ordinary no-override request on the new preview_changed error detail","deduplicates two clicks on the existing explicit confirmation while its single mock POST is pending","ignores a late acceptance after navigation without submitting either the other or returned original file again","offers the actual returned integer descriptor without offering arbitrary destination types","offers the actual returned float descriptor without offering arbitrary destination types","offers the actual returned boolean descriptor without offering arbitrary destination types","offers the actual returned date descriptor without offering arbitrary destination types","offers the actual returned timestamp descriptor without offering arbitrary destination types","offers the actual returned decimal descriptor without offering arbitrary destination types","invalidates the correction on a manual refresh with same job, newly returned metadata instead of silently downgrading to the old POST","invalidates the correction on a manual refresh with new parse job with the same column names instead of silently downgrading to the old POST","discards an unsubmitted correction when the current user changes","discards an unsubmitted correction when the current tenant changes","keeps text correction unavailable when tier 2 without hiding ordinary returned metadata","keeps text correction unavailable when tier 3 without hiding ordinary returned metadata","keeps text correction unavailable when worker unavailable without hiding ordinary returned metadata","keeps text correction unavailable when management feature absent without hiding ordinary returned metadata","keeps text correction unavailable when source not manageable without hiding ordinary returned metadata","keeps text correction unavailable when source not a file source without hiding ordinary returned metadata","keeps text correction unavailable when source disabled without hiding ordinary returned metadata","keeps text correction unavailable when returned source identity mismatch without hiding ordinary returned metadata","keeps text correction unavailable when file not ready without hiding ordinary returned metadata","keeps text correction unavailable when original removed without hiding ordinary returned metadata","keeps text correction unavailable when missing user without hiding ordinary returned metadata","keeps text correction unavailable when invalid user UUID without hiding ordinary returned metadata","keeps text correction unavailable when missing tenant without hiding ordinary returned metadata","keeps text correction unavailable when invalid tenant UUID without hiding ordinary returned metadata","closes the correction confirmation when refreshed session loses worker eligibility","closes the correction confirmation when refreshed session loses tier eligibility","closes the correction confirmation when refreshed session loses feature eligibility","does not offer text correction from missing preview job","does not offer text correction from invalid preview job UUID","does not offer text correction from XLSX","does not offer text correction from unparsed sheet","does not offer text correction from hidden sheet","does not offer text correction from two returned sheets","does not offer text correction from duplicate CSV sheets","does not offer text correction from fractional row count","does not offer text correction from negative row count","does not offer text correction from row count beyond parser cap","does not offer text correction from zero column count","does not offer text correction from column count mismatch","does not offer text correction from duplicate normalized column names","does not offer text correction from uppercase column name","does not offer text correction from punctuation in column name","does not offer text correction from missing normalized column name","does not offer text correction from empty normalized column name","does not offer text correction from missing original type","does not offer text correction from missing logical type","does not offer text correction from mismatched original and logical type","does not offer text correction from unsupported inferred kind","does not offer text correction from decimal scale greater than precision","does not offer text correction from noncanonical decimal precision","does not offer text correction from an unexpected descriptor field","does not offer text correction from one unverified descriptor among otherwise valid columns","does not derive a correction from a mismatched or invalid returned file identity","does not derive a correction from a mismatched or invalid returned source identity","keeps an override locked after missing details rather than classifying it as a retryable preview change","keeps an override locked after different fixed limit rather than classifying it as a retryable preview change","keeps an override locked after non-object details rather than classifying it as a retryable preview change","keeps an override locked after non-string limit rather than classifying it as a retryable preview change","keeps an override locked after different error code rather than classifying it as a retryable preview change","keeps an override locked after different HTTP status rather than classifying it as a retryable preview change","keeps an override locked after service error rather than classifying it as a retryable preview change","keeps an override locked after unknown network outcome rather than classifying it as a retryable preview change","keeps an accepted-looking null receipt locked without resubmission or a success claim","keeps an accepted-looking empty object receipt locked without resubmission or a success claim","keeps an accepted-looking invalid task identifier receipt locked without resubmission or a success claim","keeps an accepted-looking previous preview task receipt locked without resubmission or a success claim","keeps an accepted-looking numeric identifier receipt locked without resubmission or a success claim","keeps an accepted-looking array receipt receipt locked without resubmission or a success claim"]},expected={...old,...added};
+          assert.equal(Object.values(old).flat().length,285);assert.equal(Object.values(added).flat().length,84);assert.equal(Object.keys(expected).length,11);
+          const seen=new Set,issues=[],counts={prior:{passed:0,failed:0,notRun:0},new:{passed:0,failed:0,notRun:0}};
+          for(const group of ['receipt','upload','workbook','csv','map','views','count','rowopts','text']){
+            const report=path.join(process.env.RUNNER_TEMP,'df-c31-'+group+'.json');
+            if(!fs.existsSync(report)){issues.push(group+': missing result');continue;}
+            const r=JSON.parse(fs.readFileSync(report,'utf8'));if(!r.success)issues.push(group+': suite failed');
+            for(const f of r.testResults){
+              const name=path.relative(process.cwd(),f.name);assert.ok(Object.hasOwn(expected,name)&&!seen.has(name));seen.add(name);
+              const titles=[],values={passed:0,failed:0,notRun:0};
+              for(const a of f.assertionResults){
+                titles.push(a.title);const k=a.status==='passed'?'passed':a.status==='failed'?'failed':'notRun';
+                values[k]++;counts[Object.hasOwn(old,name)?'prior':'new'][k]++;if(k!=='passed')issues.push(name+': '+k+': '+a.title);
+              }
+              console.log(name,JSON.stringify(values));assert.deepEqual(titles.sort(),[...expected[name]].sort(),name+': complete test names');
+            }
+          }
+          console.log('TEXT_LAND_WEB',JSON.stringify({files:seen.size,counts,issues}));
+          assert.equal(seen.size,11);assert.equal(counts.prior.passed,285);assert.equal(counts.new.passed,84);assert.deepEqual(issues,[]);
+          JS
+      - name: Recheck source and original frontend lock
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object web/package-lock.json)" = 0f653ffe0b91994b6090f4a6482cf3ad01eeb583
+          git diff --exit-code; git diff --cached --exit-code
