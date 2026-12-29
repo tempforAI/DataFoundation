@@ -3,10 +3,11 @@
 // 不引入任何 CDN、统计埋点、字体服务(13 §2.1):构建只用本地依赖。
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
+import { startupBudgetPlugin } from './scripts/check-startup-budget.mjs';
 
 export default defineConfig({
   base: '/app/',
-  plugins: [react()],
+  plugins: [react(), startupBudgetPlugin()],
   build: {
     outDir: 'dist',
     emptyOutDir: true,
