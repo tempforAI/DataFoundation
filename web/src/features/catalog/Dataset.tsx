@@ -11,6 +11,7 @@ import { useRequest } from '../../shared/useRequest';
 import { DatasetRefresh } from './DatasetRefresh';
 import { DatasetRetire } from './DatasetRetire';
 import { DatasetLineage } from './DatasetLineage';
+import { DatasetOriginFacts } from './DatasetOriginFacts';
 import { validId } from '../tasks/workModel';
 
 type DatasetOut=paths['/api/v1/datasets/{id}']['get']['responses'][200]['content']['application/json'];
@@ -45,6 +46,7 @@ function DatasetDetail():ReactElement{
   const [catalogReceiptUnknown,setCatalogReceiptUnknown]=useState(false);
   const hasCatalogSubject=Boolean(me.tenant?.id&&me.user?.id);
   const ds=result.data;
+  const factsOfCurrent=ds&&!result.busy&&result.error===null&&typeof ds.id==='string'&&id.length===36&&validId(id)&&ds.id.toLowerCase()===id.toLowerCase()?ds:null;
   const ownerOfCurrent=ds&&typeof ds.id==='string'&&validId(id)&&ds.id.toLowerCase()===id.toLowerCase()?ds.owner:null;
   const returnedNames=new Set(ds?.columns.filter(c=>!c.is_system&&!c.removed).map(c=>c.name)??[]);
   const primaryKey=ds?.primary_key.filter(name=>returnedNames.has(name))??[];
@@ -99,6 +101,7 @@ function DatasetDetail():ReactElement{
         {key:'required-filters',label:'必带过滤列（当前返回）',children:<Space direction="vertical">{requiredFilters.length>0?<Space wrap>{requiredFilters.map(name=><Tag key={name}>{name}</Tag>)}</Space>:<Typography.Text>未返回可见必带过滤列</Typography.Text>}<Typography.Text type="secondary">查询要求以服务端校验为准。</Typography.Text></Space>},
         {key:'rows',label:'预估行数',children:ds.row_estimate??'—'},
       ]}/>
+      {factsOfCurrent&&<DatasetOriginFacts dataset={factsOfCurrent} timezone={me.timezone}/>}
       {ds.large_table&&<Alert type="warning" showIcon message="大表数据集" description="查询时请注意数据范围，并遵守服务端要求的必带过滤条件。"/>}
       {ds.schema_drift&&<Alert type="warning" message="检测到结构变更，部分数据可能需要刷新或重新确认。"/>}
       {catalogReceiptUnknown&&<Alert type="warning" showIcon message="编目回执缺少有效任务编号，请在任务中心核对，请勿重复提交。"/>}
