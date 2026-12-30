@@ -85,7 +85,7 @@ async function mount(value: DatasetDetail = base): Promise<ReturnType<typeof ren
   responses.set(firstId, value);
   fake.request.mockClear();
   const view = renderPage();
-  await screen.findByRole('heading', { name: value.full_name, exact: true });
+  await screen.findByRole('heading', { name: text => text === value.full_name });
   exactReads([firstId]);
   return view;
 }
@@ -146,8 +146,8 @@ describe('dataset origin and freshness from one returned detail', () => {
     expect(screen.getByText('合成负责人', { exact: true })).toBeTruthy();
     expect(screen.getByText('lake', { exact: true })).toBeTruthy();
     expect(screen.getByRole('heading', { name: '字段（当前返回 1 列）' })).toBeTruthy();
-    expect(screen.getByRole('cell', { name: 'amount', exact: true })).toBeTruthy();
-    expect(screen.getByRole('cell', { name: '合成金额', exact: true })).toBeTruthy();
+    expect(screen.getByRole('cell', { name: text => text === 'amount' })).toBeTruthy();
+    expect(screen.getByRole('cell', { name: text => text === '合成金额' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '编辑说明' })).toBeNull();
     expect(screen.queryByRole('button', { name: '生成编目建议' })).toBeNull();
     expect(within(facts()).queryByRole('link')).toBeNull();
@@ -322,7 +322,7 @@ describe('dataset origin and freshness from one returned detail', () => {
     expect(screen.queryByRole('region', { name: groupName })).toBeNull();
     expect(screen.queryByText('合成负责人', { exact: true })).toBeNull();
     await act(async () => { next.resolve(value); });
-    await screen.findByRole('heading', { name: 'crm.returns', exact: true });
+    await screen.findByRole('heading', { name: text => text === 'crm.returns' });
     fact('分类', '直连数据集');
     fact('所属空间', 'crm');
     fact('所属数据源', '下一合成源');
@@ -348,7 +348,7 @@ describe('dataset origin and freshness from one returned detail', () => {
     expect(oldSignal?.aborted).toBe(false);
     expect(screen.queryByRole('region', { name: groupName })).toBeNull();
     fireEvent.click(screen.getByRole('link', { name: '下一合成数据集' }));
-    await screen.findByRole('heading', { name: 'crm.events', exact: true });
+    await screen.findByRole('heading', { name: text => text === 'crm.events' });
     expect(oldSignal?.aborted).toBe(true);
     fact('分类', '接口数据集');
     fact('所属数据源', '当前合成接口源');
