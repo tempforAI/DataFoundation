@@ -1,4 +1,4 @@
-import { Alert, Button, Col, Empty, Input, Row, Select, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Col, Empty, Input, Row, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
@@ -112,7 +112,12 @@ export function Catalog():ReactElement{
               {title:'负责人',key:'owner',render:(_,d)=>d.owner?<Space direction="vertical" size="small"><Typography.Text>{typeof d.owner.name==='string'&&d.owner.name.trim()?d.owner.name:'未返回负责人姓名'}</Typography.Text>{typeof d.owner.id==='string'&&validId(d.owner.id)&&<Button type="link" onClick={()=>filter('owner_id',d.owner.id)}>查看此人负责的数据集</Button>}</Space>:<Typography.Text type="secondary">未返回负责人</Typography.Text>},
               {title:'新鲜度与结构',key:'freshness',render:(_,d)=>freshnessDetails(d,me.timezone)},
               ...(showQuality?[{title:'质量状态',key:'quality',render:(_:unknown,d:Dataset)=><Tag color={QUALITY[d.quality_status]?.color}>{QUALITY[d.quality_status]?.label??'—'}</Tag>}]:[]),
-              {title:'我的权限',key:'actions',render:(_,d)=><Space wrap>{d.my_actions.map(a=><Tag key={a}>{a}</Tag>)}</Space>},
+              {title:'我的权限',key:'actions',render:(_,d)=>{
+                const actions:unknown=d.my_actions;
+                if(!Array.isArray(actions)||!actions.every((action:unknown)=>typeof action==='string'))return <Typography.Text type="secondary">—</Typography.Text>;
+                const discoverOnly=!result.busy&&result.error===null&&result.data!==null&&actions.length===1&&actions[0]==='discover';
+                return <Space wrap>{actions.map((action:string,index:number)=><Tag key={index+':'+action}>{action}</Tag>)}{discoverOnly&&<Tooltip title="你能看到它,但没有查询权限,请联系管理员授权" trigger={['hover','focus']}><Tag tabIndex={0}>仅可见目录</Tag></Tooltip>}</Space>;
+              }},
               ...(workspace!==null&&me.features.includes('df.sql.use')?[{title:'操作',key:'open_sql',render:(_:unknown,d:Dataset)=>workspace.canOpenDataset(d)?<Button onClick={()=>openSql(d)}>在 SQL 控制台打开</Button>:<Typography.Text type="secondary">—</Typography.Text>}]:[]),
               {title:'更新',key:'updated',render:(_,d)=>businessTime(d.updated_at,me.timezone)},
             ]}/>
