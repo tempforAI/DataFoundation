@@ -20,6 +20,13 @@ type ExportRequest = components['schemas']['ExportRequest'];
 type ExportResponse = components['schemas']['ExportResponse'];
 type LinkResponse = components['schemas']['LinkResponse'];
 type HistoryResponse = components['schemas']['HistoryResponse'];
+type EngineWait = { startedAt: number; seconds: number };
+
+function remainingEngineWait(wait: EngineWait | null): number {
+  if (wait === null) return 0;
+  const elapsedSeconds = Math.floor(Math.max(0, performance.now() - wait.startedAt) / 1000);
+  return Math.max(0, wait.seconds - elapsedSeconds);
+}
 
 export function Console(): ReactElement {
   const { me } = useSession();
@@ -37,6 +44,9 @@ export function Console(): ReactElement {
   const controller = useRef<AbortController | null>(null);
   const runningId = useRef<string | null>(null);
   const pending = useRef(false);
+  const engineWaitRef = useRef<EngineWait | null>(null);
+  const [engineWait, setEngineWait] = useState<EngineWait | null>(null);
+  const [retrySeconds, setRetrySeconds] = useState(0);
   const [busy, setBusy] = useState(false);
   const [cancelBusy, setCancelBusy] = useState(false);
   const [cancelAccepted, setCancelAccepted] = useState(false);
@@ -62,6 +72,25 @@ export function Console(): ReactElement {
   const workspaceFull = workspace !== null && tabs.length >= 10;
 
   useEffect(() => () => { controller.current?.abort(); treeReq.current?.abort(); }, []);
+  useEffect(() => {
+    if (engineWait === null) return;
+    let timer: number | undefined;
+    const update = (): void => {
+      if (engineWaitRef.current !== engineWait) return;
+      const remaining = remainingEngineWait(engineWait);
+      setRetrySeconds(remaining);
+      if (remaining > 0) {
+        const elapsed = Math.max(0, performance.now() - engineWait.startedAt);
+        timer = window.setTimeout(update, Math.max(1, 1000 - elapsed % 1000));
+      } else {
+        engineWaitRef.current = null;
+        setEngineWait(null);
+      }
+    };
+    const elapsed = Math.max(0, performance.now() - engineWait.startedAt);
+    timer = window.setTimeout(update, Math.max(1, 1000 - elapsed % 1000));
+    return () => { window.clearTimeout(timer); };
+  }, [engineWait]);
   useEffect(() => { workspace?.save({ tabs, active, next: next.current }); }, [workspace, tabs, active]);
   const unsaved = useCallback(() => tabs.some((tab) => tab.sql.trim()) ? ({ editor: 'sql' as const, text: JSON.stringify(tabs.map((tab) => tab.sql)) }) : null, [tabs]);
   useUnsaved(unsaved);
@@ -111,22 +140,34 @@ export function Console(): ReactElement {
   async function execute(): Promise<void> {
     const selection = editor.current ? sql.slice(editor.current.selectionStart, editor.current.selectionEnd) : '';
     const statement = selection.trim() ? selection : sql;
-    if (pending.current || !statement.trim()) return;
+    if (pending.current || remainingEngineWait(engineWaitRef.current) > 0 || !statement.trim()) return;
     const ctl = new AbortController();
     controller.current = ctl;
     const queryId = newQueryId();
     runningId.current = queryId;
     pending.current = true;
     setBusy(true); setCancelAccepted(false); setResult(null); setExecutedSql(''); setError(null); setNotice(''); setResultPage(1);
+    let responseReceived = false;
     try {
       // Generated OpenAPI carries optional UUIDv4 for real in-flight cancel.
       const body: QueryInput = { sql: statement, context: 'console', query_id: queryId };
       const data = await request<QueryResponse>('POST', '/queries', { body, signal: ctl.signal });
+      responseReceived = true;
       if (!ctl.signal.aborted) { setResult(data); setExecutedSql(statement); setNotice(''); history.retry(); }
     } catch (err) {
       if (!ctl.signal.aborted) {
         if (err instanceof ApiError && err.code === 'query_canceled') setNotice('查询已取消。');
-        else setError(err);
+        else {
+          setError(err);
+          if (!responseReceived && controller.current === ctl && runningId.current === queryId
+            && err instanceof ApiError && err.status === 429 && err.code === 'engine_busy'
+            && err.retryAfterSeconds !== null && Number.isSafeInteger(err.retryAfterSeconds) && err.retryAfterSeconds > 0) {
+            const wait = { startedAt: performance.now(), seconds: err.retryAfterSeconds };
+            engineWaitRef.current = wait;
+            setEngineWait(wait);
+            setRetrySeconds(wait.seconds);
+          }
+        }
       }
     } finally {
       if (controller.current === ctl) { pending.current = false; runningId.current = null; setBusy(false); setCancelAccepted(false); }
@@ -227,7 +268,7 @@ export function Console(): ReactElement {
           onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void execute(); } }}
           style={{ width: '100%', minHeight: 180, fontFamily: 'monospace', padding: 12, resize: 'vertical' }} />
         <Space wrap>
-          <Button type="primary" loading={busy} disabled={!sql.trim()} onClick={() => { void execute(); }}>运行</Button>
+          <Button type="primary" loading={busy} disabled={!sql.trim() || retrySeconds > 0} onClick={() => { void execute(); }}>运行</Button>
           <Button disabled={!busy || cancelBusy || cancelAccepted} loading={cancelBusy} onClick={() => { void cancelQuery(); }}>取消查询</Button>
           <Button disabled={!busy || cancelBusy} onClick={stopWaiting}>仅停止本地等待</Button>
           <Button onClick={() => { setShowHistory((value) => !value); history.retry(); }}>历史</Button>
@@ -235,6 +276,7 @@ export function Console(): ReactElement {
             <Button disabled={exportBusy} onClick={() => { void exportQuery('xlsx'); }}>导出 Excel</Button></>}
         </Space>
         {(notice || workspaceFull) && <Alert type="info" message={notice || '最多可打开 10 个查询标签。'} showIcon />}
+        {retrySeconds > 0 && <Alert type="warning" message={`操作太频繁,请 ${retrySeconds} 秒后再试`} showIcon />}
         {error !== null && <RequestError error={error} />}
         {showHistory && <Card title="我的最近查询" size="small">
           {history.error !== null && <RequestError error={history.error} retry={history.retry} />}
