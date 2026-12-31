@@ -100,10 +100,26 @@ function FileVersionState({ id, result, rememberSubmittedSource }: {
   }, [response, retryFile]);
   const status = file?.status;
   useEffect(() => {
-    if (!status || !['uploaded', 'pending', 'parsing', 'landing'].includes(status)) return;
-    const timer = window.setInterval(retry, 2000);
-    return () => window.clearInterval(timer);
-  }, [status, retry]);
+    if (!status || !['uploaded', 'pending', 'parsing', 'landing'].includes(status)
+      || refreshing || result.busy || result.error !== null) return;
+    let timer: number | undefined;
+    const schedule = (): void => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = undefined;
+      if (!document.hidden) {
+        timer = window.setTimeout(() => {
+          timer = undefined;
+          if (!document.hidden) retry();
+        }, 2000);
+      }
+    };
+    schedule();
+    document.addEventListener('visibilitychange', schedule);
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', schedule);
+    };
+  }, [status, retry, refreshing, result.busy, result.error]);
   const hasIdentity = nonempty(me.tenant?.id) && nonempty(me.user?.id);
   const manages = Boolean(sourceId && source.data && source.data.id === sourceId
     && me.features.includes('df.source.manage') && source.data.my_actions?.includes('manage'));
