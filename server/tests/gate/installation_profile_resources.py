@@ -125,6 +125,8 @@ def _run(argv: list[str], work: Path, env: dict[str, str], label: str) -> tuple[
             )
         except (OSError, subprocess.TimeoutExpired):
             raise AssertionError("C61 original command did not complete") from None
+    if result.returncode != 0:
+        print(f"C61_COMMAND_RC {label} {result.returncode}")
     _require(result.returncode == 0, "C61 original command must return zero")
     for path in (out_path, err_path):
         _require(
@@ -246,10 +248,8 @@ def _mib(service: dict[str, Any]) -> int:
 
 def _cpu(service: dict[str, Any]) -> float:
     value = service.get("cpus")
-    _require(
-        isinstance(value, (str, int, float)) and not isinstance(value, bool),
-        "C61 rendered CPU must be numeric",
-    )
+    if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+        raise AssertionError("C61 rendered CPU must be numeric")
     try:
         result = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -287,7 +287,7 @@ def _worker_values(service: dict[str, Any]) -> tuple[int, int]:
     return int(concurrency), int(task_mib)
 
 
-def _exercise(tmp_path: Path, case: str, tier: str, no_worker: bool) -> None:
+def _check_profile(tmp_path: Path, case: str, tier: str, no_worker: bool) -> None:
     before = _fingerprints()
     work = tmp_path.resolve() / "c61-owned"
     _require(not work.is_relative_to(ROOT), "C61 temporary deployment must be outside checkout")
@@ -422,6 +422,30 @@ def _exercise(tmp_path: Path, case: str, tier: str, no_worker: bool) -> None:
             raise AssertionError("C61 owned configuration could not be removed") from None
         _require(not work.exists(), "C61 owned configuration and private outputs must be removed")
         _require(_fingerprints() == before, "C61 checkout must remain unchanged after cleanup")
+
+
+def _exercise(tmp_path: Path, case: str, tier: str, no_worker: bool) -> None:
+    try:
+        _check_profile(tmp_path, case, tier, no_worker)
+    except Exception as error:
+        known = (
+            (AssertionError, "assertion"),
+            (TypeError, "type"),
+            (ValueError, "value"),
+            (KeyError, "key"),
+            (OSError, "os"),
+        )
+        category = next((label for cls, label in known if isinstance(error, cls)), "other")
+        lines = []
+        trace = error.__traceback__
+        while trace is not None and len(lines) < 16:
+            if trace.tb_frame.f_code.co_filename == _exercise.__code__.co_filename:
+                lines.append(trace.tb_lineno)
+            trace = trace.tb_next
+        if case in ("tier1-no-worker", "tier1-upload", "tier2"):
+            diagnostic = {"case": case, "category": category, "lines": lines}
+            print("C61_CASE_DIAG " + json.dumps(diagnostic, sort_keys=True))
+        raise
 
 
 @pytest.mark.req("14:14-06")

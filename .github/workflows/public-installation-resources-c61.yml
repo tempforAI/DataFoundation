@@ -16,7 +16,7 @@ jobs:
         id: checkout
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Freeze the complete C54 tree and identify the actual installation stage
         id: source
@@ -39,19 +39,28 @@ jobs:
           assert git('rev-parse','HEAD').decode().strip()==head and git('rev-parse',base+'^{tree}').decode().strip()=='c2572c7c46abe371fc8ddc3618d6da9e263cd578'
           old=tree(base); current=tree(head)
           assert len(old)==1430 and len(current)==1432 and set(current)-set(old)=={flow,test}
-          assert current[flow][:2]==('100644','blob') and current[test]==('100644','blob','4b59027aa157793ac38fb5598f93d764a2e4fcb1')
+          assert current[flow][:2]==('100644','blob') and current[test]==('100644','blob','8058cea3aec179e1057a7dc0974b3aefc37c6e78')
           pins=json.loads(r'''{"scripts/init-env.sh":["100755","6914bdf7b5fab4a89c00ee734b5a593ffe8f0412"],"scripts/init_env.py":["100755","89882f00fd1b3f449df9c9146e23fbc6da4c84c0"],"scripts/env-example.template":["100644","4cd86774ad6648bb25b7e396d5cf325dec0c1aa9"],"deploy/.env.example":["100644","4cd86774ad6648bb25b7e396d5cf325dec0c1aa9"],"deploy/docker-compose.yml":["100644","536cce143bdae9363ca4ca514424156e73054638"],"deploy/docker-compose.https.yml":["100644","d4c2ef94e3e06318ab7dd59d405cbb63b9463185"],"deploy/docker-compose.datadisk.yml":["100644","9f37ceff984fd7063082bf21904bc9d7686f821f"],"deploy/docker-compose.logship.yml":["100644","23ff91c941aa5d0953a28c43ee1f48d51c575865"],"server/datafoundation/config.py":["100644","53dc29de7adde05c1c7fb9c0b49d6e2a41a4ff60"],"server/datafoundation/jobs/runtime.py":["100644","eb24aeb2759bb4bbae709350647a137967d4239d"],"server/datafoundation/jobs/executor.py":["100644","315e7d5c558ec9ac5b8198337651c853c4d87fd9"],"server/tests/gate/test_init_env.py":["100644","ff96c3c9b50a5e894531dddfd04e2995d4b5b365"],"server/tests/conftest.py":["100644","3491daf33bcb7a95e40188d18619396c44b94d63"],"server/requirements.lock":["100644","8715f1d6a98e44898f924381a493d9bb86cc045a"],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255"],"server/pyproject.toml":["100644","4dc522adcba641a2ecc3ae7f7867258094affb7e"],"docs/14-部署运维与配置.md":["100644","046c2919c58381c150c68dcee4e16c9a5c24452c"],".github/workflows/public-csv-landing-labels-c47.yml":["100644","ec9588a2a166e63b42bc3c977bcd2271af715fd8"],"deploy/Caddyfile":["100644","55aa9a5805c19a5d34fcfba24e871a0d0416d816"],"deploy/pg-init/01-app-role.sh":["100755","9407dfc4743cef47ffe5d7158d6141e00b2d9b38"]}''')
           assert len(pins)==20
           for path,(mode,sha) in pins.items():
               assert old[path]==(mode,'blob',sha)
+          first='2c47615c4959bc38b4f89bc107505bd997c5bd86'
+          assert git('rev-parse',first+'^{tree}').decode().strip()=='69061a4cb4fbff567865d878675bc9d9bbb4c901'
+          prior=old|{flow:('100644','blob','76633f9d9deea3772faa57dc42fd92c0b976a7e1'),test:('100644','blob','4b59027aa157793ac38fb5598f93d764a2e4fcb1')}
+          assert tree(first)==prior and parents(first)==[base]
+          rebuilt=git('show',first+':'+test).decode()
+          for before,after in json.loads(r'''[["    _require(result.returncode == 0, \"C61 original command must return zero\")\n","    if result.returncode != 0:\n        print(f\"C61_COMMAND_RC {label} {result.returncode}\")\n    _require(result.returncode == 0, \"C61 original command must return zero\")\n"],["    _require(\n        isinstance(value, (str, int, float)) and not isinstance(value, bool),\n        \"C61 rendered CPU must be numeric\",\n    )\n    try:\n        result = float(value)\n","    if not isinstance(value, (str, int, float)) or isinstance(value, bool):\n        raise AssertionError(\"C61 rendered CPU must be numeric\")\n    try:\n        result = float(value)\n"],["def _exercise(tmp_path: Path, case: str, tier: str, no_worker: bool) -> None:\n    before = _fingerprints()\n","def _check_profile(tmp_path: Path, case: str, tier: str, no_worker: bool) -> None:\n    before = _fingerprints()\n"],["@pytest.mark.req(\"14:14-06\")\ndef test_tier1_without_worker_resources","def _exercise(tmp_path: Path, case: str, tier: str, no_worker: bool) -> None:\n    try:\n        _check_profile(tmp_path, case, tier, no_worker)\n    except Exception as error:\n        known = (\n            (AssertionError, \"assertion\"),\n            (TypeError, \"type\"),\n            (ValueError, \"value\"),\n            (KeyError, \"key\"),\n            (OSError, \"os\"),\n        )\n        category = next((label for cls, label in known if isinstance(error, cls)), \"other\")\n        lines = []\n        trace = error.__traceback__\n        while trace is not None and len(lines) < 16:\n            if trace.tb_frame.f_code.co_filename == _exercise.__code__.co_filename:\n                lines.append(trace.tb_lineno)\n            trace = trace.tb_next\n        if case in (\"tier1-no-worker\", \"tier1-upload\", \"tier2\"):\n            diagnostic = {\"case\": case, \"category\": category, \"lines\": lines}\n            print(\"C61_CASE_DIAG \" + json.dumps(diagnostic, sort_keys=True))\n        raise\n\n\n@pytest.mark.req(\"14:14-06\")\ndef test_tier1_without_worker_resources"]]'''):
+              assert rebuilt.count(before)==1
+              rebuilt=rebuilt.replace(before,after,1)
+          assert rebuilt.encode()==Path(test).read_bytes()
           original=old|{flow:current[flow],test:current[test]}
           change={'scripts/init_env.py':'62660dbe41272522c2040b30667e786c0d7b86ca','docs/14-部署运维与配置.md':'0ee00ed0b2f481c0ad43304001aef81c0fd7752a'}
           pre=parents(head); assert len(pre)==1
           if current==original:
-              assert pre==[base]; stage='original'
+              assert pre==[first]; stage='original-2'
           else:
               fixed=original|{path:(old[path][0],'blob',sha) for path,sha in change.items()}
-              assert current==fixed and tree(pre[0])==original and parents(pre[0])==[base]
+              assert current==fixed and tree(pre[0])==original and parents(pre[0])==[first]
               stage='light-worker'
               for path,(before,after) in json.loads(r'''{"scripts/init_env.py":["        }\n        if a.external_pg:\n","        }\n        if a.tier == \"1\" and not a.no_worker:\n            vals.update(\n                DF_WORKER_MEM_LIMIT=\"1g\",\n                DF_WORKER_CPUS=\"1.0\",\n                DF_WORKER_CONCURRENCY=\"1\",\n            )\n        if a.external_pg:\n"],"docs/14-部署运维与配置.md":["`DF_JOBS_EMBEDDED=false`,按需叠加数据盘覆盖文件","`DF_JOBS_EMBEDDED=false`;若采用档 2 默认资源,先人工核对配置来源,可移除确认由档 1 上传初始化生成且未自定义的 `DF_WORKER_MEM_LIMIT`、`DF_WORKER_CPUS`、`DF_WORKER_CONCURRENCY` 三项轻量覆盖;运维自定值由操作者决定保留或调整,不能仅凭数值相等判定来源;按需叠加数据盘覆盖文件"]}''').items():
                   text=git('show',base+':'+path).decode()
@@ -191,8 +200,26 @@ jobs:
               return type(value) is int and 0<value<=maximum
           def number(value):
               return type(value) in (int,float) and math.isfinite(value) and 0<value<=1024
-          rows={}
+          case_nodes={'tier1-no-worker':'test_tier1_without_worker_resources','tier1-upload':'test_tier1_upload_worker_resources','tier2':'test_tier2_default_worker_resources'}
+          mod='tests.gate.installation_profile_resources'; source_lines=len(Path('server/tests/gate/installation_profile_resources.py').read_bytes().splitlines())
+          diagnostics=set(); pending=None; rows={}
           for line in log.read_text(errors='replace').splitlines():
+              command=re.fullmatch(r'[.FE]*\s*C61_COMMAND_RC (generate|default|tools|https) (-?[0-9]{1,3})',line)
+              if command:
+                  n=int(command.group(2)); assert n!=0 and -255<=n<=255 and pending is None
+                  pending=(command.group(1),n)
+                  continue
+              note=re.fullmatch(r'[.FE]*\s*C61_CASE_DIAG (\{[^\r\n]+\})',line)
+              if note:
+                  diag=json.loads(note.group(1)); assert type(diag) is dict and set(diag)=={'case','category','lines'}
+                  name=diag['case']; category=diag['category']; lines=diag['lines']
+                  assert name in case_nodes and name not in diagnostics and seen.get((mod,case_nodes[name])) in ('failure','error')
+                  assert category in ('assertion','type','value','key','os','other')
+                  assert type(lines) is list and 1<=len(lines)<=16 and all(type(n) is int and 1<=n<=source_lines for n in lines)
+                  diagnostics.add(name)
+                  print('C61_SAFE_DIAG',json.dumps({'case':name,'category':category,'test_lines':lines,'command':None if pending is None else pending[0],'returncode':None if pending is None else pending[1]},sort_keys=True,separators=(',',':')))
+                  pending=None
+                  continue
               match=re.fullmatch(r'[.FE]*\s*C61_PROFILE (\{[^\r\n]+\})',line)
               if not match: continue
               row=json.loads(match.group(1)); assert type(row) is dict and set(row)==columns
@@ -207,6 +234,11 @@ jobs:
               assert row['steady_mib']==sum(mem[n] for n in active if n!='df-init') and mem.get('df-init')==row['init_mib'] and cpu.get('df-init')==row['init_cpu']
               rows[label]=row
               print('C61_MEASURED',json.dumps(row,sort_keys=True,separators=(',',':')))
+          if pending is not None:
+              print('C61_UNASSIGNED_CMD_RC',pending[0],pending[1])
+          assert pending is None
+          for name,node in case_nodes.items():
+              if seen.get((mod,node)) in ('failure','error') and name not in diagnostics: print('C61_DIAG_UNAVAILABLE',name)
           matches={}
           for label,worker in cases.items():
               row=rows.get(label)
