@@ -10,12 +10,25 @@ import { ApiDraftImport } from './ApiDraftImport';
 
 type Kind = 'postgresql' | 'http_api' | 'file';
 
+const RESERVED_SOURCE_KEYS = new Set([
+  'raw', 'dwd', 'dws', 'ads', 'zens', 'result', 'lake', 'main', 'temp', 'system',
+  'memory', 'information_schema', 'pg_catalog', 'df',
+]);
+
+function sourceKeyError(value: string): string {
+  if (value.startsWith('src_') || value.startsWith('_df')) return '源键不得以 src_ 或 _df 开头；当前不能提交。';
+  if (!/^[a-z][a-z0-9_]{1,31}$/.test(value)) return '源键须以小写字母开头，由 2–32 个小写字母、数字或下划线组成；当前不能提交。';
+  if (RESERVED_SOURCE_KEYS.has(value)) return '此源键为保留字，请换一个源键；当前不能提交。';
+  return '';
+}
+
 export function SourceNew(): ReactElement {
   const { me } = useSession();
   const nav = useNavigate();
   const [kind, setKind] = useState<Kind>('postgresql');
   const [name, setName] = useState('');
   const [key, setKey] = useState('');
+  const [keyEdited, setKeyEdited] = useState(false);
   const [description, setDescription] = useState('');
   const [host, setHost] = useState('');
   const [port, setPort] = useState<number | null>(5432);
@@ -31,6 +44,7 @@ export function SourceNew(): ReactElement {
   const [busy, setBusy] = useState<'test'|'save'|null>(null);
   const [error, setError] = useState<unknown>(null);
   const [validation, setValidation] = useState('');
+  const keyError = keyEdited ? sourceKeyError(key) : '';
   const dirty = Boolean(name || key || description || host || database || username || password || spec || apiCredential);
   const draft = useCallback(() => dirty ? { editor: 'form' as const } : null,[dirty]);
   useUnsaved(draft);
@@ -38,7 +52,9 @@ export function SourceNew(): ReactElement {
   function changed(): void { setTest(null); setValidation(''); setError(null); }
 
   function input(): SourceInput {
-    if (!/^[a-z][a-z0-9_]{1,31}$/.test(key) || !name.trim() || name !== name.trim()) throw new Error('请填写合法的源键与名称。');
+    const keyProblem = sourceKeyError(key);
+    if (keyProblem) throw new Error(keyProblem);
+    if (!name.trim() || name !== name.trim()) throw new Error('请填写合法的源键与名称。');
     let config: Record<string,unknown> = {};
     const credentials: Record<string,string> = {};
     if (kind === 'postgresql') {
@@ -85,7 +101,14 @@ export function SourceNew(): ReactElement {
         <Form.Item label="数据源类型" required><Select value={kind} onChange={(value:Kind)=>{setKind(value);setPassword('');setApiCredential('');changed();}}
           options={[{value:'postgresql',label:'PostgreSQL'},{value:'mysql',label:'MySQL（当前未验收启用）',disabled:true},{value:'sqlserver',label:'SQL Server（当前未验收启用）',disabled:true},{value:'http_api',label:'HTTP 接口'},{value:'file',label:me.deployment.worker?'文件':'文件（需要 df-worker）',disabled:!me.deployment.worker}]} /></Form.Item>
         <Row gutter={16}><Col xs={24} md={12}><Form.Item label="名称" required><Input aria-label="名称" value={name} maxLength={50} onChange={e=>{setName(e.target.value);changed();}} /></Form.Item></Col>
-        <Col xs={24} md={12}><Form.Item label="源键" required extra="小写字母开头，2–32 个字母、数字或下划线，保存后不可直接修改"><Input aria-label="源键" value={key} maxLength={32} onChange={e=>{setKey(e.target.value);changed();}} /></Form.Item></Col></Row>
+        <Col xs={24} md={12}>
+          <Form.Item label="源键" required
+            extra={<span id="source-key-rules">小写字母开头，2–32 个字母、数字或下划线，保存后不可直接修改；不得使用保留字或以 src_、_df 开头。重名等最终校验由服务器执行。</span>}
+            validateStatus={keyError ? 'error' : undefined}
+            help={keyError ? <span id="source-key-feedback" role="status">{keyError}</span> : undefined}>
+            <Input aria-label="源键" aria-invalid={Boolean(keyError)} aria-describedby={keyError ? 'source-key-rules source-key-feedback' : 'source-key-rules'} value={key} maxLength={32} onChange={e=>{setKey(e.target.value);setKeyEdited(true);changed();}} />
+          </Form.Item>
+        </Col></Row>
         <Form.Item label="说明"><Input.TextArea value={description} maxLength={500} onChange={e=>setDescription(e.target.value)}/></Form.Item>
         {kind==='postgresql' && <>
           <Row gutter={16}><Col xs={24} md={16}><Form.Item label="主机" required><Input aria-label="主机" value={host} onChange={e=>{setHost(e.target.value);changed();}} placeholder="数据库主机名"/></Form.Item></Col>
