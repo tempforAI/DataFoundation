@@ -102,7 +102,7 @@ export function Catalog():ReactElement{
           <Space wrap><Input.Search key={q} defaultValue={q} aria-label="搜索数据集" placeholder="名称、标签或说明" onSearch={v=>filter('q',v)} allowClear/>
             <Select aria-label="数据集类型" value={kind} onChange={v=>filter('kind',v)} style={{width:180}} options={[{value:'',label:'全部类型'},...Object.entries(KINDS).map(([value,label])=>({value,label}))]}/>
             {showQuality&&<Select aria-label="数据质量状态" value={quality} onChange={v=>filter('quality_status',v)} style={{width:170}} options={[{value:'',label:'全部质量状态'},...Object.entries(QUALITY).map(([value,state])=>({value,label:state.label}))]}/>}
-            <Select aria-label="数据集新鲜度" value={invalidStale?undefined:stale} placeholder="无效新鲜度筛选" onChange={v=>filter('stale',v)} style={{width:180}} options={[{value:'',label:'全部新鲜度'},{value:'true',label:'已标记过旧'},{value:'false',label:'未标记过旧'}]}/>
+            <Select aria-label="数据集新鲜度" value={invalidStale?undefined:stale} placeholder="无效新鲜度筛选" onChange={v=>{if(v===''||v==='true'||v==='false')filter('stale',v);}} style={{width:180}} options={[{value:'',label:'全部新鲜度'},{value:'true',label:'已标记过旧'},{value:'false',label:'未标记过旧'}]}/>
             {hasStaleFilter&&<Button onClick={()=>filter('stale','')}>清除新鲜度筛选</Button>}
             {myOwner!==null&&<Button aria-pressed={owner!==''&&owner.toLowerCase()===myOwner.toLowerCase()} onClick={()=>filter('owner_id',myOwner)}>只看我的</Button>}
             {hasOwnerFilter&&<Button onClick={()=>filter('owner_id','')}>清除负责人筛选</Button>}

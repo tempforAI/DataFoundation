@@ -19,7 +19,7 @@ jobs:
       - name: Check out only the public candidate and its actual ancestry
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
       - name: Freeze the original C50 tree, both tests, and exact allowed stage
         id: gate
@@ -48,22 +48,25 @@ jobs:
           assert here[flow][:2]==("100644","blob") and all(here[k]==blob(h) for k,h in tests.items())
           assert all(orig[k]==blob(v[0]) for k,v in mods.items()) and all(orig[k]==blob(v) for k,v in bindings.items())
           assert all(orig[k]==here[k]==blob(v) for k,v in frozen.items())
-          baseline=orig|{k:here[k] for k in [flow,*tests]}
+          baseline=orig|{flow:blob("a6aecd4e2202735264fa72964e495ef76c0492b5")}|{k:blob(v) for k,v in tests.items()}
           initial="01d09cd81f489667b7f4ba09e6518f4199705d17";assert parent(initial)==base and git("rev-parse",initial+"^{tree}").decode().strip()=="2127fb717a13566424541a2d991d652efd76c331"
           pt="server/tests/connect/test_catalog_stale_filter.py";wr="web/src/features/catalog/Catalog.staleFilter.test.tsx"
           assert tree(initial)==orig|{flow:blob("d1543466365c618c9a899002ddf4d3cd8a0a78b3"),pt:blob("d8986040d0ca1f909f237da967142879233637a4"),wr:blob(tests[wr])}
           original_import=b"from tests.connect.test_catalog_keyword_ranking import NOW, P, CatalogFixture, dataset\n";sorted_import=b"from tests.connect.test_catalog_keyword_ranking import NOW, CatalogFixture, P, dataset\n"
           original=git("show",initial+":"+pt);current=git("show",head+":"+pt)
           assert current.count(sorted_import)==original.count(original_import)==1 and current.replace(sorted_import,original_import)==original
-          if here==baseline:
-              assert prev==initial
-              phase="baseline"
-          else:
-              assert tree(prev)==baseline and parent(prev)==initial
-              assert all(here[k][:2]==("100644","blob") and here[k]!=orig[k] for k in bindings)
-              desired=baseline|{k:blob(v[1]) for k,v in mods.items()}|{k:here[k] for k in bindings}
-              assert here==desired
-              phase="filter"
+          second="f22c448fb31784d89c965fb08cfd7d7c53df1a65"
+          assert parent(second)==initial and git("rev-parse",second+"^{tree}").decode().strip()=="d851c5da83fa0bb8050914b0f252b4868df58881" and tree(second)==baseline
+          assert prev=="d58278f888e7a21d71b35da8be58d566b6d52b9e" and parent(prev)==second and git("rev-parse",prev+"^{tree}").decode().strip()=="6c1b09df91690c3e072803d14227a2827b699c96"
+          ui="web/src/features/catalog/Catalog.tsx"
+          generated={"web/src/api/openapi.json":blob("73e897cfd58dd2bd0edccf843177fc4e1986cea3"),"web/src/api/schema.d.ts":blob("68d82acf82b1ce7bed3c671bab1ff512756f6151")}
+          first_product=baseline|{k:blob(v[1]) for k,v in mods.items()}|generated
+          assert tree(prev)==first_product and here[flow]!=first_product[flow]
+          assert here==first_product|{flow:here[flow],ui:blob("fef59f0ed4df0dd8251bb10261e98fbe18d0ab5b")}
+          old_handler=b"onChange={v=>filter('stale',v)}";new_handler=b"onChange={v=>{if(v===''||v==='true'||v==='false')filter('stale',v);}}"
+          before=git("show",prev+":"+ui);after=git("show",head+":"+ui)
+          assert before.count(old_handler)==1 and after.count(new_handler)==1 and after.replace(new_handler,old_handler)==before
+          phase="filter"
           for path in [flow,*tests,*mods,*bindings,*frozen]:
               assert git("hash-object","--",path).decode().strip()==here[path][2]
           assert not git("status","--porcelain=v1","--untracked-files=all")
