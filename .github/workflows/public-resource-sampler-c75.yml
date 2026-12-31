@@ -16,7 +16,7 @@ jobs:
         id: checkout
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
-          fetch-depth: 2
+          fetch-depth: 4
           persist-credentials: false
       - name: Freeze the real C74 product and the exact resource sampler additions
         id: source
@@ -48,7 +48,11 @@ jobs:
           parent=[line.split()[1].decode() for line in git('cat-file','-p',head).split(b'\n\n',1)[0].splitlines() if line.startswith(b'parent ')]
           first_head='f1ef12c198d329c400d59bb68a3b7625389a8c98'
           first_tree='a0d8299b90ca3ae29fc6f9e539243947eba06af9'
-          assert parent==[first_head]
+          retry_head='c2d45ac3344eef5837e61f324fef7b869f3c7adf'
+          retry_tree='2652d82e941b848557a194c5c817ce3a330cddde'
+          assert parent==[retry_head]
+          retry_parents=git('show','-s','--format=%P',retry_head).decode().strip().split()
+          assert retry_parents==[first_head] and git('rev-parse',retry_head+'^{tree}').decode().strip()==retry_tree
           first_parents=git('show','-s','--format=%P',first_head).decode().strip().split()
           assert first_parents==[base] and git('rev-parse',first_head+'^{tree}').decode().strip()==first_tree
           original=tree(base);current=tree(head)
@@ -61,7 +65,9 @@ jobs:
           assert current[doc]==('100644','blob','48769d45d1ffb2c7917f706984a24efd54f38437')
           baseline=original|{flow:('100644','blob','30258e42a491a7e6bb03f896fbe90ef38d111d8c'),test:('100644','blob','9792fc1def46ff0b6b67727e02f1c32decb49e73'),script:current[script],doc:current[doc]}
           assert tree(first_head)==baseline
-          assert current==baseline|{flow:current[flow],test:current[test]} and current[flow]!=baseline[flow]
+          second=baseline|{flow:('100644','blob','206a23f6b14f96b9239b505f1e8112b06f269e78'),test:current[test]}
+          assert tree(retry_head)==second
+          assert current==second|{flow:current[flow]} and current[flow]!=second[flow]
           old_source=git('show',first_head+':'+test).decode('utf-8')
           new_source=Path(test).read_text(encoding='utf-8')
           old_line="                stdout == b\"\"\n                and stderr == b\"DF_MEASURE_ERROR category=terminated cli_rc=-1\\n\","
@@ -105,7 +111,7 @@ jobs:
           with open(os.environ['GITHUB_ENV'],'a') as handle:
               print('OWN='+str(own),file=handle)
               for key,value in [('OWN_DEV',item.st_dev),('OWN_INO',item.st_ino),('OWN_UID',item.st_uid)]: print(f'{key}={value}',file=handle)
-          print('C75_SOURCE original=1449 current=1452 original_pins=8 additions=3 modifications=1 doc_inverse=1 exact_format_inverse=1 test_nodes=9')
+          print('C75_SOURCE original=1449 current=1452 original_pins=8 additions=3 modifications=1 doc_inverse=1 exact_format_inverse=1 ancestry_depth=4 test_nodes=9')
           PY
       - name: Set up the original locked Python series
         uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
