@@ -1,0 +1,320 @@
+name: Verify ordinary SQL result rendering and current tracked file limits
+'on':
+  push:
+    branches: ['codex/public-sql-result-truncation-c64-4714428']
+permissions:
+  contents: read
+jobs:
+  render:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out the exact public candidate without persistent credentials
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Freeze the C61 product and the exact ordinary result test and candidates
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = 'tempforAI/DataFoundation'
+          test "$GITHUB_REF" = 'refs/heads/codex/public-sql-result-truncation-c64-4714428'
+          python3 -I -B - <<'PY'
+          import ast,json,os,re,stat,subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(['git','--no-optional-locks',*args],stderr=subprocess.PIPE)
+          def tree(revision):
+              return {path.decode():tuple(header.decode().split()) for row in git('ls-tree','-rz',revision).split(b'\0') if row for header,path in [row.split(b'\t',1)]}
+          def parents(revision):
+              return [line.split()[1].decode() for line in git('cat-file','-p',revision).split(b'\n\n',1)[0].splitlines() if line.startswith(b'parent ')]
+          base='471442854c2c3c9701dc09c9d2452e6ac9d79fdd'
+          base_tree='40293a692346c20148a7389bcbad4c088bbdb845'
+          flow='.github/workflows/public-sql-result-truncation-c64.yml'
+          test='server/tests/bridge/test_sql_query_render_truncation.py'
+          test_sha='4968f9155efae8c81cdf621d2fb3c6ef1609f504'
+          product=json.loads(r'''{"server/datafoundation/bridge/tools/readers.py":"8f4d551727116888a5d0e4ff8cae4abaf3241853","server/datafoundation/bridge/tools/result.py":"5457846c15662039d263a73d1963447832f41e1b"}''')
+          pins=json.loads(r'''{"server/pyproject.toml":["100644","4dc522adcba641a2ecc3ae7f7867258094affb7e"],"server/requirements.lock":["100644","8715f1d6a98e44898f924381a493d9bb86cc045a"],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255"],"server/tests/conftest.py":["100644","3491daf33bcb7a95e40188d18619396c44b94d63"],"server/tests/__init__.py":["100644","67e56105b91ec32bc68c2b9ebcefa93d0f338f23"],"server/tests/bridge/__init__.py":["100644","e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"],"server/datafoundation/gateway/service.py":["100644","61db12a8687da9eb07e3b7a143d349a680ce0be5"],"server/datafoundation/bridge/tools/readers.py":["100644","d06d4c17fa183399a7933362ec2ab09d14fd87b8"],"server/datafoundation/bridge/tools/result.py":["100644","53a37c7ab766bbae231d74a78ff3b0cbd210ea4e"],"server/datafoundation/bridge/tools/service.py":["100644","c417e6795948a322ab5b69a589ddb4e22204df51"],"server/datafoundation/bridge/tools/catalog.py":["100644","7ebe3ea8bb38fc6dad8619cec51f4974e086e4a2"],"server/datafoundation/gateway/agent.py":["100644","92a7ad2df9c4a414b108d21e8eec9d8cf5da184b"],"server/datafoundation/api/errors.py":["100644","b776549c0f3d33992044dcf1fb351aa37459a8c1"],"server/datafoundation/api/error_codes.py":["100644","c2aa321fd5e4298daf9dd676ff43d6e27c17b47f"],"scripts/check-file-size.sh":["100755","5f4d49cb5e0288b38a56eb2fa4b00aa2ed8836e5"],"docs/11-智能体工具规范.md":["100644","5ec00bed0ac0ed58a9d2cd11528549538eba01db"],"docs/03-主程序扩展接口规范.md":["100644","91fdec81f8d6dcb4bca5b7b0706f8642de80964d"],"contract-tests/v1.0/mcp/tools-call-result-table.json":["100644","d823af5a0d2eaa9add3d5c9a1ab41abd7a220ec2"]}''')
+          head=os.environ['GITHUB_SHA']
+          assert git('rev-parse','HEAD').decode().strip()==head
+          assert git('rev-parse',base+'^{tree}').decode().strip()==base_tree
+          assert len(parents(head))==1
+          direct=parents(head)[0]
+          original=tree(base);current=tree(head)
+          baseline=head if direct==base else direct
+          assert parents(baseline)==[base]
+          first=tree(baseline)
+          assert len(original)==1432 and len(first)==len(current)==1434
+          assert set(first)-set(original)=={flow,test} and set(first)==set(current)
+          assert all(first[path]==entry for path,entry in original.items())
+          assert first[flow][:2]==('100644','blob') and first[test]==('100644','blob',test_sha)
+          assert len(pins)==18
+          assert all(original[path]==(mode,'blob',sha) for path,(mode,sha) in pins.items())
+          assert set(product)==set(json.loads(r'''["server/datafoundation/bridge/tools/readers.py","server/datafoundation/bridge/tools/result.py"]'''))
+          if direct==base:
+              assert head==baseline and current==first
+              stage='baseline'
+          else:
+              assert direct==baseline and head!=baseline
+              assert {path for path in first if first[path]!=current[path]}==set(product)
+              assert all(current[path]==('100644','blob',sha) for path,sha in product.items())
+              stage='product'
+          assert current[flow]==first[flow] and current[test]==first[test]
+          for path in [*pins,flow,test]:
+              assert git('hash-object','--',path).decode().strip()==current[path][2]
+          module=ast.parse(Path(test).read_text(encoding='utf-8'))
+          functions=[node.name for node in module.body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name.startswith('test_')]
+          assert functions==json.loads(r'''["test_projected_200_wide_rows_keep_actual_prefix_and_both_budgets","test_row_limited_gateway_result_reports_its_actual_100_bound","test_non_row_truncation_never_invents_a_total_or_row_bound","test_complete_result_has_exact_total_and_actual_first_line","test_locally_byte_cropped_complete_result_does_not_publish_a_total","test_column_limit_preserves_order_and_marks_only_real_omission","test_headers_and_one_row_force_first_thirty_column_fallback","test_zero_display_rows_still_report_zero_and_preserve_the_original_body","test_non_sql_complete_table_keeps_the_original_public_shape"]''')
+          assert not any(isinstance(node,ast.Attribute) and node.attr=='live' for node in ast.walk(module))
+          assert not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching')
+          ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+          tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          assert ws==Path.cwd().resolve(strict=True)
+          assert not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+          run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+          assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+          own=tmp/f'df-c64-render-{run}-{attempt}'
+          assert own.parent==tmp and not own.exists() and not own.is_symlink()
+          own.mkdir(mode=0o700)
+          for name in ('home','tmp'):
+              (own/name).mkdir(mode=0o700)
+          info=own.lstat()
+          assert own.resolve(strict=True)==own and stat.S_IMODE(info.st_mode)==0o700
+          assert stat.S_ISDIR(info.st_mode) and info.st_uid==os.geteuid()
+          with open(os.environ['GITHUB_ENV'],'a') as handle:
+              print('OWN='+str(own),file=handle)
+              for name,value in (('OWN_DEV',info.st_dev),('OWN_INO',info.st_ino),('OWN_UID',info.st_uid)):
+                  print(f'{name}={value}',file=handle)
+          print(f'C64_SOURCE stage={stage} original=1432 current=1434 originals_verified=1432 pins=18')
+          PY
+      - name: Run the original tracked file size check on this actual tree
+        id: size
+        if: "!cancelled() && steps.source.outcome == 'success'"
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          rc=0
+          bash scripts/check-file-size.sh >"$OWN/size.log" 2>&1 || rc=$?
+          printf 'C64_SIZE_RC %s\n' "$rc"
+          python3 -I -B - <<'PY'
+          import os,re
+          from pathlib import Path
+          lines=(Path(os.environ['OWN'])/'size.log').read_text(encoding='utf-8').splitlines()
+          headers=[(index,line) for index,line in enumerate(lines) if line.startswith(('== 源码行数:','== 文件大小:'))]
+          assert len(headers)==2
+          (first,source),(second,tracked)=headers
+          sources=re.fullmatch(r"== 源码行数:(\d+) 个手写源码文件\(上限 800 行\)",source)
+          files=re.fullmatch(r"== 文件大小:(\d+) 个已跟踪文件\(上限 1 MiB\)",tracked)
+          assert sources and files and first==0
+          print('C64_SIZE_COUNTS sources='+sources[1]+' tracked='+files[1]+' line_violations='+str(sum(bool(re.fullmatch(r"  [0-9]+ 行  .+",row)) for row in lines[first+1:second]))+' byte_violations='+str(sum(bool(re.fullmatch(r"  [0-9]+ 字节  .+",row)) for row in lines[second+1:])))
+          assert int(sources[1])==450 and int(files[1])==1434
+          assert len(lines)==4 and second==2 and lines[1]==lines[3]=='  通过'
+          PY
+          test "$rc" -eq 0
+      - name: Set up original locked Python series
+        id: python
+        if: "!cancelled() && steps.source.outcome == 'success'"
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install only the original hash-locked public Python wheels
+        id: deps
+        if: "!cancelled() && steps.python.outcome == 'success'"
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python -m venv "$OWN/venv"
+          "$OWN/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$OWN/venv/bin/python" -m pip check
+          "$OWN/venv/bin/python" -I -B - <<'PY'
+          import sys
+          from importlib.metadata import version
+          assert sys.version_info[:2]==(3,12)
+          assert version('pytest')=='9.2.0' and version('ruff')=='0.17.7' and version('mypy')=='2.5.0'
+          print('C64_RUNTIME python='+sys.version.split()[0]+' pytest='+version('pytest')+' ruff='+version('ruff')+' mypy='+version('mypy'))
+          PY
+      - name: Check original complete formatting lint and repository types
+        id: static
+        if: "!cancelled() && steps.deps.outcome == 'success'"
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          fmt=0;lint=0;typ=0
+          "$OWN/venv/bin/ruff" format --check --no-cache server scripts >"$OWN/format.log" 2>&1 || fmt=$?
+          "$OWN/venv/bin/ruff" check --no-cache server scripts >"$OWN/lint.log" 2>&1 || lint=$?
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy") >"$OWN/types.log" 2>&1 || typ=$?
+          printf 'C64_STATIC format=%s lint=%s mypy=%s\n' "$fmt" "$lint" "$typ"
+          "$OWN/venv/bin/python" - <<'PY'
+          import os,re
+          from pathlib import Path
+          own=Path(os.environ['OWN'])
+          allowed={'test_sql_query_render_truncation.py':'test','readers.py':'reader','result.py':'renderer'}
+          for gate,name in (('format','format.log'),('lint','lint.log'),('mypy','types.log')):
+              content=(own/name).read_text(encoding='utf-8',errors='replace').splitlines()
+              for filename,label in allowed.items():
+                  numbers=sorted({int(m) for row in content for m in re.findall(r'\b'+re.escape(filename)+r':([0-9]+)',row)})
+                  assert len(numbers)<=128
+                  if numbers:
+                      print('C64_STATIC_LINES',gate,label,','.join(map(str,numbers)))
+                  if any(re.fullmatch(r'(?:Would reformat|would reformat): .*'+re.escape(filename),row) for row in content):
+                      print('C64_FORMAT_NEEDED',gate,label)
+              if gate=='lint':
+                  codes=sorted({match.group(1) for row in content if (match:=re.match(r'^([A-Z]{1,8}[0-9]{2,4})\b',row))})
+                  if codes: print('C64_LINT_CODES',','.join(codes))
+              for row in content:
+                  formatted=re.fullmatch(r'([0-9]+) files? already formatted',row)
+                  if gate=='format' and formatted: print('C64_FORMAT_FILES',int(formatted.group(1)))
+                  if gate=='lint' and row=='All checks passed!': print('C64_LINT_PASSED 1')
+                  if re.fullmatch(r'Success: no issues found in [0-9]+ source files?',row):
+                      print(row)
+          PY
+          test "$fmt" -eq 0 && test "$lint" -eq 0 && test "$typ" -eq 0
+      - name: Run only the independent ordinary result rendering cases
+        id: cases
+        if: "!cancelled() && steps.deps.outcome == 'success'"
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          rc=0
+          env -i "PATH=$OWN/venv/bin:$PATH" "HOME=$OWN/home" "TMPDIR=$OWN/tmp" PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PIP_NO_INDEX=1 DF_TEST_GATE=1 LC_ALL=C.UTF-8 \
+            timeout 180s "$OWN/venv/bin/python" -m pytest -q -s --tb=line --show-capture=no \
+            -p no:cacheprovider --basetemp="$OWN/cases" --junitxml="$OWN/cases.xml" \
+            'tests/bridge/test_sql_query_render_truncation.py' >"$OWN/cases.log" 2>&1 || rc=$?
+          printf '%s\n' "$rc" >"$OWN/pytest.rc"
+          printf 'C64_TEST_RC %s\n' "$rc"
+          exit "$rc"
+      - name: Verify actual exact node identities and safe measured result sizes
+        id: evidence
+        if: always() && !cancelled() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python3 -I -B - <<'PY'
+          import json,os,re
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          own=Path(os.environ['OWN'])
+          expected=json.loads(r'''["test_projected_200_wide_rows_keep_actual_prefix_and_both_budgets","test_row_limited_gateway_result_reports_its_actual_100_bound","test_non_row_truncation_never_invents_a_total_or_row_bound[bytes]","test_non_row_truncation_never_invents_a_total_or_row_bound[unknown]","test_complete_result_has_exact_total_and_actual_first_line[empty]","test_complete_result_has_exact_total_and_actual_first_line[small]","test_complete_result_has_exact_total_and_actual_first_line[exactly_200]","test_locally_byte_cropped_complete_result_does_not_publish_a_total","test_column_limit_preserves_order_and_marks_only_real_omission[fifty]","test_column_limit_preserves_order_and_marks_only_real_omission[fifty_one]","test_headers_and_one_row_force_first_thirty_column_fallback","test_zero_display_rows_still_report_zero_and_preserve_the_original_body","test_non_sql_complete_table_keeps_the_original_public_shape"]''')
+          count=len(expected)
+          class_name='tests.bridge.test_sql_query_render_truncation'
+          assert count==13 and len(set(expected))==count
+          report=own/'cases.xml';log=own/'cases.log';rcfile=own/'pytest.rc'
+          if not report.is_file():
+              print('C64_JUNIT '+json.dumps({'selected':count,'seen':0,'passed':0,'failure':0,'error':0,'skipped':0,'not_run':count},sort_keys=True,separators=(',',':')))
+              raise AssertionError('Selected nodes lack terminal JUnit evidence')
+          root=ET.parse(report).getroot()
+          suites=list(root.iter('testsuite'));cases=list(root.iter('testcase'))
+          seen={}
+          for case in cases:
+              name=case.attrib.get('name')
+              typename=case.attrib.get('classname')
+              assert typename==class_name and name in expected and name not in seen, 'Unexpected JUnit node'
+              seen[name]=case
+          counts={'selected':count,'seen':len(seen),'passed':0,'failure':0,'error':0,'skipped':0,'not_run':count-len(seen)}
+          allowed={'test_sql_query_render_truncation.py':'test','readers.py':'reader','result.py':'renderer'}
+          for name in expected:
+              state='not_run'
+              if name in seen:
+                  case=seen[name]
+                  problems=[child for child in case if child.tag in ('failure','error','skipped')]
+                  assert len(problems)<=1
+                  state=problems[0].tag if problems else 'passed'
+                  counts[state]+=1
+                  for problem in problems:
+                      category={'AssertionError':'assertion','TypeError':'type','ValueError':'value','KeyError':'key','ImportError':'import','ModuleNotFoundError':'import','OSError':'os'}.get(problem.attrib.get('type',''),'other')
+                      print('C64_FAILURE_CATEGORY '+name+' '+category)
+                      for filename,label in allowed.items():
+                          numbers=sorted({int(n) for n in re.findall(r'\b'+re.escape(filename)+r':([0-9]+)',problem.text or '')})
+                          assert len(numbers)<=64
+                          if numbers: print('C64_FAILURE_LINES '+name+' '+label+' '+','.join(map(str,numbers)))
+              print('C64_NODE '+json.dumps({'name':name,'state':state},sort_keys=True,separators=(',',':')))
+          print('C64_JUNIT '+json.dumps(counts,sort_keys=True,separators=(',',':')))
+          assert log.is_file() and rcfile.is_file()
+          value=rcfile.read_text(encoding='ascii').strip()
+          assert re.fullmatch(r'[0-9]{1,3}',value)
+          rc=int(value)
+          print('C64_PYTEST_RC',rc)
+          output=log.read_text(encoding='utf-8',errors='replace').splitlines()
+          summaries=[match for row in output if (match:=re.fullmatch(r'DF-PYTEST-SUMMARY passed=([0-9]+) failed=([0-9]+) skipped=([0-9]+) errors=([0-9]+) xfailed=([0-9]+) xpassed=([0-9]+) gate=([01])',row))]
+          assert len(summaries)==1
+          gate_counts=[int(value) for value in summaries[0].groups()]
+          assert all(0<=number<=count for number in gate_counts)
+          summary=dict(zip(('passed','failed','skipped','errors','xfailed','xpassed','gate'),gate_counts,strict=True))
+          print('C64_GATE_COUNTS '+json.dumps(summary,sort_keys=True,separators=(',',':')))
+          observations=[]
+          for row in output:
+              marker=re.fullmatch(r'[.FE]*\s*C64_SQL_RENDER (\{[^\r\n]+\})',row)
+              if marker:
+                  measured=json.loads(marker.group(1))
+                  assert type(measured) is dict and set(measured)=={'case','source_rows','returned_rows','display_rows','display_columns','projected_bytes','payload_bytes','has_total','upstream_truncated'}
+                  assert measured['case']=='wide_projection'
+                  assert all(type(number) is int and 0<=number<=1048576 for key,number in measured.items() if key!='case')
+                  observations.append(measured)
+          assert len(observations)<=1
+          if not observations:
+              print('C64_RENDER_MATCH observed_reports=0 complete=0 matches=0')
+              match=False
+          else:
+              measured=observations[0]
+              print('C64_MEASURED '+json.dumps(measured,sort_keys=True,separators=(',',':')))
+              match=(measured['source_rows']==5000 and measured['returned_rows']==200
+                     and 0<measured['display_rows']<200 and measured['display_columns']==8
+                     and 0<measured['projected_bytes']<=30000
+                     and 0<measured['payload_bytes']<=32768
+                     and measured['has_total']==0 and measured['upstream_truncated']==1)
+              print('C64_RENDER_MATCH '+json.dumps({'observed_reports':1,'complete':1,'matches':int(match)},sort_keys=True,separators=(',',':')))
+          assert len(suites)==1 and suites[0].attrib.get('name')=='pytest'
+          assert set(seen)==set(expected) and int(suites[0].attrib['tests'])==count
+          assert int(suites[0].attrib['failures'])==counts['failure']
+          assert int(suites[0].attrib['errors'])==counts['error']
+          assert int(suites[0].attrib['skipped'])==counts['skipped']
+          assert counts['passed']==count and all(counts[key]==0 for key in ('failure','error','skipped','not_run'))
+          assert gate_counts==[count,0,0,0,0,0,1] and rc==0 and match
+          print('C64_SCOPE ordinary_returned_result_producer_not_native_query_or_consumer')
+          PY
+      - name: Verify original sources and remove only current private outputs
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python3 - <<'PY'
+          import json,os,re,shutil,stat,subprocess
+          from pathlib import Path
+          ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+          tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          assert ws==Path.cwd().resolve(strict=True)
+          assert not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+          run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+          assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+          own=tmp/f'df-c64-render-{run}-{attempt}'
+          assert os.environ['OWN']==str(own) and own.parent==tmp
+          assert own.is_dir() and not own.is_symlink() and own.resolve(strict=True)==own
+          assert own.stat().st_uid==os.geteuid() and stat.S_IMODE(own.stat().st_mode)==0o700
+          assert (own.stat().st_dev,own.stat().st_ino,own.stat().st_uid)==(int(os.environ["OWN_DEV"]),int(os.environ["OWN_INO"]),int(os.environ["OWN_UID"]))
+          assert shutil.rmtree.avoids_symlink_attacks
+          shutil.rmtree(own)
+          removed=not own.exists() and not own.is_symlink()
+          def git(*args):
+              return subprocess.check_output(['git','--no-optional-locks',*args])
+          clean=(git('rev-parse','HEAD').decode().strip()==os.environ['GITHUB_SHA'] and not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching'))
+          print('C64_CLEAN',json.dumps({'owned_removed':int(removed),'source_clean':int(bool(clean))},sort_keys=True,separators=(',',':')))
+          assert removed and clean
+          PY
