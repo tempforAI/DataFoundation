@@ -1,0 +1,387 @@
+name: Verify normal CSV date forms and original text preservation
+'on':
+  push:
+    branches: ['codex/public-csv-date-forms-c67-cef6f93']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONNOUSERSITE: '1'
+    steps:
+      - name: Check out this exact public candidate without persistent credentials
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Select the repository Python series
+        id: python
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Freeze the complete C66 tree and the two exact authorized phases
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = 'tempforAI/DataFoundation'
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = 'refs/heads/codex/public-csv-date-forms-c67-cef6f93'
+          python -I -B - <<'PY'
+          import json,os,re,stat,subprocess,sys
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(['git','--no-optional-locks',*args],stderr=subprocess.DEVNULL)
+          def parents(commit):
+              return git('show','-s','--format=%P',commit).decode('ascii').strip().split()
+          def tree(commit):
+              found={}
+              for record in git('ls-tree','-rz',commit).split(b'\0'):
+                  if not record:
+                      continue
+                  meta,name=record.split(b'\t',1)
+                  mode,kind,sha=meta.decode('ascii').split()
+                  path=name.decode('utf-8')
+                  assert path not in found and '\n' not in path and '\r' not in path
+                  assert mode in ('100644','100755') and kind=='blob'
+                  found[path]=(mode,kind,sha)
+              return found
+          try:
+              assert sys.version_info[:2]==(3,12)
+              base='cef6f934abc1340a28dfcab7498a948a8fce05c5'
+              base_tree='504b6defb6438c3c6d6b0da5a510a9d28a46cdd9'
+              flow='.github/workflows/public-csv-date-forms-c67.yml'
+              test='server/tests/connect/test_csv_date_format_preservation.py'
+              test_sha='594142e8f74364df8f2fc1fdbf97513bb79d9c62'
+              product='server/datafoundation/connect/files/preflight.py'
+              old_sha='5c84fc57c3ffbc6358146aec552c58f69f692c3d'
+              new_sha='1b575e0c12389de628a4e8841a26792fe23dca4f'
+              pins=json.loads(r'''{"docs/06-连接器规范.md":["100644","8e5278349447c4848cd607207dcdf5b869f0c8c8"],"server/datafoundation/connect/files/preflight.py":["100644","5c84fc57c3ffbc6358146aec552c58f69f692c3d"],"server/datafoundation/connect/files/service.py":["100644","4b7542df1b662979b6777233f674f31561fb3323"],"server/datafoundation/connect/files/snapshot.py":["100644","7a5edf9048514090ea7b5bd06cb5d564b554a188"],"server/datafoundation/connect/files/task.py":["100644","76088b0841b51c6a19a89007420d3f1978b6a54a"],"server/datafoundation/engine/factory.py":["100644","c594a5fc434d0bc973d761f6dd65d560c3d09801"],"server/datafoundation/engine/worker.py":["100644","989bcaf5b94acc10bf45916575613fcd890ab14f"],"server/pyproject.toml":["100644","4dc522adcba641a2ecc3ae7f7867258094affb7e"],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255"],"server/requirements.lock":["100644","8715f1d6a98e44898f924381a493d9bb86cc045a"],"server/tests/conftest.py":["100644","3491daf33bcb7a95e40188d18619396c44b94d63"],"server/tests/connect/test_file_preflight.py":["100644","6a013e6231cc8d7df441c507872f83b59e10b3d3"]}''')
+              head=os.environ['GITHUB_SHA']
+              assert re.fullmatch(r'[0-9a-f]{40}',head)
+              assert git('rev-parse','HEAD').decode('ascii').strip()==head
+              assert git('rev-parse',base+'^{tree}').decode('ascii').strip()==base_tree
+              ancestry=parents(head)
+              assert len(ancestry)==1
+              direct=ancestry[0]
+              baseline=head if direct==base else direct
+              assert parents(baseline)==[base]
+              original=tree(base);first=tree(baseline);current=tree(head)
+              assert len(original)==1436 and len(first)==len(current)==1438
+              assert flow not in original and test not in original
+              assert set(first)-set(original)=={flow,test} and set(first)==set(current)
+              assert all(first[path]==entry for path,entry in original.items())
+              assert first[flow][:2]==('100644','blob')
+              assert first[test]==('100644','blob',test_sha)
+              assert original[product]==('100644','blob',old_sha)
+              assert len(pins)==12
+              assert all(original[path]==(mode,'blob',sha) for path,(mode,sha) in pins.items())
+              if direct==base:
+                  assert head==baseline and current==first
+                  stage='baseline'
+              else:
+                  assert direct==baseline and head!=baseline
+                  assert {path for path in first if first[path]!=current[path]}=={product}
+                  assert current[product]==('100644','blob',new_sha)
+                  stage='product'
+              assert current[flow]==first[flow] and current[test]==first[test]
+              for path in {*pins,flow,test,product}:
+                  assert git('hash-object','--no-filters','--',path).decode('ascii').strip()==current[path][2]
+              assert not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching')
+              for path in (Path('.env'),Path('deploy/.env')):
+                  assert not path.exists() and not path.is_symlink()
+              ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+              tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+              assert ws==Path.cwd().resolve(strict=True)
+              assert not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+              run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+              assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+              own=tmp/f'df-c67-date-forms-{run}-{attempt}'
+              assert own.parent==tmp and not own.exists() and not own.is_symlink()
+              own.mkdir(mode=0o700)
+              info=own.lstat()
+              assert stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode)==0o700 and info.st_uid==os.geteuid()
+              with open(os.environ['GITHUB_ENV'],'a',encoding='utf-8') as handle:
+                  print('OWN='+str(own),file=handle)
+                  print('C67_STAGE='+stage,file=handle)
+                  for key,value in (('OWN_DEV',info.st_dev),('OWN_INO',info.st_ino),('OWN_UID',info.st_uid)):
+                      print(f'{key}={value}',file=handle)
+              for name in ('home','tmp','cache'):
+                  (own/name).mkdir(mode=0o700)
+              print('C67_SOURCE '+json.dumps({'stage':stage,'original':1436,'current':1438,'added_files':2,'modified_product_files':int(stage=='product'),'pinned_original_inputs':len(pins)},sort_keys=True,separators=(',',':')))
+          except Exception:
+              print('C67_SOURCE_INVALID 1')
+              raise SystemExit(1)
+          PY
+      - name: Install only the original public hash-locked wheels into the owned directory
+        id: deps
+        if: "!cancelled() && steps.source.outcome == 'success'"
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          rc=0
+          {
+            python -I -B -m venv "$OWN/venv" &&
+            HOME="$OWN/home" TMPDIR="$OWN/tmp" XDG_CACHE_HOME="$OWN/cache" \
+              timeout 300s "$OWN/venv/bin/python" -I -B -m pip --isolated install \
+              --disable-pip-version-check --no-cache-dir --require-hashes --only-binary=:all: \
+              --index-url https://pypi.org/simple -r server/requirements-dev.lock &&
+            "$OWN/venv/bin/python" -I -B -m pip --isolated check &&
+            "$OWN/venv/bin/python" -I -B -c 'import sys,duckdb;assert sys.version_info[:2]==(3,12) and duckdb.__version__=="2.0.1"'
+          } >"$OWN/deps.log" 2>&1 || rc=$?
+          printf '%s\n' "$rc" >"$OWN/deps.rc"
+          printf 'C67_DEPS_RC %s\n' "$rc"
+          exit "$rc"
+      - name: Run the complete original Python format lint and typing gates
+        id: static
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          export HOME="$OWN/home" TMPDIR="$OWN/tmp" XDG_CACHE_HOME="$OWN/cache"
+          fmt=0;lint=0;typ=0
+          timeout 180s "$OWN/venv/bin/ruff" format --check --no-cache server scripts >"$OWN/format.log" 2>&1 || fmt=$?
+          timeout 180s "$OWN/venv/bin/ruff" check --no-cache server scripts >"$OWN/lint.log" 2>&1 || lint=$?
+          (cd server && timeout 240s "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy") >"$OWN/mypy.log" 2>&1 || typ=$?
+          printf '%s %s %s\n' "$fmt" "$lint" "$typ" >"$OWN/static.rc"
+          printf 'C67_STATIC format=%s lint=%s mypy=%s\n' "$fmt" "$lint" "$typ"
+          test "$fmt" -eq 0 && test "$lint" -eq 0 && test "$typ" -eq 0
+      - name: Run only the twelve new normal CSV nodes and the one unchanged inference node
+        id: tests
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          rc=0
+          env -i "PATH=$OWN/venv/bin:/usr/bin:/bin" "HOME=$OWN/home" "TMPDIR=$OWN/tmp" \
+            "XDG_CACHE_HOME=$OWN/cache" LC_ALL=C.UTF-8 \
+            PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PIP_NO_INDEX=1 DF_TEST_GATE=1 \
+            timeout 300s "$OWN/venv/bin/python" -B -m pytest -q --color=no --capture=sys \
+            --tb=short --show-capture=all -p no:cacheprovider \
+            -o junit_logging=out-err -o junit_log_passing_tests=true \
+            --basetemp="$OWN/cases" --junitxml="$OWN/cases.xml" \
+            'tests/connect/test_csv_date_format_preservation.py::test_csv_supported_date_and_timestamp_forms_remain_typed' \
+            'tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[hyphen-slash]' \
+            'tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[slash-hyphen]' \
+            'tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[hyphen-chinese-month]' \
+            'tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[slash-chinese-month]' \
+            'tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[chinese-year-hyphen]' \
+            'tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[chinese-year-slash]' \
+            'tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[hyphen-day-suffix]' \
+            'tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[slash-day-suffix]' \
+            'tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[chinese-missing-day-suffix]' \
+            'tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[invalid-calendar-day]' \
+            'tests/connect/test_csv_date_format_preservation.py::test_csv_final_mixed_separator_after_256_rows_preserves_entire_columns' \
+            'tests/connect/test_file_preflight.py::test_full_stream_inference' >"$OWN/cases.log" 2>&1 || rc=$?
+          printf '%s\n' "$rc" >"$OWN/cases.rc"
+          printf 'C67_TEST_RC %s\n' "$rc"
+          exit "$rc"
+      - name: Report independent exact JUnit identities return code Gate summary and real per-node markers
+        id: evidence
+        if: always() && !cancelled() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python -I -B - <<'PY'
+          import json,os,re,stat
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          def emit(label,value):
+              print('C67_'+label+' '+json.dumps(value,sort_keys=True,separators=(',',':')))
+          def regular(path,limit):
+              if path.is_symlink() or not path.is_file():
+                  return False
+              item=path.lstat()
+              return stat.S_ISREG(item.st_mode) and item.st_uid==os.geteuid() and item.st_size<=limit
+          def expected_marker(case):
+              return {'case':case,'rows':8 if case==1 else 257 if case==12 else 3,'columns':4,'temporal_varchar_columns':0 if case==1 else 2,'preserved_string_cells':8 if case==1 else 771 if case==12 else 9,'parquet_files':1}
+          try:
+              own=Path(os.environ['OWN'])
+              stage=os.environ['C67_STAGE']
+              assert stage in ('baseline','product')
+              new=json.loads(r'''["tests/connect/test_csv_date_format_preservation.py::test_csv_supported_date_and_timestamp_forms_remain_typed","tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[hyphen-slash]","tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[slash-hyphen]","tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[hyphen-chinese-month]","tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[slash-chinese-month]","tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[chinese-year-hyphen]","tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[chinese-year-slash]","tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[hyphen-day-suffix]","tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[slash-day-suffix]","tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[chinese-missing-day-suffix]","tests/connect/test_csv_date_format_preservation.py::test_csv_non_date_cell_keeps_all_date_and_timestamp_text[invalid-calendar-day]","tests/connect/test_csv_date_format_preservation.py::test_csv_final_mixed_separator_after_256_rows_preserves_entire_columns"]''')
+              original='tests/connect/test_file_preflight.py::test_full_stream_inference'
+              nodes=[*new,original]
+              assert len(new)==12 and len(nodes)==len(set(nodes))==13
+              expected={}
+              for index,node in enumerate(nodes):
+                  module,name=node.split('::')
+                  key=(module.removesuffix('.py').replace('/','.'),name)
+                  expected[key]={'node':node,'group':'new' if index<12 else 'original','case':index+1 if index<12 else 0}
+              status={key:'not_run' for key in expected}
+              marker_records={case:[] for case in range(1,13)}
+              seen=set()
+              structural_errors=0;unexpected_cases=0;duplicates=0;unexpected_markers=0
+              xml_available=0;xml_valid=0
+              suite_totals={name:0 for name in ('tests','failures','errors','skipped')}
+              xml_path=own/'cases.xml'
+              if regular(xml_path,8*1024*1024):
+                  xml_available=1
+                  try:
+                      root=ET.fromstring(xml_path.read_bytes())
+                      suites=list(root.iter('testsuite'))
+                      assert suites
+                      for suite in suites:
+                          for name in suite_totals:
+                              number=suite.attrib.get(name,'')
+                              assert re.fullmatch(r'[0-9]{1,3}',number) and 0<=int(number)<=100
+                              suite_totals[name]+=int(number)
+                      for item in root.iter('testcase'):
+                          key=(item.attrib.get('classname'),item.attrib.get('name'))
+                          if key not in expected:
+                              unexpected_cases+=1
+                              continue
+                          if key in seen:
+                              duplicates+=1
+                              status[key]='invalid'
+                              continue
+                          seen.add(key)
+                          tags=[child.tag for child in item if child.tag in {'failure','error','skipped'}]
+                          status[key]='error' if 'error' in tags else 'failed' if 'failure' in tags else 'skipped' if 'skipped' in tags else 'passed'
+                          # Only allowlisted source basenames and decimal line numbers leave the private XML.
+                          for issue in (child for child in item if child.tag in {'failure','error'}):
+                              spots=sorted(set(re.findall(r'(?<![A-Za-z0-9_])(test_csv_date_format_preservation\.py:[0-9]+|test_file_preflight\.py:[0-9]+|preflight\.py:[0-9]+|snapshot\.py:[0-9]+|task\.py:[0-9]+)',issue.text or '')))
+                              emit('LOC',{'node':expected[key]['node'],'kind':issue.tag,'locations':spots})
+                          for output in item.findall('system-out'):
+                              for line in (output.text or '').splitlines():
+                                  if not line.startswith('C67_DATE_FORMS '):
+                                      continue
+                                  number=expected[key]['case']
+                                  if not number:
+                                      unexpected_markers+=1
+                                      continue
+                                  marker_records[number].append(line.removeprefix('C67_DATE_FORMS '))
+                      xml_valid=1
+                  except Exception:
+                      structural_errors+=1
+              groups={group:{'expected':12 if group=='new' else 1,'passed':0,'failed':0,'error':0,'skipped':0,'invalid':0,'not_run':0} for group in ('new','original')}
+              for key,entry in expected.items():
+                  result=status[key]
+                  groups[entry['group']][result]+=1
+                  emit('CASE',{'group':entry['group'],'node':entry['node'],'status':result})
+              emit('JUNIT',{'available':xml_available,'valid':xml_valid,'seen_known':len(seen),'unexpected_cases':unexpected_cases,'duplicate_cases':duplicates,'structural_errors':structural_errors,'declared_totals':suite_totals,'groups':groups})
+              marker_valid=0;marker_matches=0;marker_errors=0
+              keys={'case','rows','columns','temporal_varchar_columns','preserved_string_cells','parquet_files'}
+              for number in range(1,13):
+                  records=marker_records[number]
+                  report={'case':number,'available':int(bool(records)),'records':len(records),'valid':0,'matches_expected':0}
+                  if len(records)==1:
+                      try:
+                          values=json.loads(records[0])
+                          assert type(values) is dict and set(values)==keys
+                          assert all(type(value) is int for value in values.values())
+                          assert values['case']==number and 1<=values['rows']<=257 and values['columns']==4
+                          assert 0<=values['temporal_varchar_columns']<=2
+                          assert 0<=values['preserved_string_cells']<=771 and values['parquet_files'] in (0,1)
+                          report['valid']=1
+                          report['matches_expected']=int(values==expected_marker(number))
+                          report['observed']=values
+                          marker_valid+=1
+                          marker_matches+=report['matches_expected']
+                      except Exception:
+                          marker_errors+=1
+                  elif records:
+                      marker_errors+=1
+                  emit('MARKER',report)
+              emit('MARKER_COUNTS',{'expected':12,'observed_records':sum(len(items) for items in marker_records.values()),'valid':marker_valid,'matches_expected':marker_matches,'invalid':marker_errors,'unexpected':unexpected_markers})
+              summary=None;summary_records=0;log_available=0
+              log_path=own/'cases.log'
+              if regular(log_path,8*1024*1024):
+                  log_available=1
+                  pattern=r'^DF-PYTEST-SUMMARY passed=([0-9]+) failed=([0-9]+) skipped=([0-9]+) errors=([0-9]+) xfailed=([0-9]+) xpassed=([0-9]+) gate=([01])$'
+                  matches=re.findall(pattern,log_path.read_text(encoding='utf-8',errors='replace'),re.M)
+                  summary_records=len(matches)
+                  if summary_records==1:
+                      numbers=tuple(int(value) for value in matches[0])
+                      if all(0<=value<=100 for value in numbers):
+                          summary=dict(zip(('passed','failed','skipped','errors','xfailed','xpassed','gate'),numbers,strict=True))
+              summary_report={'log_available':log_available,'records':summary_records,'valid':int(summary is not None)}
+              if summary is not None:
+                  summary_report['observed']=summary
+              emit('GATE',summary_report)
+              rc_text=(own/'cases.rc').read_text(encoding='ascii').strip() if regular(own/'cases.rc',16) else ''
+              valid_rc=bool(re.fullmatch(r'[0-9]{1,3}',rc_text)) and int(rc_text)<=255
+              rc=int(rc_text) if valid_rc else 255
+              emit('RC',{'present':int(valid_rc),'actual':rc})
+              # Fixtures remove their own CSV/Parquet roots even after real assertion failures.
+              remaining={'fixture_roots':0,'uploads':0,'parquets':0}
+              cases=own/'cases'
+              if cases.exists():
+                  assert cases.is_dir() and not cases.is_symlink()
+                  for folder,dirs,files in os.walk(cases,followlinks=False):
+                      path=Path(folder)
+                      remaining['fixture_roots']+=sum(name=='c67_date_forms' for name in dirs)
+                      dirs[:]=[name for name in dirs if not (path/name).is_symlink()]
+                      remaining['uploads']+=sum(name.endswith('.upload') for name in files)
+                      remaining['parquets']+=sum(name.endswith('.parquet') for name in files)
+              emit('OWNED_REMAINDER',remaining)
+              passed=(
+                  xml_available==xml_valid==1 and not structural_errors and not unexpected_cases and not duplicates
+                  and seen==set(expected) and all(value=='passed' for value in status.values())
+                  and suite_totals=={'tests':13,'failures':0,'errors':0,'skipped':0}
+                  and marker_valid==marker_matches==12 and not marker_errors and not unexpected_markers
+                  and sum(len(items) for items in marker_records.values())==12
+                  and summary=={'passed':13,'failed':0,'skipped':0,'errors':0,'xfailed':0,'xpassed':0,'gate':1}
+                  and valid_rc and rc==0 and not any(remaining.values())
+              )
+              emit('EVIDENCE',{'stage':stage,'selected_new':12,'selected_original':1,'all_selected_passed':int(passed)})
+              print('C67_SCOPE synthetic_normal_CSV_real_preview_and_first_Parquet_only_no_PG_service_HTTP_ACL_or_XLSX_acceptance')
+              raise SystemExit(0 if passed else 1)
+          except SystemExit:
+              raise
+          except Exception:
+              print('C67_EVIDENCE_INVALID 1')
+              raise SystemExit(1)
+          PY
+      - name: Always remove only this run's owned output and confirm the source remained unchanged
+        if: always() && steps.python.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python -I -B - <<'PY'
+          import json,os,re,shutil,stat,subprocess
+          from pathlib import Path
+          try:
+              ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+              tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+              assert ws==Path.cwd().resolve(strict=True)
+              assert not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+              run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+              assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+              own=tmp/f'df-c67-date-forms-{run}-{attempt}'
+              present=own.exists() or own.is_symlink()
+              if present:
+                  assert os.environ.get('OWN')==str(own) and own.parent==tmp
+                  info=own.lstat()
+                  assert stat.S_ISDIR(info.st_mode) and not own.is_symlink() and own.resolve(strict=True)==own
+                  assert info.st_uid==os.geteuid() and stat.S_IMODE(info.st_mode)==0o700
+                  identity=tuple(int(os.environ[key]) for key in ('OWN_DEV','OWN_INO','OWN_UID'))
+                  assert (info.st_dev,info.st_ino,info.st_uid)==identity
+                  assert shutil.rmtree.avoids_symlink_attacks
+                  shutil.rmtree(own)
+              removed=not own.exists() and not own.is_symlink()
+              def git(*args):
+                  return subprocess.check_output(['git','--no-optional-locks',*args],stderr=subprocess.DEVNULL)
+              clean=(git('rev-parse','HEAD').decode('ascii').strip()==os.environ['GITHUB_SHA'] and not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching'))
+              print('C67_CLEAN '+json.dumps({'owned_present':int(present),'owned_removed':int(removed),'source_clean':int(bool(clean))},sort_keys=True,separators=(',',':')))
+              assert removed and clean
+          except Exception:
+              print('C67_CLEAN_INVALID 1')
+              raise SystemExit(1)
+          PY
