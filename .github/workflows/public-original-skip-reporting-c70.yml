@@ -1,0 +1,409 @@
+name: Verify original skip reporting without weakening gate failure
+'on':
+  push:
+    branches: ['codex/public-original-skip-reporting-c70-7485cad']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONNOUSERSITE: '1'
+    steps:
+      - name: Check out the exact public candidate without persistent credentials
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Select the repository Python series
+        id: python
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Freeze the complete real parent and the two exact authorized phases
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = 'tempforAI/DataFoundation'
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = 'refs/heads/codex/public-original-skip-reporting-c70-7485cad'
+          python -I -B - <<'PY'
+          import json,os,re,stat,subprocess,sys
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(['git','--no-optional-locks',*args],stderr=subprocess.DEVNULL)
+          def parents(commit):
+              return git('show','-s','--format=%P',commit).decode('ascii').strip().split()
+          def tree(commit):
+              found={}
+              for record in git('ls-tree','-rz',commit).split(b'\0'):
+                  if not record:
+                      continue
+                  meta,name=record.split(b'\t',1)
+                  mode,kind,sha=meta.decode('ascii').split()
+                  path=name.decode('utf-8')
+                  assert path not in found and '\n' not in path and '\r' not in path
+                  assert mode in ('100644','100755') and kind=='blob'
+                  found[path]=(mode,kind,sha)
+              return found
+          try:
+              assert sys.version_info[:2]==(3,12)
+              base='7485cad4c686e300118a65998898efc2740521a5'
+              base_tree='f27520c508f5d722ea0c43e46ca490f265215b94'
+              original_count=1441
+              assert re.fullmatch(r'[0-9a-f]{40}',base) and re.fullmatch(r'[0-9a-f]{40}',base_tree)
+              assert type(original_count) is int and original_count>=1436
+              flow='.github/workflows/public-original-skip-reporting-c70.yml'
+              test='server/tests/gate/test_original_skip_reporting.py'
+              test_sha='a852a976fc5a425ea790a0976f6665fe173a9e43'
+              products={
+                  'server/tests/conftest.py':('100644','3491daf33bcb7a95e40188d18619396c44b94d63','460807479ff274d3abc43c5766fceb2ea4080741'),
+                  'scripts/gate.sh':('100755','b2f09849803eb16acb982d3746218615a845c1eb','628b4445c5793bd12d6b3eb311b21242c3571934'),
+              }
+              pins=json.loads(r'''{"docs/17-测试与验收策略.md":["100644","edf051b61a929da9f58db08f58f63bcc0e827528"],"server/pyproject.toml":["100644","4dc522adcba641a2ecc3ae7f7867258094affb7e"],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255"],"server/requirements.lock":["100644","8715f1d6a98e44898f924381a493d9bb86cc045a"],"server/tests/conftest.py":["100644","3491daf33bcb7a95e40188d18619396c44b94d63"],"server/tests/__init__.py":["100644","67e56105b91ec32bc68c2b9ebcefa93d0f338f23"],"server/tests/support/__init__.py":["100644","1b7d2466091c34571e18f1708173ce8bb7e711bc"],"server/tests/support/clock.py":["100644","66be76f19755831111f383e36e531b4b8682c3a2"],"scripts/gate.sh":["100755","b2f09849803eb16acb982d3746218615a845c1eb"]}''')
+              assert len(pins)==9
+              head=os.environ['GITHUB_SHA']
+              assert re.fullmatch(r'[0-9a-f]{40}',head)
+              assert git('rev-parse','HEAD').decode('ascii').strip()==head
+              assert git('rev-parse',base+'^{tree}').decode('ascii').strip()==base_tree
+              ancestry=parents(head)
+              assert len(ancestry)==1
+              direct=ancestry[0]
+              baseline=head if direct==base else direct
+              assert parents(baseline)==[base]
+              original=tree(base);first=tree(baseline);current=tree(head)
+              assert len(original)==original_count and len(first)==len(current)==original_count+2
+              assert flow not in original and test not in original
+              assert set(first)-set(original)=={flow,test} and set(first)==set(current)
+              assert all(first[path]==entry for path,entry in original.items())
+              assert first[flow][:2]==('100644','blob')
+              assert first[test]==('100644','blob',test_sha)
+              assert all(original[path]==(mode,'blob',old) for path,(mode,old,new) in products.items())
+              assert all(original[path]==(mode,'blob',sha) for path,(mode,sha) in pins.items())
+              if direct==base:
+                  assert head==baseline and current==first
+                  stage='baseline'
+              else:
+                  assert direct==baseline and head!=baseline
+                  assert {path for path in first if first[path]!=current[path]}==set(products)
+                  assert all(current[path]==(mode,'blob',new) for path,(mode,old,new) in products.items())
+                  stage='product'
+              assert current[flow]==first[flow] and current[test]==first[test]
+              for path in {*pins,flow,test,*products}:
+                  assert git('hash-object','--no-filters','--',path).decode('ascii').strip()==current[path][2]
+              assert not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching')
+              for path in (Path('.env'),Path('deploy/.env')):
+                  assert not path.exists() and not path.is_symlink()
+              ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+              tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+              assert ws==Path.cwd().resolve(strict=True)
+              assert not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+              run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+              assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+              own=tmp/f'df-c70-original-skips-{run}-{attempt}'
+              assert own.parent==tmp and not own.exists() and not own.is_symlink()
+              own.mkdir(mode=0o700)
+              info=own.lstat()
+              assert stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode)==0o700 and info.st_uid==os.geteuid()
+              with open(os.environ['GITHUB_ENV'],'a',encoding='utf-8') as handle:
+                  print('OWN='+str(own),file=handle)
+                  print('C70_STAGE='+stage,file=handle)
+                  for key,value in (('OWN_DEV',info.st_dev),('OWN_INO',info.st_ino),('OWN_UID',info.st_uid)):
+                      print(f'{key}={value}',file=handle)
+              for name in ('home','tmp','cache'):
+                  (own/name).mkdir(mode=0o700)
+              print('C70_SOURCE '+json.dumps({'stage':stage,'original':original_count,'current':original_count+2,'added_files':2,'modified_product_files':2*int(stage=='product'),'pinned_original_inputs':len(pins)},sort_keys=True,separators=(',',':')))
+          except Exception:
+              print('C70_SOURCE_INVALID 1')
+              raise SystemExit(1)
+          PY
+      - name: Install only the original public hash-locked wheels into the owned directory
+        id: deps
+        if: "!cancelled() && steps.source.outcome == 'success'"
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          rc=0
+          {
+            python -I -B -m venv "$OWN/venv" &&
+            HOME="$OWN/home" TMPDIR="$OWN/tmp" XDG_CACHE_HOME="$OWN/cache" \
+              timeout 300s "$OWN/venv/bin/python" -I -B -m pip --isolated install \
+              --disable-pip-version-check --no-cache-dir --require-hashes --only-binary=:all: \
+              --index-url https://pypi.org/simple -r server/requirements-dev.lock &&
+            "$OWN/venv/bin/python" -I -B -m pip --isolated check &&
+            "$OWN/venv/bin/python" -I -B -c 'import sys,duckdb;assert sys.version_info[:2]==(3,12) and duckdb.__version__=="2.0.1"'
+          } >"$OWN/deps.log" 2>&1 || rc=$?
+          printf '%s\n' "$rc" >"$OWN/deps.rc"
+          printf 'C70_DEPS_RC %s\n' "$rc"
+          exit "$rc"
+      - name: Run complete original Python format lint and typing gates
+        id: static
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          export HOME="$OWN/home" TMPDIR="$OWN/tmp" XDG_CACHE_HOME="$OWN/cache"
+          fmt=0;lint=0;typ=0
+          timeout 180s "$OWN/venv/bin/ruff" format --check --no-cache server scripts >"$OWN/format.log" 2>&1 || fmt=$?
+          timeout 180s "$OWN/venv/bin/ruff" check --no-cache server scripts >"$OWN/lint.log" 2>&1 || lint=$?
+          (cd server && timeout 240s "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy") >"$OWN/mypy.log" 2>&1 || typ=$?
+          printf '%s %s %s\n' "$fmt" "$lint" "$typ" >"$OWN/static.rc"
+          printf 'C70_STATIC format=%s lint=%s mypy=%s\n' "$fmt" "$lint" "$typ"
+          test "$fmt" -eq 0 && test "$lint" -eq 0 && test "$typ" -eq 0
+      - name: Parse the original gate shell without running the full gate
+        id: syntax
+        if: always() && !cancelled() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          rc=0
+          bash -n scripts/gate.sh >"$OWN/syntax.log" 2>&1 || rc=$?
+          printf '%s\n' "$rc" >"$OWN/syntax.rc"
+          printf 'C70_SHELL_SYNTAX_RC %s\n' "$rc"
+          exit "$rc"
+      - name: Run only ten ordinary reporting nodes and their fourteen tiny pytest children
+        id: tests
+        if: always() && !cancelled() && steps.deps.outcome == 'success' && steps.static.outcome == 'success' && steps.syntax.outcome == 'success'
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          rc=0
+          env -i "PATH=$OWN/venv/bin:/usr/bin:/bin" "HOME=$OWN/home" "TMPDIR=$OWN/tmp" \
+            "XDG_CACHE_HOME=$OWN/cache" LC_ALL=C.UTF-8 \
+            PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PIP_NO_INDEX=1 DF_TEST_GATE=1 \
+            timeout 300s "$OWN/venv/bin/python" -B -m pytest -q --color=no --capture=sys \
+            --tb=short --show-capture=all -p no:cacheprovider \
+            -o junit_logging=out-err -o junit_log_passing_tests=true \
+            --basetemp="$OWN/cases" --junitxml="$OWN/cases.xml" \
+            'tests/gate/test_original_skip_reporting.py::test_original_skip_is_reported_after_strict_conversion[runtime]' \
+            'tests/gate/test_original_skip_reporting.py::test_original_skip_is_reported_after_strict_conversion[setup]' \
+            'tests/gate/test_original_skip_reporting.py::test_original_skip_is_reported_after_strict_conversion[module-collector]' \
+            'tests/gate/test_original_skip_reporting.py::test_two_original_skips_fail_one_step_and_are_counted_once_each' \
+            'tests/gate/test_original_skip_reporting.py::test_controls_do_not_inflate_original_skip_counts[plain-pass]' \
+            'tests/gate/test_original_skip_reporting.py::test_controls_do_not_inflate_original_skip_counts[plain-failure]' \
+            'tests/gate/test_original_skip_reporting.py::test_controls_do_not_inflate_original_skip_counts[non-gate-skip]' \
+            'tests/gate/test_original_skip_reporting.py::test_layer_sums_real_sessions_without_carrying_session_state' \
+            'tests/gate/test_original_skip_reporting.py::test_legacy_summary_keeps_its_real_final_skip_count' \
+            'tests/gate/test_original_skip_reporting.py::test_one_step_sums_two_real_pytest_sessions_without_double_failure' >"$OWN/cases.log" 2>&1 || rc=$?
+          printf '%s\n' "$rc" >"$OWN/cases.rc"
+          printf 'C70_TEST_RC %s\n' "$rc"
+          exit "$rc"
+      - name: Verify exact JUnit actual return codes and actual self-owned reporting records
+        id: evidence
+        if: always() && !cancelled() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python -I -B - <<'PY'
+          import json,os,re,stat
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          def emit(label,value):
+              print('C70_'+label+' '+json.dumps(value,sort_keys=True,separators=(',',':')))
+          def regular(path,limit):
+              if path.is_symlink() or not path.is_file():
+                  return False
+              item=path.lstat()
+              return stat.S_ISREG(item.st_mode) and item.st_uid==os.geteuid() and item.st_size<=limit
+          def number(path):
+              if not regular(path,16):
+                  return None
+              text=path.read_text(encoding='ascii').strip()
+              return int(text) if re.fullmatch(r'[0-9]{1,3}',text) and int(text)<=255 else None
+          try:
+              own=Path(os.environ['OWN'])
+              stage=os.environ['C70_STAGE']
+              assert stage in ('baseline','product')
+              names=json.loads(r'''["test_original_skip_is_reported_after_strict_conversion[runtime]","test_original_skip_is_reported_after_strict_conversion[setup]","test_original_skip_is_reported_after_strict_conversion[module-collector]","test_two_original_skips_fail_one_step_and_are_counted_once_each","test_controls_do_not_inflate_original_skip_counts[plain-pass]","test_controls_do_not_inflate_original_skip_counts[plain-failure]","test_controls_do_not_inflate_original_skip_counts[non-gate-skip]","test_layer_sums_real_sessions_without_carrying_session_state","test_legacy_summary_keeps_its_real_final_skip_count","test_one_step_sums_two_real_pytest_sessions_without_double_failure"]''')
+              assert len(names)==len(set(names))==10
+              expected={('tests.gate.test_original_skip_reporting',name):name for name in names}
+              status={key:'not_run' for key in expected}
+              seen=set();unexpected=0;duplicates=0;xml_valid=0;xml_available=0;xml_errors=0
+              totals={name:0 for name in ('tests','failures','errors','skipped')}
+              xml_path=own/'cases.xml'
+              if regular(xml_path,8*1024*1024):
+                  xml_available=1
+                  try:
+                      root=ET.fromstring(xml_path.read_bytes())
+                      suites=list(root.iter('testsuite'))
+                      assert suites
+                      for suite in suites:
+                          for name in totals:
+                              text=suite.attrib.get(name,'')
+                              assert re.fullmatch(r'[0-9]{1,3}',text) and int(text)<=100
+                              totals[name]+=int(text)
+                      for item in root.iter('testcase'):
+                          key=(item.attrib.get('classname'),item.attrib.get('name'))
+                          if key not in expected:
+                              unexpected+=1
+                              continue
+                          if key in seen:
+                              duplicates+=1;status[key]='invalid'
+                              continue
+                          seen.add(key)
+                          tags=[child.tag for child in item if child.tag in {'failure','error','skipped'}]
+                          status[key]='error' if 'error' in tags else 'failed' if 'failure' in tags else 'skipped' if 'skipped' in tags else 'passed'
+                          for issue in (child for child in item if child.tag in {'failure','error'}):
+                              spots=sorted(set(re.findall(r'(?<![A-Za-z0-9_])(test_original_skip_reporting\.py:[0-9]+|conftest\.py:[0-9]+|gate\.sh:[0-9]+)',issue.text or '')))
+                              emit('LOC',{'node':expected[key],'kind':issue.tag,'locations':spots})
+                      xml_valid=1
+                  except Exception:
+                      xml_errors+=1
+              for key,name in expected.items():
+                  emit('CASE',{'node':name,'status':status[key]})
+              emit('JUNIT',{'available':xml_available,'valid':xml_valid,'known':len(seen),'unexpected':unexpected,'duplicates':duplicates,'errors':xml_errors,'totals':totals})
+              summary_pattern=r'^DF-PYTEST-SUMMARY passed=([0-9]+) failed=([0-9]+) skipped=([0-9]+) errors=([0-9]+) xfailed=([0-9]+) xpassed=([0-9]+) gate=([01])$'
+              summary_fields=('passed','failed','skipped','errors','xfailed','xpassed','gate')
+              outer=None;outer_records=0
+              log_path=own/'cases.log'
+              if regular(log_path,8*1024*1024):
+                  found=re.findall(summary_pattern,log_path.read_text(encoding='utf-8',errors='replace'),re.M)
+                  outer_records=len(found)
+                  if len(found)==1 and all(int(value)<=100 for value in found[0]):
+                      outer=dict(zip(summary_fields,map(int,found[0]),strict=True))
+              emit('OUTER_GATE',{'records':outer_records,'available':int(outer is not None),'observed':outer})
+              cases=own/'cases'
+              layers=[];child_codes=[];inner=[];markers=[]
+              record_errors=0;marker_errors=0
+              if cases.exists():
+                  assert cases.is_dir() and not cases.is_symlink() and cases.resolve(strict=True).is_relative_to(own)
+                  for project in sorted(cases.rglob('ordinary-project')):
+                      assert project.is_dir() and not project.is_symlink() and project.resolve(strict=True).is_relative_to(cases)
+                      tsv=project/'.gate-out'/'summary.tsv'
+                      if not regular(tsv,4096):
+                          record_errors+=1
+                          continue
+                      try:
+                          rows=tsv.read_text(encoding='utf-8').splitlines()
+                          assert len(rows)==1
+                          row=rows[0].split('\t')
+                          assert len(row)==5 and row[0]=='L1' and row[4]==''
+                          assert all(re.fullmatch(r'[0-9]{1,3}',value) for value in row[1:4])
+                          layers.append(tuple(map(int,row[1:4])))
+                      except Exception:
+                          record_errors+=1
+                      exits=list(project.glob('test_*.py.exit'))
+                      for path in exits:
+                          rc=number(path)
+                          if rc not in (0,1,2):
+                              record_errors+=1
+                          else:
+                              child_codes.append(rc)
+                      logs=project/'.gate-out'/'logs'
+                      if not logs.is_dir() or logs.is_symlink():
+                          record_errors+=1
+                          continue
+                      for path in sorted(logs.iterdir()):
+                          if not re.fullmatch(r'[0-9]{2}-L1\.log',path.name) or not regular(path,2*1024*1024):
+                              record_errors+=1
+                              continue
+                          text=path.read_text(encoding='utf-8',errors='replace')
+                          for values in re.findall(summary_pattern,text,re.M):
+                              if any(int(value)>100 for value in values):
+                                  record_errors+=1
+                              else:
+                                  inner.append(tuple(map(int,values)))
+                          for line in text.splitlines():
+                              if not line.startswith('DF-PYTEST-ORIGINAL-SKIPS'):
+                                  continue
+                              match=re.fullmatch(r'DF-PYTEST-ORIGINAL-SKIPS converted=([0-9]{1,3})',line)
+                              if match is None or int(match.group(1))>100:
+                                  marker_errors+=1
+                              else:
+                                  markers.append(int(match.group(1)))
+              observed={
+                  'layers':len(layers),'steps_passed':sum(row[0] for row in layers),
+                  'steps_failed':sum(row[1] for row in layers),'reported_skips':sum(row[2] for row in layers),
+                  'child_return_codes':len(child_codes),'child_rc0':child_codes.count(0),
+                  'child_rc1':child_codes.count(1),'child_rc2':child_codes.count(2),
+                  'child_summaries':len(inner),'child_final_passed':sum(row[0] for row in inner),
+                  'child_final_failed':sum(row[1] for row in inner),'child_final_skipped':sum(row[2] for row in inner),
+                  'child_final_errors':sum(row[3] for row in inner),'child_xfailed':sum(row[4] for row in inner),
+                  'child_xpassed':sum(row[5] for row in inner),'supplement_records':len(markers),
+                  'supplement_converted':sum(markers),'record_errors':record_errors,'marker_errors':marker_errors,
+              }
+              emit('OWNED_RECORDS',observed)
+              expected_observed={
+                  'layers':10,'steps_passed':2,'steps_failed':11,'reported_skips':12,
+                  'child_return_codes':14,'child_rc0':4,'child_rc1':9,'child_rc2':1,
+                  'child_summaries':14,'child_final_passed':2,'child_final_failed':10,
+                  'child_final_skipped':2,'child_final_errors':2,'child_xfailed':0,'child_xpassed':0,
+                  'supplement_records':13,'supplement_converted':10,'record_errors':0,'marker_errors':0,
+              }
+              rc=number(own/'cases.rc')
+              deps=number(own/'deps.rc');syntax=number(own/'syntax.rc')
+              static=None
+              if regular(own/'static.rc',32):
+                  values=(own/'static.rc').read_text(encoding='ascii').strip().split()
+                  if len(values)==3 and all(re.fullmatch(r'[0-9]{1,3}',value) and int(value)<=255 for value in values):
+                      static=list(map(int,values))
+              emit('RC',{'tests':rc,'deps':deps,'shell_syntax':syntax,'python_static':static})
+              passed=(
+                  xml_available==xml_valid==1 and not xml_errors and not unexpected and not duplicates
+                  and seen==set(expected) and all(value=='passed' for value in status.values())
+                  and totals=={'tests':10,'failures':0,'errors':0,'skipped':0}
+                  and outer=={'passed':10,'failed':0,'skipped':0,'errors':0,'xfailed':0,'xpassed':0,'gate':1}
+                  and observed==expected_observed and rc==deps==syntax==0 and static==[0,0,0]
+              )
+              emit('EVIDENCE',{'stage':stage,'selected':10,'expected_child_sessions':14,'all_verified':int(passed)})
+              print('C70_SCOPE ordinary_self_created_pytest_reporting_only_no_full_gate_ACL_services_or_business_data')
+              raise SystemExit(0 if passed else 1)
+          except SystemExit:
+              raise
+          except Exception:
+              print('C70_EVIDENCE_INVALID 1')
+              raise SystemExit(1)
+          PY
+      - name: Always remove only this run's owned output and verify unchanged source
+        if: always() && steps.python.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python -I -B - <<'PY'
+          import json,os,re,shutil,stat,subprocess
+          from pathlib import Path
+          try:
+              ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+              tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+              assert ws==Path.cwd().resolve(strict=True)
+              assert not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+              run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+              assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+              own=tmp/f'df-c70-original-skips-{run}-{attempt}'
+              present=own.exists() or own.is_symlink()
+              if present:
+                  assert os.environ.get('OWN')==str(own) and own.parent==tmp
+                  info=own.lstat()
+                  assert stat.S_ISDIR(info.st_mode) and not own.is_symlink() and own.resolve(strict=True)==own
+                  assert info.st_uid==os.geteuid() and stat.S_IMODE(info.st_mode)==0o700
+                  identity=tuple(int(os.environ[key]) for key in ('OWN_DEV','OWN_INO','OWN_UID'))
+                  assert (info.st_dev,info.st_ino,info.st_uid)==identity
+                  assert shutil.rmtree.avoids_symlink_attacks
+                  shutil.rmtree(own)
+              removed=not own.exists() and not own.is_symlink()
+              def git(*args):
+                  return subprocess.check_output(['git','--no-optional-locks',*args],stderr=subprocess.DEVNULL)
+              clean=(git('rev-parse','HEAD').decode('ascii').strip()==os.environ['GITHUB_SHA'] and not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching'))
+              print('C70_CLEAN '+json.dumps({'owned_present':int(present),'owned_removed':int(removed),'source_clean':int(bool(clean))},sort_keys=True,separators=(',',':')))
+              assert removed and clean
+          except Exception:
+              print('C70_CLEAN_INVALID 1')
+              raise SystemExit(1)
+          PY
