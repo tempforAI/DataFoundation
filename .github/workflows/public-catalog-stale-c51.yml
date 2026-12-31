@@ -1,0 +1,456 @@
+name: Verify optional catalog freshness selection on returned discoverable datasets
+'on':
+  push:
+    branches: ['codex/public-catalog-stale-c51-78af157']
+permissions:
+  contents: read
+env:
+  BASE: '78af157aaf4245385d29630fafce6ce853443551'
+  CI: 'true'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  scope:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      phase: ${{ steps.gate.outputs.phase }}
+    steps:
+      - name: Check out only the public candidate and its actual ancestry
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Freeze the original C50 tree, both tests, and exact allowed stage
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = tempforAI/DataFoundation && test "$GITHUB_REF" = 'refs/heads/codex/public-catalog-stale-c51-78af157'
+          python3 - <<'PY'
+          import json,os,subprocess
+          def git(*args):return subprocess.check_output(["git",*args])
+          def tree(ref):
+              return {p.decode():tuple(meta.decode().split()) for line in git("ls-tree","-rz",ref).split(b"\0") if line for meta,p in [line.split(b"\t",1)]}
+          def parent(ref):
+              refs=[l.split()[1].decode() for l in git("cat-file","-p",ref).split(b"\n\n",1)[0].splitlines() if l.startswith(b"parent ")]
+              assert len(refs)==1;return refs[0]
+          def blob(h):return ("100644","blob",h)
+          base=os.environ["BASE"];head=os.environ["GITHUB_SHA"];flow=".github/workflows/public-catalog-stale-c51.yml"
+          assert git("rev-parse","HEAD").decode().strip()==head and git("rev-parse",base+"^{tree}").decode().strip()=="f4c211d17c1be8ac96d13c82f8d67024219ac4fa"
+          orig=tree(base);here=tree(head);prev=parent(head)
+          tests=json.loads(r'''{"server/tests/connect/test_catalog_stale_filter.py":"d8986040d0ca1f909f237da967142879233637a4","web/src/features/catalog/Catalog.staleFilter.test.tsx":"ab0b4d590f5aaf8691f5aaf156641f1cd4989b83"}''')
+          mods=json.loads(r'''{"server/datafoundation/connect/catalog_routes.py":["6aa9147a568afce1823c545f54bf390441b413f1","bb60ee4d6466af1b80b2e1853bcb71ebf2f4bb16"],"server/datafoundation/connect/catalog_read.py":["cf6cdc8ff337c2b64c5bb7b2fc863a81c17acfb5","884e379f7dbac7a8ee0f0993fceab8f67331d985"],"docs/12-数据基座接口契约.md":["b769f480b695eb692af3e9b66b14e1fe86f6bf25","b89fc78a76102562260a3a80466ffa6a357ac0c0"],"web/src/features/catalog/Catalog.tsx":["bead932a2d4bb3c28c4734d5843ffcf91a349628","ee5cd9809a7d95696f1f5699464fe885826be494"]}''')
+          frozen=json.loads(r'''{"web/package.json":"8c5f0f840f91eac285d5eb8f7c3662f410354b74","web/package-lock.json":"0f653ffe0b91994b6090f4a6482cf3ad01eeb583","web/eslint.config.js":"4ded14860402274adf58defb1a7c376a3cd49c7f","web/tsconfig.json":"58ec6ef3518356c7c916c33bbbfa898165678940","web/vite.config.ts":"68184d069b95eb956a96c6e8190f7217fb64ebe9","web/index.html":"f7250b571e6928bef687b400ea14a53b17fcc566","web/src/main.tsx":"b5c8f173b2e66a0fc61c55bf05ff60bea3c8d57e","web/src/app/App.tsx":"5ce9e1a11643ec806b1a49caf494534b12feda87","web/src/app/router.tsx":"992958afbc4a5a3760a763b5344739b3efa1708c","web/src/app/Home.tsx":"2fb74382e08b8d437b3e9b8639b15be055feaedd","web/src/app/session.tsx":"28dd71b760178ef9951b17e53f5225a5ae9e8252","web/src/features/settings/GeneralSettings.tsx":"eef9c58b5d4deb9355154a1241993400038f779c","web/scripts/check-startup-budget.mjs":"87aebf6f202243f939e77e7a07c98d6a46cdd37a","web/scripts/measure-startup-budget.mjs":"4e1cdd36ea91126c177e8f3a55b4164566243f62","web/scripts/arch-check.mjs":"af6d10662551785a785504d8b6de902035bdc898","web/src/shared/useRequest.ts":"ebd62f391146f27ba41bd1b5f6650130c4da6964","web/src/shared/RequestState.tsx":"db4dfcac8d62f9f11a545e98131fc8378cb032bf","web/src/shared/format.tsx":"115bdbf7025dd349d2ab47d56b8aa3305d89e9d1","web/src/features/tasks/workModel.ts":"64bf98f138c5d77e110490402d2dfba58be04c1f","web/src/features/catalog/DatasetRefresh.tsx":"eac61009c06bf9df01ff73311d2d163d8a327981","web/src/features/catalog/DatasetRetire.tsx":"905590cccb3ed6ab7a4eef05eecf2d6b88f9181c","web/src/features/catalog/DatasetLineage.tsx":"a707310a3cdc08330248ac7d86c5361eeb372b9c","web/src/features/catalog/Dataset.tsx":"d2c937f82d0819aa0d79f00a6bba3ed79c495702","web/src/features/catalog/DatasetOriginFacts.tsx":"29add43eff395e17ae76af562bb1424c1c0dd001","web/src/features/catalog/DatasetOverview.test.tsx":"ed53fd151a19a09c42313e6241e48e2d2cda64b5","web/src/features/catalog/DatasetColumns.test.tsx":"3c4518202e8d469d6ca08be1f598058d92afb6e6","web/src/features/catalog/Catalog.test.tsx":"3b61d4f2d79d8581523c813fa05fdb0416ddc24a","web/src/features/catalog/Dataset.originFreshness.test.tsx":"ca175de0e810fc76fa2a334f92a4bc030c228ca2","web/src/features/catalog/CatalogSqlDraft.test.tsx":"b6d0322944fd9a4085b69667dd399586177a4dd3","web/src/features/sql/workspace.tsx":"4548d7b917a51f8c6eb471078b147c7b6233f478","web/src/api/client.ts":"82ba5441f056ef18ea227c740737714feb1da9b0","server/datafoundation/connect/http/dataset_routes.py":"9baba2d8cab9c6ea5139aa33b76cf5af62acbd18","docs/13-前端页面规范.md":"d8a8f942631603c3b97c7136a9a763822e0e9afa",".github/workflows/public-dataset-origin-c49.yml":"8b019c246a7937a824b0187933dfbe5eac5acaed","server/datafoundation/api/export_openapi.py":"2d60004fa189d5e749dce21fccce71f63fd2c2c3","server/requirements-dev.lock":"8f9d43149dc7c471e772897b6435081ac193b255","web/scripts/api-check.mjs":"041c1e8ca85e4d1c6260f2f7ac9b1a237d9e5662","web/scripts/gen-api.mjs":"c35f7714b248b871d97ef09ef69158089fd773fe","server/requirements.lock":"8715f1d6a98e44898f924381a493d9bb86cc045a","server/pyproject.toml":"4dc522adcba641a2ecc3ae7f7867258094affb7e","server/tests/connect/test_catalog_keyword_ranking.py":"ffcde18061c913a8cce7dcd3a9aba763298b918d","web/src/features/catalog/Catalog.discoverOnly.test.tsx":"487acdba74f79361ba3798a9a021d70493a45253","web/src/features/catalog/CatalogSort.test.tsx":"3f414b758ec1b01783944049368536edb52c926c","web/src/features/catalog/CatalogSpace.test.tsx":"32f0d7e91aa873e8d1de5ae8188071ff10a9fd8d","web/src/features/catalog/CatalogEmptyFilters.test.tsx":"4e59150ebac110e9e0aa3dcfe9d6fd7078d46292","web/src/features/catalog/CatalogQuality.test.tsx":"5321611802a1b6430a364e5c35d2563e6aae88ba",".github/workflows/public-catalog-discover-only-c50.yml":"4a3c2d44d4b90a0a1affeb8af2a227a8b3a57fa2"}''')
+          bindings={"web/src/api/openapi.json":"91329ac89842da9f8a62ad61c68d9f757afafa7b","web/src/api/schema.d.ts":"0bf9be2f72c761899b26d5c49836de98472d9d89"}
+          assert len(orig)==1421 and len(here)==1424 and {flow,*tests}.isdisjoint(orig)
+          assert here[flow][:2]==("100644","blob") and all(here[k]==blob(h) for k,h in tests.items())
+          assert all(orig[k]==blob(v[0]) for k,v in mods.items()) and all(orig[k]==blob(v) for k,v in bindings.items())
+          assert all(orig[k]==here[k]==blob(v) for k,v in frozen.items())
+          baseline=orig|{k:here[k] for k in [flow,*tests]}
+          if here==baseline:
+              assert prev==base
+              phase="baseline"
+          else:
+              assert tree(prev)==baseline and parent(prev)==base
+              assert all(here[k][:2]==("100644","blob") and here[k]!=orig[k] for k in bindings)
+              desired=baseline|{k:blob(v[1]) for k,v in mods.items()}|{k:here[k] for k in bindings}
+              assert here==desired
+              phase="filter"
+          for path in [flow,*tests,*mods,*bindings,*frozen]:
+              assert git("hash-object","--",path).decode().strip()==here[path][2]
+          assert not git("status","--porcelain=v1","--untracked-files=all")
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out:print("phase="+phase,file=out)
+          print("C51_SOURCE",phase,"original=1421 current=1424; two tests and this workflow fixed; no main or other files changed")
+          PY
+      - name: Independently inspect the two actual schema files against the original contract
+        env:
+          PHASE: ${{ steps.gate.outputs.phase }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import difflib, hashlib, json, os, subprocess
+          from pathlib import Path
+          
+          base = os.environ["BASE"]
+          phase = os.environ["PHASE"]
+          root = Path(os.environ.get("CANDIDATE_ROOT", os.environ["GITHUB_WORKSPACE"]))
+          schema = "web/src/api/openapi.json"
+          types = "web/src/api/schema.d.ts"
+          route = "/api/v1/datasets"
+          operation = "list_datasets_api_v1_datasets_get"
+          def git(*args, data=None):
+              return subprocess.check_output(["git", "-C", os.environ["GITHUB_WORKSPACE"], *args], input=data)
+          def oid(data):
+              return git("hash-object", "--stdin", data=data).decode().strip()
+          def render(doc):
+              return (json.dumps(doc, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode()
+          old = {p:git("show",base+":"+p) for p in (schema,types)}
+          new = {p:(root/p).read_bytes() for p in (schema,types)}
+          assert oid(old[schema])=="91329ac89842da9f8a62ad61c68d9f757afafa7b"
+          assert oid(old[types])=="0bf9be2f72c761899b26d5c49836de98472d9d89"
+          before = json.loads(old[schema]); after = json.loads(new[schema])
+          assert render(before)==old[schema] and render(after)==new[schema]
+          assert len(before["paths"])==79 and len(before["components"]["schemas"])==186
+          orig = before["paths"][route]["get"]
+          assert orig["operationId"]==operation
+          assert [p["name"] for p in orig["parameters"]]==["space","kind","q","quality_status","owner_id","limit","offset","sort"]
+          prefix = "// 由 gen-api 生成,勿手改。输入 src/api/openapi.json 的 SHA-256:"
+          a=old[types].decode().splitlines(keepends=True); b=new[types].decode().splitlines(keepends=True)
+          assert a[0]==prefix+hashlib.sha256(old[schema]).hexdigest()+"\n"
+          assert b[0]==prefix+hashlib.sha256(new[schema]).hexdigest()+"\n"
+          if phase=="baseline":
+              assert old==new
+              print("C51_BINDING_SCOPE",phase,"paths=79 models=186 original_parameters=8 original_bytes=true")
+          else:
+              assert phase in ("filter","generation")
+              params=after["paths"][route]["get"]["parameters"]
+              assert len(params)==9 and params[:-1]==orig["parameters"]
+              p=params.pop()
+              shape={"anyOf":[{"enum":["true","false"],"type":"string"},{"type":"null"}],"title":"Stale"}
+              assert p=={"in":"query","name":"stale","required":False,"schema":shape}
+              assert after==before and render(after)==old[schema]
+              assert a[0]!=b[0]
+              marker="    "+operation+": {\n"
+              assert b.count(marker)==1
+              section=b.index(marker); begin=b.index("            query?: {\n",section+1); end=b.index("            };\n",begin+1)
+              assert begin==section+2 and b[section+1]=="        parameters: {\n"
+              added='                stale?: ("true" | "false") | null;\n'
+              assert b[begin:end].count(added)==1 and b[end-1]==added and b[end-2]=="                sort?: string;\n"
+              assert b[1:end-1]+b[end:]==a[1:]
+              print("C51_BINDING_SCOPE",phase,"paths=79 models=186 old_parameters=8 actual_parameters=9 sole_optional_stale=true sole_ts_property=true verified_input_sha256=true")
+              for path in (schema,types):
+                  stat={"path":path,"sha":oid(new[path]),"size":len(new[path])}
+                  if phase=="generation":
+                      patch="".join(difflib.unified_diff(old[path].decode().splitlines(keepends=True), new[path].decode().splitlines(keepends=True),fromfile="a/"+path,tofile="b/"+path,n=2))
+                      assert 0<len(patch.encode())<6500 and patch.startswith("--- a/"+path+"\n+++ b/"+path+"\n")
+                      stat["patch"]=patch
+                      print("GENERATED_BINDING="+json.dumps(stat,ensure_ascii=True,separators=(",",":")))
+                  else:
+                      print("C51_CURRENT_BINDING="+json.dumps(stat,separators=(",",":")))
+          PY
+  backend:
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PHASE: ${{ needs.scope.outputs.phase }}
+    steps:
+      - name: Check out the exact validated commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Allocate an isolated temporary directory for this public job
+        id: owned
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted && test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          own="$RUNNER_TEMP/df-c51-backend-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          mkdir -m 700 "$own/tmp"; echo "TMPDIR=$own/tmp" >> "$GITHUB_ENV"
+      - name: Set up the original Python 3.12
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install only original hash-locked Python development wheels
+        id: pythondeps
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -c 'import sys; assert sys.version_info[:2]==(3,12)'
+          python -m venv "$OWN/venv"
+          "$OWN/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$OWN/venv/bin/python" -m pip check
+          echo "DF_PYTHON=$OWN/venv/bin/python" >> "$GITHUB_ENV"
+      - name: Check all original Python formatting, lint and repository types separately
+        if: always() && !cancelled() && steps.pythondeps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          fmt=0;lint=0;types=0
+          "$OWN/venv/bin/ruff" format --check --no-cache server scripts || fmt=$?
+          if test "$fmt" -ne 0; then "$OWN/venv/bin/ruff" format --diff --no-cache server/datafoundation/connect/catalog_routes.py server/datafoundation/connect/catalog_read.py server/tests/connect/test_catalog_stale_filter.py || :; fi
+          "$OWN/venv/bin/ruff" check --no-cache server scripts || lint=$?
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy") || types=$?
+          echo "C51_PY_STATIC format=$fmt lint=$lint mypy=$types"
+          test "$fmt" -eq 0 && test "$lint" -eq 0 && test "$types" -eq 0
+      - name: Exercise the existing list contract and all ordinary projected stale-filter cases
+        if: always() && !cancelled() && steps.pythondeps.outcome == 'success'
+        working-directory: server
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 180s "$OWN/venv/bin/pytest" -q --tb=line --show-capture=no --basetemp="$OWN/pytest" --junitxml="$OWN/catalog.xml" 'tests/connect/test_catalog_keyword_ranking.py::test_original_dataset_get_keeps_partial_match_filters_sort_and_page' 'tests/connect/test_catalog_stale_filter.py' || rc=$?
+          echo "C51_PYTEST_RC $rc";exit "$rc"
+      - name: Verify exact JUnit node identities and actual old and new outcomes
+        if: always() && !cancelled() && steps.pythondeps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,os,xml.etree.ElementTree as ET
+          from pathlib import Path
+          doc=ET.parse(Path(os.environ["OWN"],"catalog.xml")).getroot()
+          nodes=doc.findall(".//testcase")
+          old="tests.connect.test_catalog_keyword_ranking";new="tests.connect.test_catalog_stale_filter"
+          expected={old:["test_original_dataset_get_keeps_partial_match_filters_sort_and_page"],new:json.loads(r'''["test_stale_filter_counts_before_sort_and_page[marked-name]","test_stale_filter_counts_before_sort_and_page[unmarked-name]","test_stale_filter_counts_before_sort_and_page[marked-updated]","test_stale_filter_counts_before_sort_and_page[unmarked-updated]","test_stale_intersects_existing_filters_without_changing_sort_or_total[marked]","test_stale_intersects_existing_filters_without_changing_sort_or_total[unmarked]","test_omitted_stale_keeps_original_route_arguments_and_full_projection","test_invalid_stale_is_original_validation_error_before_projection[empty]","test_invalid_stale_is_original_validation_error_before_projection[title-true]","test_invalid_stale_is_original_validation_error_before_projection[title-false]","test_invalid_stale_is_original_validation_error_before_projection[one]","test_invalid_stale_is_original_validation_error_before_projection[zero]","test_invalid_stale_is_original_validation_error_before_projection[null]","test_invalid_stale_is_original_validation_error_before_projection[leading]","test_invalid_stale_is_original_validation_error_before_projection[trailing]","test_repeated_stale_is_not_last_value_wins[both-true]","test_repeated_stale_is_not_last_value_wins[both-false]","test_repeated_stale_is_not_last_value_wins[true-false]","test_repeated_stale_is_not_last_value_wins[false-true]","test_stale_uses_current_projection_flag_not_dates_or_cached_results"]''')}
+          names={k:[] for k in expected};counts={k:{"passed":0,"failed":0,"error":0,"skipped":0} for k in ["prior","new"]}
+          for n in nodes:
+              mod=n.get("classname","");name=n.get("name","");assert mod in expected
+              names[mod].append(name);group="prior" if mod==old else "new"
+              outcomes=[k for k in ("failure","error","skipped") if n.find(k) is not None];assert len(outcomes)<=1
+              state=("failed" if outcomes[0]=="failure" else outcomes[0]) if outcomes else "passed"
+              counts[group][state]+=1;print("C51_BE_CASE",group,state,mod,name)
+          print("C51_BE_CASES",json.dumps({"phase":os.environ["PHASE"],"counts":counts},separators=(",",":")))
+          assert all(sorted(names[k])==sorted(v) for k,v in expected.items())
+          assert len(nodes)==21 and counts["prior"]=={"passed":1,"failed":0,"error":0,"skipped":0}
+          assert counts["new"]=={"passed":20,"failed":0,"error":0,"skipped":0}
+          PY
+      - name: Verify unchanged tracked sources and remove the job-owned temporary outputs
+        if: always() && !cancelled() && steps.owned.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$OWN" = "$RUNNER_TEMP/df-c51-backend-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -d "$OWN" && test ! -L "$OWN"
+          bad=0
+          git diff --exit-code -- . || bad=1
+          test -z "$(git status --porcelain=v1 --untracked-files=all)" || bad=1
+          rm -r -- "$OWN"; test ! -e "$OWN"
+          test "$bad" -eq 0; echo "C51_CLEAN backend=true"
+  bindings:
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the exact validated commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Allocate an isolated temporary directory for this public job
+        id: owned
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted && test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          own="$RUNNER_TEMP/df-c51-bindings-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          mkdir -m 700 "$own/tmp"; echo "TMPDIR=$own/tmp" >> "$GITHUB_ENV"
+      - name: Set up the original Python 3.12
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Set up the original Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install only original hash-locked Python development wheels
+        id: pythondeps
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -c 'import sys; assert sys.version_info[:2]==(3,12)'
+          python -m venv "$OWN/venv"
+          "$OWN/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$OWN/venv/bin/python" -m pip check
+          echo "DF_PYTHON=$OWN/venv/bin/python" >> "$GITHUB_ENV"
+      - name: Install the unchanged locked web packages
+        id: install
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node -p process.versions.node)" = 24.22.3
+          npm ci --no-audit --no-fund
+      - name: Verify both current bindings against the real backend export and locked TypeScript generator
+        working-directory: web
+        run: npm run api:check
+      - name: Verify unchanged tracked sources and remove the job-owned temporary outputs
+        if: always() && !cancelled() && steps.owned.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$OWN" = "$RUNNER_TEMP/df-c51-bindings-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -d "$OWN" && test ! -L "$OWN"
+          bad=0
+          git diff --exit-code -- . || bad=1
+          test -z "$(git status --porcelain=v1 --untracked-files=all)" || bad=1
+          rm -r -- "$OWN"; test ! -e "$OWN"
+          test "$bad" -eq 0; echo "C51_CLEAN bindings=true"
+  web:
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PHASE: ${{ needs.scope.outputs.phase }}
+    steps:
+      - name: Check out the exact validated commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Allocate an isolated temporary directory for this public job
+        id: owned
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted && test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          own="$RUNNER_TEMP/df-c51-web-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          mkdir -m 700 "$own/tmp"; echo "TMPDIR=$own/tmp" >> "$GITHUB_ENV"
+      - name: Set up the original Node version
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install the unchanged locked web packages
+        id: install
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node -p process.versions.node)" = 24.22.3
+          npm ci --no-audit --no-fund
+      - name: Typecheck and lint application, tests and build tooling
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          type_rc=0;lint_rc=0
+          npm run typecheck || type_rc=$?
+          npm run lint || lint_rc=$?
+          echo "C51_WEB_STATIC type=$type_rc lint_arch=$lint_rc"
+          test "$type_rc" -eq 0 && test "$lint_rc" -eq 0
+      - name: Run the fixed prior display, prior filters, new ordinary cases and single prior no-query case
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          display=0;priorfilters=0;stale=0;single=0
+          timeout 175s npm test -- 'src/features/catalog/DatasetOverview.test.tsx' 'src/features/catalog/DatasetColumns.test.tsx' 'src/features/catalog/Catalog.test.tsx' 'src/features/catalog/Dataset.originFreshness.test.tsx' 'src/features/catalog/Catalog.discoverOnly.test.tsx' --reporter=default --reporter=json --outputFile="$OWN/display.json" || display=$?
+          timeout 175s npm test -- 'src/features/catalog/CatalogSort.test.tsx' 'src/features/catalog/CatalogSpace.test.tsx' 'src/features/catalog/CatalogEmptyFilters.test.tsx' 'src/features/catalog/CatalogQuality.test.tsx' --reporter=default --reporter=json --outputFile="$OWN/existing_filters.json" || priorfilters=$?
+          timeout 140s npm test -- 'src/features/catalog/Catalog.staleFilter.test.tsx' --reporter=default --reporter=json --outputFile="$OWN/stale.json" || stale=$?
+          timeout 110s npm test -- 'src/features/catalog/CatalogSqlDraft.test.tsx' -t 'does not offer an SQL draft for an unsupported returned query row or session$' --reporter=default --reporter=json --outputFile="$OWN/legacy.json" || single=$?
+          echo "C51_VITEST_RC display=$display existing_filters=$priorfilters stale=$stale single=$single"
+          test "$display" -eq 0 && test "$priorfilters" -eq 0 && test "$stale" -eq 0 && test "$single" -eq 0
+      - name: Verify exact selected and explicitly unselected Vitest identities and actual outcomes
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=commonjs <<'JS'
+          const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+          const expected={"src/features/catalog/DatasetOverview.test.tsx":["shows only current returned logical key and required-filter names in their declared order","describes a visibility-projected key as returned metadata rather than a proven complete key","keeps empty projected lists explicitly unreturned instead of claiming no keys or restrictions","shows a large-table notice from the returned flag even when the row estimate is absent","does not infer a large-table notice from the displayed estimate when the returned flag is false","uses only the new detail response after normal navigation to another dataset"],"src/features/catalog/DatasetColumns.test.tsx":["shows the returned column dictionary and actual current masking metadata","keeps missing labels and classifications unfilled while reporting the returned mask rule"],"src/features/catalog/Catalog.test.tsx":["shows returned catalog descriptions freshness and drift on the same paged GET"],"src/features/catalog/Dataset.originFreshness.test.tsx":["shows returned file snapshot facts to a discover-only reader without changing the old overview","distinguishes returned DuckLake sync metadata from a file snapshot without running either engine","shows only the already-returned federated source name as text","shows only the already-returned api source name as text","does not infer a source from the space, logical name or malformed source projection","keeps missing or inconsistent classification, storage and space explicitly unprovided","uses equivalent instants with explicit offsets and fractional seconds across a calendar day","uses the returned business timezone for minute text and second-precision hover information","does not replace missing or invalid loaded instants with updated_at or host-local parsing","does not substitute the host timezone when the business timezone is unavailable","reports only the actual stale boolean and never guarantees that data is current","withholds the new facts when the returned dataset id differs from the current route","does not manufacture detail facts after a failed original GET","removes old origin facts on route change before displaying the next returned detail","ignores an aborted old detail receipt after normal navigation to another dataset"],"src/features/catalog/Catalog.discoverOnly.test.tsx":["keeps the original list detail return journey and replaces the notice with newly returned query actions","makes the exact explanation available on focus and on hover without additional reads","preserves other string action tags without labeling ambiguous or additional actions as discover-only","keeps missing non-array and non-string action projections neutral without losing the other row fields","does not infer discover-only from the global SQL feature API-only rows or a failed query tree","does not invent a notice while the original list is pending or after a successful empty list","does not fabricate per-row advice for an empty filter or a failed original list GET"],"src/features/catalog/CatalogSort.test.tsx":["restores the server sort from the URL and keeps returned order through paging and history","resets only the offset when changing sort and preserves the default request when restored"],"src/features/catalog/CatalogSpace.test.tsx":["restores the visible space from the URL and changes server pages without losing other filters","keeps the all-spaces option with an empty visible tree and honest empty dataset result"],"src/features/catalog/CatalogEmptyFilters.test.tsx":["clears all empty-result filters in one navigation while retaining sort page size and other URL values","does not offer clearing for the successful empty unfiltered catalog","waits for a successful response before offering clearing","does not offer clearing when the filtered request fails","does not confuse an empty out-of-range page with zero matches","does not offer clearing when the filtered page contains returned datasets","offers clearing for a successful zero-match q=missing filter","offers clearing for a successful zero-match kind=lake filter","offers clearing for a successful zero-match space=raw filter"],"src/features/catalog/CatalogQuality.test.tsx":["keeps the original tier-one request and hides quality even when a shared URL contains a quality choice","restores the quality URL and preserves the server-filtered page total through paging and history","resets only the offset for a new quality choice and removes the optional API field when all qualities are selected","does not send an unsupported quality query value or treat it as an active filter","shows only the returned quality metadata at tier 2 without requiring pipeline management or lake access","shows only the returned quality metadata at tier 3 without requiring pipeline management or lake access","clears empty quality_status=failed together with existing filters and restores it on back navigation","clears empty q=missing&kind=lake&space=raw&quality_status=unknown together with existing filters and restores it on back navigation"],"src/features/catalog/Catalog.staleFilter.test.tsx":["keeps the neutral request byte-for-byte and offers only the three non-promissory choices","uses the returned two-page total and preserves the marked page through detail and real history back","intersects the URL choices without dropping old filters and resets only offset when changing or clearing stale","holds empty malformed and repeated stale URLs without a broad read until an explicit clear or valid choice","includes stale in genuine empty-result clearing and restores all filters through history","ignores an aborted marked receipt after changing to the unmarked response","keeps failed and out-of-range marked pages honest without automatically reading an unfiltered catalog","keeps freshness independent of tier-gated quality and omits the new query again when cleared"]},added='src/features/catalog/Catalog.staleFilter.test.tsx',groups={"display":["src/features/catalog/DatasetOverview.test.tsx","src/features/catalog/DatasetColumns.test.tsx","src/features/catalog/Catalog.test.tsx","src/features/catalog/Dataset.originFreshness.test.tsx","src/features/catalog/Catalog.discoverOnly.test.tsx"],"existing_filters":["src/features/catalog/CatalogSort.test.tsx","src/features/catalog/CatalogSpace.test.tsx","src/features/catalog/CatalogEmptyFilters.test.tsx","src/features/catalog/CatalogQuality.test.tsx"],"stale":["src/features/catalog/Catalog.staleFilter.test.tsx"]};
+          const legacyFile='src/features/catalog/CatalogSqlDraft.test.tsx',legacySelected="does not offer an SQL draft for an unsupported returned query row or session",allLegacy=["creates only the fixed visible-dataset draft on a real click and never auto-runs it","quotes both valid logical identifier parts for an ordinary reserved-word name","preserves two unsaved editors, their order and active tab across catalog navigation and back/forward without replay","does not consume SSO text while browsing and restores every old editor before appending a clicked dataset","keeps an initialized ten-tab workspace unchanged and stays in the catalog when there is no room","restores ten SSO editors only after entering the console and shows the limit without replacing any of them","does not persist the in-memory workspace when the actual App instance is remounted","preserves the original bare Console restore and edit path without a workspace provider","destroys old editor memory when the actual session tenant scope changes","destroys old editor memory when the actual session user scope changes","destroys old editor memory when the actual session feature scope changes","does not offer an SQL draft for an unsupported returned feature row or session","does not offer an SQL draft for an unsupported returned query row or session","does not offer an SQL draft for an unsupported returned api-only row or session","does not offer an SQL draft for an unsupported returned identifier row or session","does not offer an SQL draft for an unsupported returned full-name row or session"];
+          const counts={prior:{passed:0,failed:0,notRun:0},new:{passed:0,failed:0,notRun:0},unselected:0};
+          const seen={},read=name=>JSON.parse(fs.readFileSync(path.join(process.env.OWN,name+'.json'),'utf8'));
+          const fullOK=[];
+          for(const [name,files] of Object.entries(groups)){
+            const data=read(name);fullOK.push(data.success);
+            assert.deepEqual(data.testResults.map(s=>path.relative(process.cwd(),s.name)).sort(),[...files].sort());
+            for(const suite of data.testResults){
+              const file=path.relative(process.cwd(),suite.name);assert(!Object.hasOwn(seen,file));seen[file]=[];
+              const group=file===added?'new':'prior';
+              for(const item of suite.assertionResults){seen[file].push(item.title);
+                const k=item.status==='passed'?'passed':item.status==='failed'?'failed':'notRun';counts[group][k]++;
+                console.log('C51_WEB_CASE',group,k,file,item.title);}
+            }
+          }
+          const old=read('legacy');assert.equal(old.testResults.length,1);
+          const one=old.testResults[0];assert.equal(path.relative(process.cwd(),one.name),legacyFile);
+          for(const t of one.assertionResults){
+            if(t.title===legacySelected){const k=t.status==='passed'?'passed':t.status==='failed'?'failed':'notRun';counts.prior[k]++;console.log('C51_WEB_CASE','prior',k,legacyFile,t.title);}
+            else{assert(['skipped','pending','disabled'].includes(t.status));counts.unselected++;console.log('C51_EXPLICITLY_UNSELECTED',legacyFile,t.title);}
+          }
+          console.log('C51_WEB_CASES',JSON.stringify({phase:process.env.PHASE,counts}));
+          assert.deepEqual(one.assertionResults.map(t=>t.title).sort(),[...allLegacy].sort());
+          assert.deepEqual(Object.keys(expected).sort(),Object.keys(seen).sort());
+          for(const [file,titles] of Object.entries(expected))assert.deepEqual([...seen[file]].sort(),[...titles].sort(),file);
+          assert.deepEqual(counts,{prior:{passed:53,failed:0,notRun:0},new:{passed:8,failed:0,notRun:0},unselected:15});
+          assert(fullOK.every(v=>v===true)&&old.success===true);
+          JS
+      - name: Run the unchanged standard npm production build command
+        id: normal
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 210s npm run build >"$OWN/normal.log" 2>&1 || rc=$?
+          cat "$OWN/normal.log"
+          echo "STARTUP_STANDARD_BUILD_RC $rc"
+          exit "$rc"
+      - name: Independently compare normal assets byte-for-byte and measure the exact initial graph
+        id: observed
+        if: always() && !cancelled() && steps.install.outcome == 'success' && steps.normal.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 240s node scripts/measure-startup-budget.mjs >"$OWN/observation.log" 2>&1 || rc=$?
+          cat "$OWN/observation.log"
+          echo "STARTUP_OBSERVER_RC $rc"
+          exit "$rc"
+      - name: Compare the separately measured first-load asset URLs, bytes and hard limit
+        if: always() && !cancelled() && steps.install.outcome == 'success' && steps.normal.outcome == 'success'
+        working-directory: web
+        env:
+          STAGE: ${{ needs.scope.outputs.phase }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const stage=process.env.STAGE,owned=process.env.OWN;
+          function records(file,prefix){return fs.readFileSync(path.join(owned,file),'utf8').split(/\r?\n/).map(line=>line.replace(/\x1b\[[0-9;]*m/g,'')).filter(line=>line.startsWith(prefix+' ')).map(line=>JSON.parse(line.slice(prefix.length+1)));}
+          const standard=records('normal.log','DF_STARTUP_BUDGET'), observations=records('observation.log','DF_STARTUP_OBSERVATION');
+          assert.equal(observations.length,1,'complete independent observation required');const independent=observations[0];
+          assert.equal(independent.stage,'production-output-compared-with-diagnostic-output');
+          assert.equal(independent.equivalentOutputs.exact,true);assert(independent.equivalentOutputs.allArtifactCount>=independent.equivalentOutputs.htmlJsCssCount&&independent.equivalentOutputs.htmlJsCssCount>=2);
+          const required=['src/main.tsx','src/app/router.tsx','src/app/App.tsx','src/app/Home.tsx'],settings='src/features/settings/GeneralSettings.tsx';
+          function shape(report,independentMeter){
+            assert.equal(report.base,'/app/');assert.equal(report.gzipLevel,6);assert.equal(report.limitBytes,350000);assert.equal(report.kiBLimitBytes,358400);
+            assert(Array.isArray(report.assets)&&report.assets.length>0);
+            const byUrl=report.assets.map(a=>{const file=independentMeter?a.file:a.fileName;assert.equal(a.url,'/app/'+file);assert(Number.isSafeInteger(a.rawBytes)&&a.rawBytes>0&&Number.isSafeInteger(a.gzipBytes)&&a.gzipBytes>0);return [a.url,a.rawBytes,a.gzipBytes];}).sort(([a],[b])=>a<b?-1:a>b?1:0);
+            const urls=new Set(byUrl.map(a=>a[0]));assert.equal(urls.size,byUrl.length);
+            assert.equal(report.totalRawBytes,byUrl.reduce((s,a)=>s+a[1],0));assert.equal(report.totalGzipBytes,byUrl.reduce((s,a)=>s+a[2],0));
+            assert.equal(report.withinDecimalBudget,report.totalGzipBytes<=350000);assert.equal(report.withinKiBBudget,report.totalGzipBytes<=358400);
+            const actual={};for(const id of required){const paths=report.moduleFiles[id];assert(Array.isArray(paths));actual[id]=paths.map(p=>independentMeter?'/app/'+p:p).filter(p=>urls.has(p)).sort();assert(actual[id].length>0);}
+            const settingsFiles=(independentMeter?report.moduleFiles[settings].map(p=>'/app/'+p):report.settingsFiles).slice().sort();assert(settingsFiles.length>0);
+            assert.equal(report.settingsInStartup,settingsFiles.some(p=>urls.has(p)));
+            return {assets:byUrl,raw:report.totalRawBytes,gzip:report.totalGzipBytes,fitSI:report.withinDecimalBudget,fitKiB:report.withinKiBBudget,owners:actual,settingsFiles,settingsInStartup:report.settingsInStartup,deferred:(independentMeter?report.deferredRouteFiles.map(p=>'/app/'+p):report.excludedRouteFiles).slice().sort()};
+          }
+          const a=shape(independent,true);
+          assert(['baseline','filter'].includes(stage));assert.equal(standard.length,1);assert.deepEqual(shape(standard[0],false),a);assert.equal(a.settingsInStartup,false);
+          console.log('STARTUP_OBSERVERS_MATCH',JSON.stringify({stage,independent:true,defaultBuildGuard:standard.length===1,assets:a.assets,raw:a.raw,gzip:a.gzip,limit:350000,withinSI:a.fitSI,kiBLimit:358400,withinKiB:a.fitKiB,settingsInStartup:a.settingsInStartup,requiredModules:required.length,deferredRoutes:a.deferred.length,identicalArtifacts:independent.equivalentOutputs.allArtifactCount,identicalHtmlJsCss:independent.equivalentOutputs.htmlJsCssCount}));
+          assert(a.fitSI,'both stages must meet the unchanged hard byte budget');
+          JS
+      - name: Verify unchanged tracked sources and remove the job-owned temporary outputs
+        if: always() && !cancelled() && steps.owned.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$OWN" = "$RUNNER_TEMP/df-c51-web-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -d "$OWN" && test ! -L "$OWN"
+          bad=0
+          git diff --exit-code -- . || bad=1
+          test -z "$(git status --porcelain=v1 --untracked-files=all)" || bad=1
+          rm -r -- "$OWN"; test ! -e "$OWN"
+          test "$bad" -eq 0; echo "C51_CLEAN web=true"
