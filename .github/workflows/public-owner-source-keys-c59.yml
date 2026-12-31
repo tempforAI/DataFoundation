@@ -1,0 +1,141 @@
+name: Public C59 owner file-source registration key contract
+'on':
+  push:
+    branches:
+      - codex/public-owner-source-keys-c59-1c06e97
+    paths:
+      - .github/workflows/public-owner-source-keys-c59.yml
+      - scripts/ci-public-owner-source-keys-c59.sh
+      - server/tests/live/connect/owner_file_source_keys_c01.py
+permissions:
+  contents: read
+jobs:
+  owner-source-keys:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false && github.ref == 'refs/heads/codex/public-owner-source-keys-c59-1c06e97'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out this public commit only
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify sole C54 parent and the three isolated additions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          test "$GITHUB_REPOSITORY" = tempforAI/DataFoundation
+          test "$GITHUB_REF" = refs/heads/codex/public-owner-source-keys-c59-1c06e97
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git cat-file -p HEAD | grep '^parent ')" = "parent 1c06e97c4eee4cfdd39c12885e0e67ed572fc4de"
+          test "$(git rev-parse HEAD^)" = "1c06e97c4eee4cfdd39c12885e0e67ed572fc4de"
+          test "$(git rev-parse HEAD^1^{tree})" = "c2572c7c46abe371fc8ddc3618d6da9e263cd578"
+          expected="$(printf 'A\t%s\nA\t%s\nA\t%s' '.github/workflows/public-owner-source-keys-c59.yml' 'scripts/ci-public-owner-source-keys-c59.sh' 'server/tests/live/connect/owner_file_source_keys_c01.py')"
+          test "$(git diff --no-renames --name-status HEAD^ HEAD)" = "$expected"
+          test "$(git ls-tree -r HEAD^ | wc -l)" -eq 1430
+          test "$(git ls-tree -r HEAD | wc -l)" -eq 1433
+          for p in .github/workflows/public-owner-source-keys-c59.yml scripts/ci-public-owner-source-keys-c59.sh server/tests/live/connect/owner_file_source_keys_c01.py; do
+            test "$(git ls-tree HEAD -- "$p" | awk '{print $1}')" = 100644
+          done
+          test "$(git rev-parse HEAD:scripts/ci-public-owner-source-keys-c59.sh)" = "cd909c2e6996ba92cd42dd3b80b71e6259f88825"
+          test "$(git hash-object scripts/ci-public-owner-source-keys-c59.sh)" = "cd909c2e6996ba92cd42dd3b80b71e6259f88825"
+          # Sole-parent, exact parent tree, and additions-only diff freeze all 1430 original paths.
+          # Restore the C48 runner's three identities and two public summary statements.
+          test "$(grep -Fxc '[[ "${GITHUB_REF:-}" == refs/heads/codex/public-owner-source-keys-c59-1c06e97 ]]' scripts/ci-public-owner-source-keys-c59.sh)" -eq 1
+          test "$(grep -Fc 'tests/live/connect/owner_file_source_keys_c01.py::test_owner_file_source_keys_follow_c01' scripts/ci-public-owner-source-keys-c59.sh)" -eq 1
+          test "$(grep -Fxc 'expected = [("tests.live.connect.owner_file_source_keys_c01", "test_owner_file_source_keys_follow_c01")]' scripts/ci-public-owner-source-keys-c59.sh)" -eq 1
+          test "$(grep -Fc 'Original selected owner file-source key contract returned RC=%s.' scripts/ci-public-owner-source-keys-c59.sh)" -eq 1
+          test "$(grep -Fxc 'print("1 owner file-source registration contract passed in ASGI/PG; not connectivity, upload, or full G1-06.")' scripts/ci-public-owner-source-keys-c59.sh)" -eq 1
+          test "$(sed \
+            -e 's|refs/heads/codex/public-owner-source-keys-c59-1c06e97|refs/heads/codex/public-csv-label-catalog-c48-303c45b|' \
+            -e 's|tests/live/connect/owner_file_source_keys_c01\.py::test_owner_file_source_keys_follow_c01|tests/live/connect/owner_csv_header_labels_catalog.py::test_owner_csv_first_landing_returns_original_column_labels|' \
+            -e 's|("tests\.live\.connect\.owner_file_source_keys_c01", "test_owner_file_source_keys_follow_c01")|("tests.live.connect.owner_csv_header_labels_catalog", "test_owner_csv_first_landing_returns_original_column_labels")|' \
+            -e 's|Original selected owner file-source key contract returned RC=%s\.|Original selected owner CSV lifecycle returned RC=%s.|' \
+            -e 's|1 owner file-source registration contract passed in ASGI/PG; not connectivity, upload, or full G1-06\.|1 owner CSV ASGI/PG/native Parquet lifecycle passed; not full C-30 or L2.|' \
+            scripts/ci-public-owner-source-keys-c59.sh | git hash-object --stdin)" = "4bc06cfff6f52baf2fd2165b0a4ae99bfaacfd04"
+          # Pin the original isolated fixture, file-source contract and current production tree.
+          while read -r want path; do
+            test "$(git rev-parse "HEAD:$path")" = "$want"
+          done <<'PINS'
+          104a71cf83914169d9f401ae27a2e97dff4c9d1a deploy/docker-compose.test-deps.yml
+          4dc522adcba641a2ecc3ae7f7867258094affb7e server/pyproject.toml
+          8f9d43149dc7c471e772897b6435081ac193b255 server/requirements-dev.lock
+          8715f1d6a98e44898f924381a493d9bb86cc045a server/requirements.lock
+          9682a92d6d7fa0ea45a3ae4b6ff1d7ba7832ed60 server/migrations
+          3491daf33bcb7a95e40188d18619396c44b94d63 server/tests/conftest.py
+          551e91da924fc61b1d0c174d30954aed251a9cad server/tests/live/connect/conftest.py
+          c56af73d5da1d1b17a07f2ca7942e72852f59321 server/tests/support
+          23daf211bb35cdca5db26c3135f33d46af4bc4d1 server/tests/support/metadb_fixtures.py
+          85e0754cd7441f80c9bb0a2a0d9124dee8be9a5b server/tests/support/metadb.py
+          bb47c415ff8df7746da84633a5b85b7309766a9d server/tests/support/tenants.py
+          69e72d88856837b213409fa21c557b16de896caa server/tests/support/env.py
+          17f421690b0d35f54554678d47b1cc15c2316e97 server/tests/support/apptest.py
+          ebfa53c1ed248794c20364efea3085920743422b server/datafoundation
+          0d5b42bb161ecf7fc9c28cbe77bde2cc621b8209 server/datafoundation/store/migrate.py
+          5fd8f6d06f5fafcfcaeaec702d92f80ddd7c362f server/datafoundation/store/db.py
+          eafd45b0bc1a8a42a1655b95331fa694274c183d server/datafoundation/store/selfcheck.py
+          3b6d280b36f6a4325240109c48c04b599c118422 server/datafoundation/store/sql
+          53dc29de7adde05c1c7fb9c0b49d6e2a41a4ff60 server/datafoundation/config.py
+          7a42b42cab3b0438ffb7bb40789f7074315c332b server/datafoundation/clock.py
+          537c6ce1ea411694d9b907384ff318be73a9251a server/datafoundation/tenancy/provision.py
+          b6f7796001261256d03d0fabee41e8ad096981c6 server/datafoundation/tenancy/principal.py
+          4cded82cfa3c3f9390aafdd98e6278d423072f9c server/datafoundation/policy/decision.py
+          c52fb8401560ff548c5e3d68b790e0c2ddc9e83d server/datafoundation/policy/repository.py
+          a852fc2d4ac2595dce0adbdda96442be0a935daa server/datafoundation/policy/route_context.py
+          93cbe3e287a1735bb72b4d42771aefc20f0646b2 server/datafoundation/api/app.py
+          03ee20815ecafff956a1d419d702424964e0bf2b server/datafoundation/api/routes.py
+          ea5a3070a6f067e98a2202b4eeb39de9c953b3b8 server/datafoundation/api/middleware.py
+          b776549c0f3d33992044dcf1fb351aa37459a8c1 server/datafoundation/api/errors.py
+          c2aa321fd5e4298daf9dd676ff43d6e27c17b47f server/datafoundation/api/error_codes.py
+          63f9d4928a6c314ff8575d1cc208ddf2672ea288 server/datafoundation/connect/egress.py
+          060d73bba7eaa8942efe3649d83ea28143ac337f server/datafoundation/connect/service.py
+          c0ad0beff676a67ecb6b3363aae65c6e2d81b0fc server/datafoundation/connect/repository.py
+          cb52117891e43e8170d159bd2e7a7de663fc8195 server/datafoundation/connect/source_routes.py
+          bf5918f4b109d4ee19f92d6e2478eab40971c141 server/datafoundation/connect/source_projection.py
+          f00e22364921e0bb9290d99813b9ff69f08c3828 server/datafoundation/connect/file_http_source.py
+          8e5278349447c4848cd607207dcdf5b869f0c8c8 docs/06-连接器规范.md
+          b89fc78a76102562260a3a80466ffa6a357ac0c0 docs/12-数据基座接口契约.md
+          edf051b61a929da9f58db08f58f63bcc0e827528 docs/17-测试与验收策略.md
+          f8cfdebcb8d1bf254ab04b205070fe1abd451094 server/tests/live/connect/owner_file_source_keys_c01.py
+          PINS
+          git diff --quiet HEAD^ HEAD -- server/datafoundation server/migrations server/tests server/requirements.lock server/requirements-dev.lock deploy ':(exclude)server/tests/live/connect/owner_file_source_keys_c01.py'
+          git rev-parse HEAD
+      - name: Set up locked Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install hash-locked public Python wheels only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -c 'import sys; assert sys.version_info[:2] == (3,12)'
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+      - name: Check full ordinary server and scripts with the locked tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          server/.venv/bin/ruff format --check --no-cache server scripts
+          server/.venv/bin/ruff check --no-cache server scripts
+          server/.venv/bin/python -c 'import duckdb; assert duckdb.__version__ == "2.0.1"; print("DuckDB", duckdb.__version__)'
+          cd server
+          .venv/bin/mypy
+      - name: Run the single owner file-source key registration contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/ci-public-owner-source-keys-c59.sh
+          bash scripts/ci-public-owner-source-keys-c59.sh
+      - name: Verify source and locks unchanged
+        if: always()
+        shell: bash
+        run: git diff --quiet HEAD --
