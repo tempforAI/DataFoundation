@@ -1,0 +1,220 @@
+name: Verify disabled host backup scheduling documentation
+'on':
+  push:
+    branches: ['codex/public-host-backup-schedule-c69-6c87726']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONNOUSERSITE: '1'
+    steps:
+      - name: Check out the exact public candidate without persistent credentials
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Select the standard-library Python series
+        id: python
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Freeze the original tree and inspect only documentation and shell syntax
+        id: checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          python -I -B - <<'PY'
+          import hashlib,json,os,re,shlex,stat,subprocess,sys
+          from pathlib import Path
+          BASE='6c87726ba8aadb61fc0f1e9477b3734b657ecd0b'
+          BASE_TREE='5ecb91ef77848a4182eff9706540c9174a7f4e8f'
+          BASE_COUNT=1440
+          BRANCH='codex/public-host-backup-schedule-c69-6c87726'
+          FLOW='.github/workflows/public-host-backup-schedule-c69.yml'
+          DOC='deploy/README.md'
+          OLD='7915a6e2cfe10b6e2cc08973d15a4b9f6a2a6f0d'
+          NEW='32974e6c28657153badf743e2d7abaf76f4efcdb'
+          PINS={
+              DOC:('100644',OLD),
+              'scripts/backup.sh':('100755','1d010b96397680124bfd82d0aa3638aaa9ddd603'),
+              'docs/14-部署运维与配置.md':('100644','4e59cf81782586ed85ad0633530b923d087c1161'),
+          }
+          def emit(kind,data):
+              print('C69_'+kind+' '+json.dumps(data,sort_keys=True,separators=(',',':')))
+          def git(*args,data=None):
+              return subprocess.check_output(['git','--no-optional-locks',*args],input=data,stderr=subprocess.DEVNULL)
+          def tree(ref):
+              found={}
+              for item in git('ls-tree','-rz',ref).split(b'\0'):
+                  if not item:
+                      continue
+                  meta,name=item.split(b'\t',1)
+                  mode,kind,sha=meta.decode('ascii').split()
+                  name=name.decode('utf-8')
+                  assert name not in found and '\n' not in name and '\r' not in name
+                  assert mode in ('100644','100755') and kind=='blob'
+                  found[name]=(mode,sha)
+              return found
+          def parents(ref):
+              return git('show','-s','--format=%P',ref).decode('ascii').strip().split()
+          def clean():
+              return not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching')
+          phase='source'
+          try:
+              assert sys.version_info[:2]==(3,12)
+              assert os.environ['GITHUB_ACTIONS']=='true' and os.environ['RUNNER_ENVIRONMENT']=='github-hosted'
+              assert os.environ['GITHUB_REPOSITORY']=='tempforAI/DataFoundation'
+              assert os.environ['GITHUB_EVENT_NAME']=='push' and os.environ['GITHUB_REF']=='refs/heads/'+BRANCH
+              head=os.environ['GITHUB_SHA']
+              assert re.fullmatch('[0-9a-f]{40}',head) and re.fullmatch('[0-9a-f]{40}',BASE)
+              assert git('rev-parse','HEAD').decode('ascii').strip()==head
+              assert git('rev-parse',BASE+'^{tree}').decode('ascii').strip()==BASE_TREE
+              original=tree(BASE);current=tree(head)
+              assert len(original)==BASE_COUNT and len(current)==BASE_COUNT+1 and FLOW not in original
+              assert set(current)==set(original)|{FLOW}
+              assert all(original[path]==pin for path,pin in PINS.items())
+              assert current[FLOW][0]=='100644'
+              pp=parents(head)
+              assert len(pp)==1
+              if pp==[BASE]:
+                  stage='baseline'
+                  assert all(current[path]==item for path,item in original.items())
+              else:
+                  stage='product'
+                  prior=pp[0]
+                  assert parents(prior)==[BASE]
+                  previous=tree(prior)
+                  assert set(previous)==set(current) and previous[FLOW]==current[FLOW]
+                  assert all(previous[path]==item for path,item in original.items())
+                  assert current[DOC]==('100644',NEW)
+                  assert all(current[path]==item for path,item in original.items() if path!=DOC)
+              assert clean()
+              ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+              tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+              assert ws==Path.cwd().resolve(strict=True) and not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+              run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+              assert re.fullmatch('[0-9]+',run) and re.fullmatch('[0-9]+',attempt)
+              own=tmp/('df-c69-doc-'+run+'-'+attempt)
+              assert not own.exists() and not own.is_symlink()
+              own.mkdir(mode=0o700)
+              info=own.lstat()
+              assert info.st_uid==os.geteuid() and stat.S_IMODE(info.st_mode)==0o700
+              with open(os.environ['GITHUB_ENV'],'a',encoding='utf-8') as target:
+                  target.write('OWN='+str(own)+'\n')
+                  target.write('OWN_DEV='+str(info.st_dev)+'\nOWN_INO='+str(info.st_ino)+'\nOWN_UID='+str(info.st_uid)+'\n')
+              emit('SOURCE',{'baseline':int(stage=='baseline'),'product':int(stage=='product'),'frozen':BASE_COUNT,'added':1,'pins':3,'source_clean':1})
+              phase='document'
+              document=(ws/DOC).read_text(encoding='utf-8')
+              if stage=='product':
+                  reversed_doc=document
+                  changes=[
+                      ('lake orphan cleanup and remote backup retention policy remain','lake orphan cleanup and backup retention policy remain'),
+                      ('management; remote retention is not implemented. The software does not install\nor enable a cron job or systemd timer.\n','management; remote retention and automated scheduling are not implemented.\n'),
+                  ]
+                  for new,old in changes:
+                      assert reversed_doc.count(new)==1
+                      reversed_doc=reversed_doc.replace(new,old)
+                  marker='\n#### Optional host cron example (disabled documentation)\n'
+                  assert reversed_doc.count(marker)==1
+                  reversed_doc=reversed_doc[:reversed_doc.index(marker)]
+                  assert git('hash-object','--stdin',data=reversed_doc.encode('utf-8')).decode('ascii').strip()==OLD
+              specification=(ws/'docs/14-部署运维与配置.md').read_text(encoding='utf-8')
+              assert specification.count('宿主机 cron 或 systemd 定时器调用(示例写在 '+chr(96)+DOC+chr(96)+')')==1
+              script=ws/'scripts/backup.sh'
+              assert script.is_file() and not script.is_symlink()
+              source=script.read_text(encoding='utf-8')
+              assert source.count('--purpose "'+'$'+'{1:-manual}"')==1
+              fence=chr(96)*3
+              blocks=re.findall(r'(?m)^'+re.escape(fence)+'cron\n(.*?)^'+re.escape(fence)+r'\n?',document,re.S)
+              schedule='# 0 2 * * * "/ABSOLUTE/PATH/TO/DataFoundation/scripts/backup.sh" daily'
+              lines=blocks[0].splitlines() if len(blocks)==1 else []
+              commented=bool(lines) and all(line.startswith('# ') for line in lines)
+              schedules=[line for line in lines if line==schedule]
+              command=None
+              if len(blocks)==1 and commented and len(lines)==3 and schedules==[schedule]:
+                  fields=schedule.removeprefix('# ').split(maxsplit=5)
+                  assert fields[:5]==['0','2','*','*','*']
+                  command=fields[5]
+                  assert shlex.split(command)==['/ABSOLUTE/PATH/TO/DataFoundation/scripts/backup.sh','daily']
+              normal=' '.join(document.replace(chr(96),'').split())
+              required=[
+                  'All lines are comments and do not install, enable or run anything.',
+                  'Use only its existing authorized access; this example grants no Docker access or additional file permissions.',
+                  'Do not copy .env contents or keys into the crontab.',
+                  'including its daylight-saving behavior.',
+                  "Keep failure reporting connected to the host's existing monitoring; any nonzero exit is a backup failure, not success.",
+                  'Do not discard errors or append automatic pruning, restore or permission-changing commands.',
+                  'not evidence that a scheduled backup has run or that production backup and restore acceptance is complete.',
+              ]
+              clauses=sum(text in normal for text in required)
+              phase='syntax'
+              def syntax(label,path):
+                  result=subprocess.run(['/bin/sh','-n',str(path)],cwd=own,env={'PATH':'/usr/bin:/bin','HOME':str(own),'TMPDIR':str(own)},stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10,check=False)
+                  for suffix,data in (('out',result.stdout),('err',result.stderr)):
+                      output=own/(label+'.'+suffix)
+                      fd=os.open(output,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+                      with os.fdopen(fd,'wb') as target:
+                          target.write(data)
+                  return result.returncode,int(not result.stdout and not result.stderr)
+              original_rc,original_empty=syntax('original',script)
+              command_rc=None;command_empty=0
+              if command is not None:
+                  parsed=own/'commented-command.sh'
+                  fd=os.open(parsed,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+                  with os.fdopen(fd,'w',encoding='utf-8') as target:
+                      target.write('#!/bin/sh\n'+command+'\n')
+                  command_rc,command_empty=syntax('command',parsed)
+              source_clean=int(bool(clean()))
+              passed=(len(blocks)==1 and len(lines)==3 and commented and len(schedules)==1 and command is not None and clauses==len(required) and original_rc==0 and original_empty==1 and command_rc==0 and command_empty==1 and source_clean==1)
+              emit('OBSERVED',{'cron_blocks':len(blocks),'comment_lines':len(lines),'schedule_lines':len(schedules),'explicit_daily':int(command is not None),'safety_clauses':clauses,'required_clauses':len(required),'original_syntax_executed':1,'original_syntax_rc':original_rc,'original_empty_output':original_empty,'command_syntax_executed':int(command_rc is not None),'command_syntax_rc':command_rc,'command_empty_output':command_empty,'source_clean':source_clean,'contract_passed':int(passed)})
+              print('C69_SCOPE documentation_delivery_and_syntax_only_no_backup_timer_install_daemon_or_runtime_acceptance')
+              raise SystemExit(0 if passed else 1)
+          except SystemExit:
+              raise
+          except Exception as exc:
+              allowed={'AssertionError','OSError','ValueError','TimeoutExpired','KeyError','UnicodeError'}
+              category=type(exc).__name__
+              emit('INVALID',{'phase':phase,'category':category if category in allowed else 'Other'})
+              raise SystemExit(1)
+          PY
+      - name: Always clean this run's owned syntax output and verify the checkout
+        if: always() && steps.python.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python -I -B - <<'PY'
+          import json,os,re,shutil,stat,subprocess
+          from pathlib import Path
+          try:
+              ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+              tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+              assert ws==Path.cwd().resolve(strict=True) and not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+              run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+              assert re.fullmatch('[0-9]+',run) and re.fullmatch('[0-9]+',attempt)
+              own=tmp/('df-c69-doc-'+run+'-'+attempt)
+              present=own.exists() or own.is_symlink()
+              if present:
+                  assert os.environ.get('OWN')==str(own)
+                  info=own.lstat()
+                  assert stat.S_ISDIR(info.st_mode) and not own.is_symlink() and own.resolve(strict=True)==own
+                  assert stat.S_IMODE(info.st_mode)==0o700 and info.st_uid==os.geteuid()
+                  assert (info.st_dev,info.st_ino,info.st_uid)==tuple(int(os.environ[key]) for key in ('OWN_DEV','OWN_INO','OWN_UID'))
+                  assert shutil.rmtree.avoids_symlink_attacks
+                  shutil.rmtree(own)
+              removed=int(not own.exists() and not own.is_symlink())
+              result=subprocess.run(['git','--no-optional-locks','status','--porcelain=v1','--untracked-files=all','--ignored=matching'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,check=False)
+              clean=int(result.returncode==0 and not result.stdout)
+              print('C69_CLEAN '+json.dumps({'owned_present':int(present),'owned_removed':removed,'source_clean':clean},sort_keys=True,separators=(',',':')))
+              assert removed==clean==1
+          except Exception:
+              print('C69_CLEAN_INVALID 1')
+              raise SystemExit(1)
+          PY
