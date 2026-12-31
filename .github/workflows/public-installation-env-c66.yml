@@ -1,0 +1,317 @@
+name: Verify the original installation environment table and declaration
+'on':
+  push:
+    branches: ['codex/public-installation-env-c66-acf828d']
+permissions:
+  contents: read
+jobs:
+  environment:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out the exact public source without persistent credentials
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Select the original Python series without installing dependencies
+        id: python
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Freeze the complete C65 tree and the exact single documentation candidate
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = 'tempforAI/DataFoundation'
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = 'refs/heads/codex/public-installation-env-c66-acf828d'
+          python -I -B - <<'PY'
+          import hashlib,json,os,re,stat,subprocess,sys
+          from pathlib import Path
+          assert sys.version_info[:2]==(3,12)
+          base='acf828d92456880857a269561c41e9e8e07f58db'
+          base_tree='e2068864c6c198c7738a3862a7a0a9056db95ec8'
+          flow='.github/workflows/public-installation-env-c66.yml'
+          doc='docs/14-部署运维与配置.md'
+          old_sha='0ee00ed0b2f481c0ad43304001aef81c0fd7752a'
+          new_sha='4e59cf81782586ed85ad0633530b923d087c1161'
+          old_line,new_line=json.loads(r'''["4. **14-04** `deploy/.env.example` 与 `init-env.sh --example` 输出逐字节一致;总表 89 个变量与代码设置模型的变量集合一致(期四起容器列含 R 的变量与中继配置一致)。","4. **14-04** `deploy/.env.example` 与 `init-env.sh --example` 输出逐字节一致;总表 91 个变量,按 §3.5 检查 5,容器列含 S、W、T 的变量集合与代码设置模型的变量集合一致(期四起容器列含 R 的变量与中继配置一致)。"]''')
+          pins=json.loads(r'''{"deploy/.env.example":["100644","4cd86774ad6648bb25b7e396d5cf325dec0c1aa9"],"deploy/docker-compose.https.yml":["100644","d4c2ef94e3e06318ab7dd59d405cbb63b9463185"],"scripts/check_env.py":["100755","5e38e925a6ae4c35e0d21271b4dcb853932b885b"],"scripts/env-example.template":["100644","4cd86774ad6648bb25b7e396d5cf325dec0c1aa9"],"scripts/init-env.sh":["100755","6914bdf7b5fab4a89c00ee734b5a593ffe8f0412"],"scripts/init_env.py":["100755","62660dbe41272522c2040b30667e786c0d7b86ca"],"server/datafoundation/config.py":["100644","53dc29de7adde05c1c7fb9c0b49d6e2a41a4ff60"]}''')
+          def git(*args):
+              return subprocess.check_output(['git','--no-optional-locks',*args])
+          def parents(commit):
+              return git('show','-s','--format=%P',commit).decode('ascii').strip().split()
+          def tree(commit):
+              found={}
+              for record in git('ls-tree','-rz',commit).split(b'\0'):
+                  if not record:
+                      continue
+                  meta,name=record.split(b'\t',1)
+                  mode,kind,sha=meta.decode('ascii').split()
+                  path=name.decode('utf-8')
+                  assert path not in found and '\n' not in path and '\r' not in path
+                  found[path]=(mode,kind,sha)
+              return found
+          head=os.environ['GITHUB_SHA']
+          assert re.fullmatch(r'[0-9a-f]{40}',head)
+          assert git('rev-parse','HEAD').decode('ascii').strip()==head
+          assert git('rev-parse',base+'^{tree}').decode('ascii').strip()==base_tree
+          ancestry=parents(head)
+          assert len(ancestry)==1
+          direct=ancestry[0]
+          baseline=head if direct==base else direct
+          assert parents(baseline)==[base]
+          original=tree(base);first=tree(baseline);current=tree(head)
+          assert len(original)==1435 and len(first)==len(current)==1436
+          assert all(mode in ('100644','100755') and kind=='blob' for mode,kind,_ in original.values())
+          assert set(first)-set(original)=={flow} and set(first)==set(current)
+          assert all(first[path]==entry for path,entry in original.items())
+          assert first[flow][:2]==('100644','blob')
+          assert original[doc]==('100644','blob',old_sha)
+          assert len(pins)==7
+          assert all(original[path]==(mode,'blob',sha) for path,(mode,sha) in pins.items())
+          if direct==base:
+              assert head==baseline and current==first
+              stage='baseline'
+          else:
+              assert direct==baseline and head!=baseline
+              assert {path for path in first if first[path]!=current[path]}=={doc}
+              assert current[doc]==('100644','blob',new_sha)
+              stage='product'
+          assert current[flow]==first[flow]
+          for path in {*pins,flow,doc}:
+              assert git('hash-object','--no-filters','--',path).decode('ascii').strip()==current[path][2]
+          old_text=git('show',base+':'+doc).decode('utf-8')
+          text=Path(doc).read_text(encoding='utf-8')
+          assert old_text.count(old_line)==1 and old_text.count(new_line)==0
+          assert [line for line in old_text.splitlines() if line.startswith('4. **14-04** ')]==[old_line]
+          expected=old_line if stage=='baseline' else new_line
+          assert [line for line in text.splitlines() if line.startswith('4. **14-04** ')]==[expected]
+          restored=text if stage=='baseline' else text.replace(new_line,old_line,1)
+          assert restored==old_text
+          restored_bytes=restored.encode('utf-8')
+          assert hashlib.sha1(b'blob '+str(len(restored_bytes)).encode('ascii')+b'\0'+restored_bytes).hexdigest()==old_sha
+          for path in (Path('.env'),Path('deploy/.env')):
+              assert not path.exists() and not path.is_symlink()
+          assert not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching')
+          ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+          tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          assert ws==Path.cwd().resolve(strict=True)
+          assert not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+          run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+          assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+          own=tmp/f'df-c66-env-{run}-{attempt}'
+          assert own.parent==tmp and not own.exists() and not own.is_symlink()
+          own.mkdir(mode=0o700)
+          info=own.lstat()
+          assert stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode)==0o700 and info.st_uid==os.geteuid()
+          with open(os.environ['GITHUB_ENV'],'a',encoding='utf-8') as handle:
+              print('OWN='+str(own),file=handle)
+              print('C66_STAGE='+stage,file=handle)
+              for key,value in (('OWN_DEV',info.st_dev),('OWN_INO',info.st_ino),('OWN_UID',info.st_uid)):
+                  print(f'{key}={value}',file=handle)
+          for name in ('home','tmp'):
+              (own/name).mkdir(mode=0o700)
+          print('C66_SOURCE '+json.dumps({'stage':stage,'original':1435,'current':1436,'added_workflow':1,'modified_docs':int(stage=='product'),'pinned_inputs':len(pins)},sort_keys=True,separators=(',',':')))
+          PY
+      - name: Run only the original ordinary table example and AST-model checks
+        id: checks
+        if: "!cancelled() && steps.source.outcome == 'success'"
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          py="$(command -v python)"
+          rc=0
+          env -i "PATH=$(dirname "$py"):/usr/bin:/bin" "HOME=$OWN/home" "TMPDIR=$OWN/tmp" \
+            PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 LC_ALL=C.UTF-8 \
+            "C66_ROOT=$GITHUB_WORKSPACE" "C66_OWN=$OWN" "C66_STAGE=$C66_STAGE" \
+            timeout 120s "$py" -I -B - >"$OWN/checks.log" 2>&1 <<'PY' || rc=$?
+          import contextlib,io,json,os,re,runpy,sys
+          from pathlib import Path
+          assert sys.version_info[:2]==(3,12)
+          root=Path(os.environ['C66_ROOT']).resolve(strict=True)
+          own=Path(os.environ['C66_OWN']).resolve(strict=True)
+          stage=os.environ['C66_STAGE']
+          assert stage in ('baseline','product') and Path.cwd().resolve(strict=True)==root
+          assert not own.is_relative_to(root) and not root.is_relative_to(own)
+          groups={
+              'TABLE':{'parse_completed':0,'completed':0,'problems':0,'exceptions':0,'rows':0,'unique':0,'stats_total':0},
+              'EXAMPLE':{'completed':0,'problems':0,'notes':0,'exceptions':0,'names':0,'df_names':0,'df_unique':0,'expected_names':0,'missing_names':0,'extra_names':0,'caddy_present':0},
+              'MODEL':{'completed':0,'problems':0,'notes':0,'exceptions':0,'app_table_names':0,'model_names':0,'missing_names':0,'extra_names':0,'caddy_in_model':0},
+              'CONTRACT':{'completed':0,'problems':0,'exceptions':0,'declaration_lines':0,'declaration_numbers':0,'declared_total':0,'table_total':0,'table_unique':0,'stats_total':0,'declared_matches_table':0,'table_matches_stats':0,'expected_table_91':0,'caddy_rows':0,'caddy_compose_only':0}
+          }
+          private=io.StringIO()
+          namespace=None
+          load_exceptions=0
+          with contextlib.redirect_stdout(private),contextlib.redirect_stderr(private):
+              try:
+                  namespace=runpy.run_path(str(root/'scripts/check_env.py'),run_name='c66_original_source')
+              except Exception:
+                  load_exceptions=1
+          rows=None;stats=''
+          if namespace is not None:
+              with contextlib.redirect_stdout(private),contextlib.redirect_stderr(private):
+                  try:
+                      rows,stats=namespace['parse_table'](root/'docs/14-部署运维与配置.md')
+                      groups['TABLE']['parse_completed']=1
+                  except Exception:
+                      groups['TABLE']['exceptions']+=1
+              if rows is not None:
+                  problems=[]
+                  with contextlib.redirect_stdout(private),contextlib.redirect_stderr(private):
+                      try:
+                          namespace['check_table'](rows,stats,problems)
+                          groups['TABLE']['completed']=1
+                      except Exception:
+                          groups['TABLE']['exceptions']+=1
+                  groups['TABLE']['problems']=len(problems)
+                  for label,function in (('EXAMPLE','check_env_example'),('MODEL','check_config')):
+                      problems=[];notes=[]
+                      with contextlib.redirect_stdout(private),contextlib.redirect_stderr(private):
+                          try:
+                              namespace[function](root,rows,problems,notes)
+                              groups[label]['completed']=1
+                          except Exception:
+                              groups[label]['exceptions']+=1
+                      groups[label]['problems']=len(problems)
+                      groups[label]['notes']=len(notes)
+                  try:
+                      table={row.name for row in rows}
+                      statistics=re.findall(r'总表共\s*(\d+)\s*个',stats)
+                      total=int(statistics[0]) if len(statistics)==1 else 0
+                      groups['TABLE'].update(rows=len(rows),unique=len(table),stats_total=total)
+                      caddy={'DF_CADDY_HTTP_PORT','DF_CADDY_HTTPS_PORT'}
+                      names=namespace['env_example_names'](root/'deploy/.env.example')
+                      df_names=[name for name in names if name.startswith('DF_')]
+                      example=set(df_names)
+                      expected={row.name for row in rows if not row.containers & {'I','F'} and '由 compose 映射' not in row.default}
+                      groups['EXAMPLE'].update(names=len(names),df_names=len(df_names),df_unique=len(example),expected_names=len(expected),missing_names=len(expected-set(names)),extra_names=len(example-table),caddy_present=len(caddy & example))
+                  except Exception:
+                      groups['EXAMPLE']['exceptions']+=1
+                  try:
+                      app={row.name for row in rows if row.containers & namespace['APP_CONTAINERS']}
+                      model=namespace['config_names'](root/'server/datafoundation/config.py')
+                      groups['MODEL'].update(app_table_names=len(app),model_names=len(model),missing_names=len(app-model),extra_names=len(model-app),caddy_in_model=len(caddy & model))
+                  except Exception:
+                      groups['MODEL']['exceptions']+=1
+                  try:
+                      text=(root/'docs/14-部署运维与配置.md').read_text(encoding='utf-8')
+                      lines=[line for line in text.splitlines() if line.startswith('4. **14-04** ')]
+                      numbers=re.findall(r'总表\s+(\d+)\s+个变量',lines[0]) if len(lines)==1 else []
+                      declared=int(numbers[0]) if len(numbers)==1 else 0
+                      caddy_rows=[row for row in rows if row.name in caddy]
+                      only=sum(row.containers==frozenset({'C'}) for row in caddy_rows)
+                      same=declared==len(rows)==len(table)
+                      stat_same=total==len(rows)==len(table) and len(statistics)==1
+                      known=total==len(rows)==len(table)==91
+                      caddy_ok=len(caddy_rows)==only==2 and groups['EXAMPLE']['caddy_present']==2 and groups['MODEL']['caddy_in_model']==0
+                      valid=len(lines)==len(numbers)==1 and same and stat_same and known and caddy_ok
+                      groups['CONTRACT'].update(completed=1,problems=int(not valid),declaration_lines=len(lines),declaration_numbers=len(numbers),declared_total=declared,table_total=len(rows),table_unique=len(table),stats_total=total,declared_matches_table=int(same),table_matches_stats=int(stat_same),expected_table_91=int(known),caddy_rows=len(caddy_rows),caddy_compose_only=only)
+                  except Exception:
+                      groups['CONTRACT']['exceptions']+=1
+          complete=all(item['completed']==1 for item in groups.values())
+          good=complete and not load_exceptions and all(item['problems']==item['exceptions']==0 and item.get('notes',0)==0 for item in groups.values())
+          result={'stage':stage,'load_exceptions':load_exceptions,'complete':int(complete),'passed':int(good),'groups':groups}
+          output=own/'evidence.json'
+          with output.open('x',encoding='utf-8') as stream:
+              json.dump(result,stream,sort_keys=True,separators=(',',':'))
+              stream.write('\n')
+          raise SystemExit(0 if good else 1)
+          PY
+          printf '%s\n' "$rc" >"$OWN/checks.rc"
+          printf 'C66_CHECK_RC %s\n' "$rc"
+          exit "$rc"
+      - name: Report actual safe counts including failed or uncompleted original checks
+        id: evidence
+        if: always() && !cancelled() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python -I -B - <<'PY'
+          import json,os,re
+          from pathlib import Path
+          own=Path(os.environ['OWN'])
+          expected={
+              'TABLE':{'parse_completed','completed','problems','exceptions','rows','unique','stats_total'},
+              'EXAMPLE':{'completed','problems','notes','exceptions','names','df_names','df_unique','expected_names','missing_names','extra_names','caddy_present'},
+              'MODEL':{'completed','problems','notes','exceptions','app_table_names','model_names','missing_names','extra_names','caddy_in_model'},
+              'CONTRACT':{'completed','problems','exceptions','declaration_lines','declaration_numbers','declared_total','table_total','table_unique','stats_total','declared_matches_table','table_matches_stats','expected_table_91','caddy_rows','caddy_compose_only'}
+          }
+          try:
+              rcfile=own/'checks.rc';report=own/'evidence.json'
+              rc_text=rcfile.read_text(encoding='ascii').strip() if rcfile.is_file() else ''
+              valid_rc=bool(re.fullmatch(r'[0-9]{1,3}',rc_text))
+              rc=int(rc_text) if valid_rc else 255
+              if not report.is_file():
+                  for label in expected:
+                      print('C66_'+label+' '+json.dumps({'evidence_available':0,'completed':0},sort_keys=True,separators=(',',':')))
+                  print('C66_EVIDENCE '+json.dumps({'available':0,'rc_present':int(valid_rc),'rc':rc},sort_keys=True,separators=(',',':')))
+                  raise SystemExit(1)
+              result=json.loads(report.read_text(encoding='utf-8'))
+              assert type(result) is dict and set(result)=={'stage','load_exceptions','complete','passed','groups'}
+              assert result['stage']==os.environ['C66_STAGE'] and result['stage'] in ('baseline','product')
+              assert all(type(result[key]) is int and result[key] in (0,1) for key in ('load_exceptions','complete','passed'))
+              groups=result['groups']
+              assert type(groups) is dict and set(groups)==set(expected)
+              for label,keys in expected.items():
+                  values=groups[label]
+                  assert type(values) is dict and set(values)==keys
+                  assert all(type(number) is int and 0<=number<=10000 for number in values.values())
+                  assert values['completed'] in (0,1)
+                  print('C66_'+label+' '+json.dumps(values,sort_keys=True,separators=(',',':')))
+              calculated=all(item['completed']==1 and item['problems']==0 and item['exceptions']==0 and item.get('notes',0)==0 for item in groups.values()) and result['load_exceptions']==0
+              assert result['complete']==int(all(item['completed']==1 for item in groups.values()))
+              assert result['passed']==int(calculated)
+              print('C66_EVIDENCE '+json.dumps({'available':1,'stage':result['stage'],'load_exceptions':result['load_exceptions'],'complete':result['complete'],'passed':result['passed'],'rc_present':int(valid_rc),'rc':rc},sort_keys=True,separators=(',',':')))
+              assert valid_rc and rc==0 and calculated
+              print('C66_SCOPE original_table_example_and_AST_model_no_generation_or_Compose_runtime')
+          except SystemExit:
+              raise
+          except Exception:
+              print('C66_EVIDENCE_INVALID 1')
+              raise SystemExit(1)
+          PY
+      - name: Verify unchanged checkout and remove only this run's owned temporary output
+        if: always() && steps.python.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python -I -B - <<'PY'
+          import json,os,re,shutil,stat,subprocess
+          from pathlib import Path
+          ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+          tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          assert ws==Path.cwd().resolve(strict=True)
+          assert not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+          run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+          assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+          own=tmp/f'df-c66-env-{run}-{attempt}'
+          present=own.exists() or own.is_symlink()
+          if present:
+              assert os.environ.get('OWN')==str(own) and own.parent==tmp
+              info=own.lstat()
+              assert stat.S_ISDIR(info.st_mode) and not own.is_symlink() and own.resolve(strict=True)==own
+              assert info.st_uid==os.geteuid() and stat.S_IMODE(info.st_mode)==0o700
+              identity=tuple(int(os.environ[key]) for key in ('OWN_DEV','OWN_INO','OWN_UID'))
+              assert (info.st_dev,info.st_ino,info.st_uid)==identity
+              assert shutil.rmtree.avoids_symlink_attacks
+              shutil.rmtree(own)
+          removed=not own.exists() and not own.is_symlink()
+          def git(*args):
+              return subprocess.check_output(['git','--no-optional-locks',*args])
+          clean=(git('rev-parse','HEAD').decode('ascii').strip()==os.environ['GITHUB_SHA'] and not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching'))
+          print('C66_CLEAN '+json.dumps({'owned_present':int(present),'owned_removed':int(removed),'source_clean':int(bool(clean))},sort_keys=True,separators=(',',':')))
+          assert removed and clean
+          PY
