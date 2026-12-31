@@ -196,6 +196,12 @@ def main() -> int:
             "DF_PG_OWNER_PASSWORD": secrets.token_hex(24),
             "DF_PG_APP_PASSWORD": secrets.token_hex(24),
         }
+        if a.tier == "1" and not a.no_worker:
+            vals.update(
+                DF_WORKER_MEM_LIMIT="1g",
+                DF_WORKER_CPUS="1.0",
+                DF_WORKER_CONCURRENCY="1",
+            )
         if a.external_pg:
             vals.update(DF_DB_URL=dsn(a.db_url), DF_DB_ADMIN_URL=dsn(a.db_admin_url))
         if a.pairing_code:
