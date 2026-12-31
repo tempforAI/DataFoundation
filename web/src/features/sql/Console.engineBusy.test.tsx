@@ -89,7 +89,7 @@ function signal(index: number): AbortSignal {
   return value;
 }
 function runButton(): HTMLButtonElement {
-  const node = screen.getByRole('button', { name: /^运\s*行$/ });
+  const node = screen.getByRole('button', { name: /^(?:loading )?运\s*行$/ });
   if (!(node instanceof HTMLButtonElement)) throw new Error('Expected the existing run button');
   return node;
 }

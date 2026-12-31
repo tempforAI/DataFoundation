@@ -13,7 +13,7 @@ jobs:
       - name: Check out only the exact public candidate
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Verify the frozen original tree and exactly the reviewed console edits
         id: source
@@ -36,14 +36,25 @@ jobs:
           assert git('rev-parse','HEAD').decode().strip()==head and git('rev-parse',base+'^{tree}').decode().strip()=='8336f242dc4f96ed09efcb13fc37c42fa5a7fdba'
           orig=tree(base);here=tree(head);prev=parent(head)
           assert len(orig)==1426 and flow not in orig and test not in orig and len(here)==1428
-          assert orig[ui]==blob('42a91b0a88835d9449df7fc4d76f8a6d220624f5') and here[flow][:2]==('100644','blob') and here[test]==blob('9a6b8ec3d84bdcee96ba2c01302793a6ed5a74d7')
+          assert orig[ui]==blob('42a91b0a88835d9449df7fc4d76f8a6d220624f5') and here[flow][:2]==('100644','blob') and here[test]==blob('551aeb6ba2ba281d93e4201f05f1c4b3e02535d8')
           frozen=json.loads(r'''{"web/package.json":"8c5f0f840f91eac285d5eb8f7c3662f410354b74","web/package-lock.json":"0f653ffe0b91994b6090f4a6482cf3ad01eeb583","web/tsconfig.json":"58ec6ef3518356c7c916c33bbbfa898165678940","web/vite.config.ts":"68184d069b95eb956a96c6e8190f7217fb64ebe9","web/eslint.config.js":"4ded14860402274adf58defb1a7c376a3cd49c7f","web/index.html":"f7250b571e6928bef687b400ea14a53b17fcc566","web/scripts/check-startup-budget.mjs":"87aebf6f202243f939e77e7a07c98d6a46cdd37a","web/scripts/measure-startup-budget.mjs":"4e1cdd36ea91126c177e8f3a55b4164566243f62","web/scripts/arch-check.mjs":"af6d10662551785a785504d8b6de902035bdc898","web/src/app/router.tsx":"992958afbc4a5a3760a763b5344739b3efa1708c","web/src/app/App.tsx":"5ce9e1a11643ec806b1a49caf494534b12feda87","web/src/app/Home.tsx":"2fb74382e08b8d437b3e9b8639b15be055feaedd","web/src/app/session.tsx":"28dd71b760178ef9951b17e53f5225a5ae9e8252","web/src/main.tsx":"b5c8f173b2e66a0fc61c55bf05ff60bea3c8d57e","web/src/api/client.ts":"82ba5441f056ef18ea227c740737714feb1da9b0","web/src/api/schema.d.ts":"68d82acf82b1ce7bed3c671bab1ff512756f6151","web/src/api/openapi.json":"73e897cfd58dd2bd0edccf843177fc4e1986cea3","web/src/api/errors.ts":"8543a3fa522cfda23155a4df37b827c2a1e7983b","web/src/shared/useRequest.ts":"ebd62f391146f27ba41bd1b5f6650130c4da6964","web/src/shared/RequestState.tsx":"db4dfcac8d62f9f11a545e98131fc8378cb032bf","web/src/shared/RequestIdHint.tsx":"4d09c9574fc92eb3273e3c768558789ebf4cc317","web/src/features/sql/model.ts":"d24cea4e37d9e3be7da6e3bff68bc5bdfd949e9a","web/src/features/sql/workspace.tsx":"4548d7b917a51f8c6eb471078b147c7b6233f478","web/src/features/sql/QueryResultPanel.tsx":"c9fde7e84585cd5817989afa69f06cc662288dde","web/src/features/sql/VirtualResultRows.tsx":"a24a5cedcb1d3a28c47eed392ac9091fa76c2eb4","web/src/features/sql/Console.test.tsx":"4f64ac225388a5c121c4fdd46d7d91423210e67a","web/src/api/client.test.ts":"d1db646a067ee4fb2a9badc8c1b6e8da64fe7e0f","server/datafoundation/api/errors.py":"b776549c0f3d33992044dcf1fb351aa37459a8c1","server/datafoundation/api/queries.py":"9d42c27124f45e49438093a452e1bc18124e2ef8","server/datafoundation/gateway/admission.py":"238f61573295264d956bb58d75a1770fe7f69df9",".github/workflows/public-file-version-polling-c52.yml":"70a62c1c27f2ddbd0252e60444d341b3319586ef"}''')
           for path,h in frozen.items():assert orig[path]==here[path]==blob(h)
+          first='b159b109db503c0b8cdecc95589aed5214ff1b31';first_tree='a8b658baa3392e41f575d7f73ea03414c9d0fd61'
+          assert parent(first)==base and git('rev-parse',first+'^{tree}').decode().strip()==first_tree
+          assert tree(first)==orig|{flow:blob('4fb95dbe5ff08b9dbca7b794ee809cf18ea1305e'),test:blob('9a6b8ec3d84bdcee96ba2c01302793a6ed5a74d7')}
+          fix_before=git('show',first+':'+test);fix_after=git('show',head+':'+test)
+          original="  const node = screen.getByRole('button', { name: /^运\\s*行$/ });".encode();corrected="  const node = screen.getByRole('button', { name: /^(?:loading )?运\\s*行$/ });".encode()
+          assert fix_before.count(original)==fix_after.count(corrected)==1 and fix_after.replace(corrected,original)==fix_before
+          gate_before=git('show',first+':'+flow);gate_after=git('show',head+':'+flow)
+          top=b'      - name: Verify the frozen '+b'original tree';commands=b'      - name: Set up the original '+b'Node build series\n'
+          assert gate_before.count(top)==gate_after.count(top)==gate_before.count(commands)==gate_after.count(commands)==1
+          assert gate_before.split(top)[0].replace(b'fetch-depth: 3',b'fetch-depth: 4')==gate_after.split(top)[0]
+          assert gate_before.split(commands)[1]==gate_after.split(commands)[1]
           baseline=orig|{flow:here[flow],test:here[test]}
           if here==baseline:
-              assert prev==base;phase='baseline'
+              assert prev==first;phase='baseline'
           else:
-              assert tree(prev)==baseline and parent(prev)==base
+              assert tree(prev)==baseline and parent(prev)==first
               assert here==baseline|{ui:blob('37f79dd4f745bfebab2c467331d279e67fe03ceb')}
               before=git('show',base+':'+ui);after=git('show',head+':'+ui)
               before_lines=before.splitlines(keepends=True);changed=after.splitlines(keepends=True)
