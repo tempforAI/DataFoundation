@@ -1,0 +1,216 @@
+name: Generate the optional catalog freshness query binding using the original toolchain
+'on':
+  push:
+    branches: ['codex/public-catalog-stale-bindings-c51-78af157']
+    paths: ['.github/workflows/public-catalog-stale-binding-generation-c51.yml']
+permissions:
+  contents: read
+jobs:
+  generate:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CI: 'true'
+      PYTHONDONTWRITEBYTECODE: '1'
+      BASE: '78af157aaf4245385d29630fafce6ce853443551'
+    steps:
+      - name: Check out the public source fixture without a write credential
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact parent, original 1421 files and sole generation workflow
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = tempforAI/DataFoundation && test "$GITHUB_REF" = 'refs/heads/codex/public-catalog-stale-bindings-c51-78af157'
+          python3 - <<'PY'
+          import json, os, subprocess
+          def git(*args):return subprocess.check_output(["git",*args])
+          base=os.environ["BASE"]; head=os.environ["GITHUB_SHA"]; flow=".github/workflows/public-catalog-stale-binding-generation-c51.yml"
+          assert git("rev-parse","HEAD").decode().strip()==head
+          parents=[line.split()[1].decode() for line in git("cat-file","-p",head).split(b"\n\n",1)[0].splitlines() if line.startswith(b"parent ")]
+          assert parents==[base] and git("rev-parse",base+"^{tree}").decode().strip()=="f4c211d17c1be8ac96d13c82f8d67024219ac4fa"
+          old=git("ls-tree","-rz",base).split(b"\0")[:-1]; new=git("ls-tree","-rz",head).split(b"\0")[:-1]
+          only=[r for r in new if r.endswith(b"\t"+flow.encode())]
+          assert len(old)==1421 and len(new)==1422 and len(only)==1 and only[0].startswith(b"100644 blob ")
+          assert old==[r for r in new if r!=only[0]]
+          for p,h in json.loads(r'''{"server/datafoundation/api/export_openapi.py":"2d60004fa189d5e749dce21fccce71f63fd2c2c3","server/requirements-dev.lock":"8f9d43149dc7c471e772897b6435081ac193b255","web/package-lock.json":"0f653ffe0b91994b6090f4a6482cf3ad01eeb583","web/package.json":"8c5f0f840f91eac285d5eb8f7c3662f410354b74","web/scripts/api-check.mjs":"041c1e8ca85e4d1c6260f2f7ac9b1a237d9e5662","web/scripts/gen-api.mjs":"c35f7714b248b871d97ef09ef69158089fd773fe","web/src/api/openapi.json":"91329ac89842da9f8a62ad61c68d9f757afafa7b","web/src/api/schema.d.ts":"0bf9be2f72c761899b26d5c49836de98472d9d89"}''').items():
+              assert git("rev-parse",head+":"+p).decode().strip()==h
+          assert not git("status","--porcelain=v1","--untracked-files=all")
+          print("C51_GENERATOR_SOURCE original=1421 generation_workflow_only=1")
+          PY
+      - name: Set up the supported original Python
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Set up the exact existing Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Create the isolated 333-source export copy and install only original locks
+        id: prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node -p process.versions.node)" = 24.22.3
+          python -c 'import sys; assert sys.version_info[:2]==(3,12)'
+          own="$RUNNER_TEMP/df-c51-generation-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >> "$GITHUB_ENV"
+          mkdir -m 700 "$own/project" "$own/tmp"
+          git archive "$BASE" server/datafoundation web/package.json web/package-lock.json web/scripts/api-check.mjs web/scripts/gen-api.mjs web/src/api/openapi.json web/src/api/schema.d.ts | tar -xf - -C "$own/project"
+          COPY="$own/project" python3 - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          root=Path(os.environ["COPY"])
+          files=sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
+          web=["web/package-lock.json","web/package.json","web/scripts/api-check.mjs","web/scripts/gen-api.mjs","web/src/api/openapi.json","web/src/api/schema.d.ts"]
+          assert len(files)==333 and sum(p.startswith("server/datafoundation/") for p in files)==327
+          assert [p for p in files if p.startswith("web/")]==web
+          for p in files:
+              f=root/p; assert not f.is_symlink() and f.resolve()==f
+              assert subprocess.check_output(["git","hash-object","--",f])==subprocess.check_output(["git","rev-parse",os.environ["BASE"]+":"+p])
+          PY
+          python -m venv "$own/venv"
+          "$own/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$own/venv/bin/python" -m pip check
+          echo "DF_PYTHON=$own/venv/bin/python" >> "$GITHUB_ENV"
+          echo "TMPDIR=$own/tmp" >> "$GITHUB_ENV"
+          npm ci --prefix "$own/project/web" --no-audit --no-fund
+      - name: Prove the original C50 generated files with the original repository command
+        shell: bash
+        run: cd "$OWN/project/web" && npm run api:check
+      - name: Apply only two reviewed backend sources in the disposable copy
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          root=Path(os.environ["OWN"])/"project"
+          reviewed=json.loads(r'''[["server/datafoundation/connect/catalog_routes.py","6aa9147a568afce1823c545f54bf390441b413f1","bb60ee4d6466af1b80b2e1853bcb71ebf2f4bb16",[[4,["from typing import Literal\n"],["from typing import Literal, TypedDict\n"]],[29,[],["class _StaleFilter(TypedDict, total=False):\n","    stale: bool\n","\n","\n"]],[70,[],["    stale: Literal[\"true\", \"false\"] | None = None,\n"]],[71,[],["    stale_filter: _StaleFilter = {}\n","    if stale is not None:\n","        if len(request.query_params.getlist(\"stale\")) > 1:\n","            raise ApiError(\"validation_failed\")\n","        stale_filter[\"stale\"] = stale == \"true\"\n"]],[82,[],["            **stale_filter,\n"]]]],["server/datafoundation/connect/catalog_read.py","cf6cdc8ff337c2b64c5bb7b2fc863a81c17acfb5","884e379f7dbac7a8ee0f0993fceab8f67331d985",[[501,[],["        stale: bool | None = None,\n"]],[519,[],["                and (stale is None or v.freshness.stale is stale)\n"]]]]]''')
+          assert sorted(x[0] for x in reviewed)==["server/datafoundation/connect/catalog_read.py","server/datafoundation/connect/catalog_routes.py"]
+          def oid(p):return subprocess.check_output(["git","hash-object","--",p],text=True).strip()
+          for path,old,new,edits in reviewed:
+              p=root/path;assert p.resolve()==p and p.is_file() and not p.is_symlink() and oid(p)==old
+              rows=p.read_bytes().decode().splitlines(keepends=True)
+              for ix,before,after in reversed(edits):
+                  assert rows[ix:ix+len(before)]==before
+                  rows[ix:ix+len(before)]=after
+              p.write_bytes("".join(rows).encode())
+              assert oid(p)==new
+          print("C51_GENERATOR_COPY 327 package sources and six web files, only two source preimages replaced")
+          PY
+      - name: Generate in the isolated copy with the original exporter and locked TypeScript emitter
+        shell: bash
+        run: cd "$OWN/project/web" && npm run api:update
+      - name: Recheck both generated files byte-for-byte using the original command
+        shell: bash
+        run: cd "$OWN/project/web" && npm run api:check
+      - name: Accept only one exact local parameter and one generated query member
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PHASE=generation CANDIDATE_ROOT="$OWN/project"
+          python3 - <<'PY'
+          import os, subprocess
+          from pathlib import Path
+          root=Path(os.environ["CANDIDATE_ROOT"]); base=os.environ["BASE"]
+          web=["web/package-lock.json","web/package.json","web/scripts/api-check.mjs","web/scripts/gen-api.mjs","web/src/api/openapi.json","web/src/api/schema.d.ts"]
+          frozen={}
+          for line in subprocess.check_output(["git","ls-tree","-rz",base,"--","server/datafoundation",*web]).split(b"\0"):
+              if not line:continue
+              meta,name=line.split(b"\t",1); mode,kind,oid=meta.decode().split(); assert kind=="blob"
+              frozen[name.decode()]=oid
+          actual=sorted(p.relative_to(root).as_posix() for p in (root/"server/datafoundation").rglob("*") if p.is_file())
+          assert len(frozen)==333 and len(actual)==327 and set(actual+web)==set(frozen)
+          changed={}
+          for p,h in frozen.items():
+              f=root/p; assert f.resolve()==f and f.is_file() and not f.is_symlink()
+              oid=subprocess.check_output(["git","hash-object","--",f],text=True).strip()
+              if oid!=h:changed[p]=oid
+          known={"server/datafoundation/connect/catalog_routes.py":"bb60ee4d6466af1b80b2e1853bcb71ebf2f4bb16","server/datafoundation/connect/catalog_read.py":"884e379f7dbac7a8ee0f0993fceab8f67331d985"}
+          assert set(changed)==set(known)|{"web/src/api/openapi.json","web/src/api/schema.d.ts"}
+          assert all(changed[k]==v for k,v in known.items())
+          print("C51_GENERATOR_COPY_DIFF total=333 unchanged=329 reviewed_sources=2 generated_bindings=2")
+          PY
+          python3 - <<'PY'
+          import difflib, hashlib, json, os, subprocess
+          from pathlib import Path
+          
+          base = os.environ["BASE"]
+          phase = os.environ["PHASE"]
+          root = Path(os.environ.get("CANDIDATE_ROOT", os.environ["GITHUB_WORKSPACE"]))
+          schema = "web/src/api/openapi.json"
+          types = "web/src/api/schema.d.ts"
+          route = "/api/v1/datasets"
+          operation = "list_datasets_api_v1_datasets_get"
+          def git(*args, data=None):
+              return subprocess.check_output(["git", "-C", os.environ["GITHUB_WORKSPACE"], *args], input=data)
+          def oid(data):
+              return git("hash-object", "--stdin", data=data).decode().strip()
+          def render(doc):
+              return (json.dumps(doc, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode()
+          old = {p:git("show",base+":"+p) for p in (schema,types)}
+          new = {p:(root/p).read_bytes() for p in (schema,types)}
+          assert oid(old[schema])=="91329ac89842da9f8a62ad61c68d9f757afafa7b"
+          assert oid(old[types])=="0bf9be2f72c761899b26d5c49836de98472d9d89"
+          before = json.loads(old[schema]); after = json.loads(new[schema])
+          assert render(before)==old[schema] and render(after)==new[schema]
+          assert len(before["paths"])==79 and len(before["components"]["schemas"])==186
+          orig = before["paths"][route]["get"]
+          assert orig["operationId"]==operation
+          assert [p["name"] for p in orig["parameters"]]==["space","kind","q","quality_status","owner_id","limit","offset","sort"]
+          prefix = "// 由 gen-api 生成,勿手改。输入 src/api/openapi.json 的 SHA-256:"
+          a=old[types].decode().splitlines(keepends=True); b=new[types].decode().splitlines(keepends=True)
+          assert a[0]==prefix+hashlib.sha256(old[schema]).hexdigest()+"\n"
+          assert b[0]==prefix+hashlib.sha256(new[schema]).hexdigest()+"\n"
+          if phase=="baseline":
+              assert old==new
+              print("C51_BINDING_SCOPE",phase,"paths=79 models=186 original_parameters=8 original_bytes=true")
+          else:
+              assert phase in ("filter","generation")
+              params=after["paths"][route]["get"]["parameters"]
+              assert len(params)==9 and params[:-1]==orig["parameters"]
+              p=params.pop()
+              shape={"anyOf":[{"enum":["true","false"],"type":"string"},{"type":"null"}],"title":"Stale"}
+              assert p=={"in":"query","name":"stale","required":False,"schema":shape}
+              assert after==before and render(after)==old[schema]
+              assert a[0]!=b[0]
+              marker="    "+operation+": {\n"
+              assert b.count(marker)==1
+              section=b.index(marker); begin=b.index("            query?: {\n",section+1); end=b.index("            };\n",begin+1)
+              assert begin==section+2 and b[section+1]=="        parameters: {\n"
+              added='                stale?: ("true" | "false") | null;\n'
+              assert b[begin:end].count(added)==1 and b[end-1]==added and b[end-2]=="                sort?: string;\n"
+              assert b[1:end-1]+b[end:]==a[1:]
+              print("C51_BINDING_SCOPE",phase,"paths=79 models=186 old_parameters=8 actual_parameters=9 sole_optional_stale=true sole_ts_property=true verified_input_sha256=true")
+              for path in (schema,types):
+                  stat={"path":path,"sha":oid(new[path]),"size":len(new[path])}
+                  if phase=="generation":
+                      patch="".join(difflib.unified_diff(old[path].decode().splitlines(keepends=True), new[path].decode().splitlines(keepends=True),fromfile="a/"+path,tofile="b/"+path,n=2))
+                      assert 0<len(patch.encode())<6500 and patch.startswith("--- a/"+path+"\n+++ b/"+path+"\n")
+                      stat["patch"]=patch
+                      print("GENERATED_BINDING="+json.dumps(stat,ensure_ascii=True,separators=(",",":")))
+                  else:
+                      print("C51_CURRENT_BINDING="+json.dumps(stat,separators=(",",":")))
+          PY
+      - name: Verify the original checkout is unchanged and remove only owned generation outputs
+        if: always() && !cancelled() && steps.source.outcome == 'success' && env.OWN != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$OWN" = "$RUNNER_TEMP/df-c51-generation-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -d "$OWN" && test ! -L "$OWN"
+          clean=0
+          git diff --exit-code -- . || clean=1
+          test -z "$(git status --porcelain=v1 --untracked-files=all)" || clean=1
+          rm -r -- "$OWN"; test ! -e "$OWN"
+          test "$clean" -eq 0
+          echo "C51_GENERATOR_CLEAN original_checkout_unchanged=true owned_copy_removed=true"
