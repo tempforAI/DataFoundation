@@ -15,6 +15,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -73,7 +74,7 @@ def _copy_sources(work: Path) -> None:
         _require(target.read_bytes() == data, "C61 temporary input must match original bytes")
 
 
-def _environment(work: Path) -> tuple[dict[str, str], str]:
+def _environment(work: Path, socket: Path) -> tuple[dict[str, str], str]:
     python = Path(sys.executable).resolve().parent
     _require((python / "python3").is_file(), "C61 original Python executable must be available")
     docker = shutil.which("docker", path="/usr/local/bin:/usr/bin:/bin")
@@ -81,8 +82,7 @@ def _environment(work: Path) -> tuple[dict[str, str], str]:
         raise AssertionError("C61 original Docker CLI must be available")
     for name in ("home", "tmp", "docker-config", "private"):
         (work / name).mkdir(mode=0o700)
-    socket = work / "private" / "no-daemon.sock"
-    _require(not socket.exists(), "C61 Docker socket must not exist")
+    _require(not socket.exists() and not socket.is_symlink(), "C61 Docker socket must not exist")
     env = {
         "PATH": os.pathsep.join((str(python), "/usr/local/bin", "/usr/bin", "/bin")),
         "HOME": str(work / "home"),
@@ -287,7 +287,7 @@ def _worker_values(service: dict[str, Any]) -> tuple[int, int]:
     return int(concurrency), int(task_mib)
 
 
-def _check_profile(tmp_path: Path, case: str, tier: str, no_worker: bool) -> None:
+def _check_profile(tmp_path: Path, case: str, tier: str, no_worker: bool, socket: Path) -> None:
     before = _fingerprints()
     work = tmp_path.resolve() / "c61-owned"
     _require(not work.is_relative_to(ROOT), "C61 temporary deployment must be outside checkout")
@@ -295,7 +295,7 @@ def _check_profile(tmp_path: Path, case: str, tier: str, no_worker: bool) -> Non
     work.mkdir(mode=0o700)
     try:
         _copy_sources(work)
-        env, docker = _environment(work)
+        env, docker = _environment(work, socket)
         env_file = work / "deploy/.env"
         args = [
             "/bin/sh",
@@ -372,7 +372,7 @@ def _check_profile(tmp_path: Path, case: str, tier: str, no_worker: bool) -> Non
             _file_digest(env_file) == generated, "C61 rendering must not change generated config"
         )
         _require(
-            not (work / "private/no-daemon.sock").exists(), "C61 Docker must stay disconnected"
+            not socket.exists() and not socket.is_symlink(), "C61 Docker must stay disconnected"
         )
         _require(_fingerprints() == before, "C61 original checkout inputs must remain unchanged")
         report = {
@@ -424,9 +424,51 @@ def _check_profile(tmp_path: Path, case: str, tier: str, no_worker: bool) -> Non
         _require(_fingerprints() == before, "C61 checkout must remain unchanged after cleanup")
 
 
+def _with_short_socket(tmp_path: Path, case: str, tier: str, no_worker: bool) -> None:
+    # The job sets TMPDIR beside this exact pytest basetemp, outside the checkout.
+    parent = Path(os.environ["TMPDIR"])
+    _require(
+        parent.is_absolute()
+        and parent.resolve(strict=True) == parent
+        and parent == tmp_path.resolve(strict=True).parent.parent / "tmp"
+        and not parent.is_relative_to(ROOT)
+        and not ROOT.is_relative_to(parent)
+        and stat.S_IMODE(parent.stat().st_mode) == 0o700,
+        "C61 socket parent must be the existing private job temporary directory",
+    )
+    short = tempfile.TemporaryDirectory(prefix="s-", dir=parent)
+    directory = Path(short.name)
+    socket = directory / "s"
+    try:
+        _require(
+            directory.parent == parent
+            and directory.resolve(strict=True) == directory
+            and stat.S_IMODE(directory.stat().st_mode) == 0o700,
+            "C61 socket directory must be a new private child",
+        )
+        size = len(os.fsencode(socket))
+        _require(0 < size < 108, "C61 absent Unix socket must fit the Linux transport")
+        _require(not socket.exists() and not socket.is_symlink(), "C61 socket must be absent")
+        _require(case in ("tier1-no-worker", "tier1-upload", "tier2"), "C61 case must be known")
+        print(f"C61_SOCKET_BYTES {case} {size}")
+        _check_profile(tmp_path, case, tier, no_worker, socket)
+    finally:
+        absent = not socket.exists() and not socket.is_symlink()
+        _require(
+            directory.parent == parent and not directory.is_symlink(),
+            "C61 socket cleanup must stay in its private child",
+        )
+        short.cleanup()
+        _require(
+            not directory.exists() and not directory.is_symlink(),
+            "C61 private socket directory must be removed",
+        )
+        _require(absent, "C61 Docker socket must remain absent through cleanup")
+
+
 def _exercise(tmp_path: Path, case: str, tier: str, no_worker: bool) -> None:
     try:
-        _check_profile(tmp_path, case, tier, no_worker)
+        _with_short_socket(tmp_path, case, tier, no_worker)
     except Exception as error:
         known = (
             (AssertionError, "assertion"),
@@ -436,7 +478,7 @@ def _exercise(tmp_path: Path, case: str, tier: str, no_worker: bool) -> None:
             (OSError, "os"),
         )
         category = next((label for cls, label in known if isinstance(error, cls)), "other")
-        lines = []
+        lines: list[int] = []
         trace = error.__traceback__
         while trace is not None and len(lines) < 16:
             if trace.tb_frame.f_code.co_filename == _exercise.__code__.co_filename:
