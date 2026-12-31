@@ -499,6 +499,7 @@ class CatalogRead:
         limit: int = 50,
         offset: int = 0,
         sort: str = "full_name",
+        stale: bool | None = None,
     ) -> DatasetList:
         if (
             not 1 <= limit <= 200
@@ -517,6 +518,7 @@ class CatalogRead:
                 and (kind is None or v.kind == kind)
                 and (quality_status is None or v.quality_status == quality_status)
                 and (owner_id is None or v.owner.id == owner_id)
+                and (stale is None or v.freshness.stale is stale)
                 and _score(q, v.full_name, v.label, v.description) > 0
             ]
             items.sort(

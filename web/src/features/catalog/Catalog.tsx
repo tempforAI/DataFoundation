@@ -45,6 +45,10 @@ export function Catalog():ReactElement{
   const invalidOwner=hasOwnerFilter&&(ownerValues.length!==1||!validId(ownerValues[0]??''));
   const owner=hasOwnerFilter&&!invalidOwner?ownerValues[0]??'':'';
   const myOwner=typeof me.user?.id==='string'&&validId(me.user.id)&&typeof me.tenant?.id==='string'&&validId(me.tenant.id)?me.user.id:null;
+  const staleValues=params.getAll('stale');
+  const hasStaleFilter=staleValues.length>0;
+  const invalidStale=hasStaleFilter&&(staleValues.length!==1||(staleValues[0]!=='true'&&staleValues[0]!=='false'));
+  const stale=hasStaleFilter&&!invalidStale?staleValues[0]??'':'';
   const sort=params.get('sort')==='-updated_at'?'-updated_at':'full_name';
   const limit=[20,50,100].includes(Number(params.get('limit')))?Number(params.get('limit')):20;
   const offset=Math.max(0,Number(params.get('offset'))||0);
@@ -54,18 +58,19 @@ export function Catalog():ReactElement{
   if(space)query.set('space',space);
   if(quality)query.set('quality_status',quality);
   if(owner)query.set('owner_id',owner);
+  if(stale)query.set('stale',stale);
   const tree=useRequest<TreeOut>('/catalog/tree?purpose=query');
-  const result=useRequest<DatasetList>(invalidOwner?null:'/datasets?'+query.toString());
+  const result=useRequest<DatasetList>(invalidOwner||invalidStale?null:'/datasets?'+query.toString());
   const matchingOwner=owner?result.data?.items.find(row=>typeof row.owner?.id==='string'
     && row.owner.id.toLowerCase()===owner.toLowerCase()&&typeof row.owner.name==='string'&&row.owner.name.trim()!=='')?.owner:null;
   const ownerSummary=owner&&myOwner&&owner.toLowerCase()===myOwner.toLowerCase()?'当前筛选：由我负责'
     :matchingOwner?'当前筛选：由'+matchingOwner.name+'负责':'当前筛选：按负责人';
   function filter(k:string,v:string):void{const next=new URLSearchParams(params);if(v)next.set(k,v);else next.delete(k); next.delete('offset');setParams(next);}
-  const hasFilters=Boolean(q||kind||space||quality||hasOwnerFilter);
+  const hasFilters=Boolean(q||kind||space||quality||hasOwnerFilter||hasStaleFilter);
   const isEmptyResult=!result.busy&&result.error===null&&result.data!==null&&result.data.total===0&&result.data.items.length===0;
   const canClearFilters=hasFilters&&isEmptyResult;
-  const emptyDescription=invalidOwner?'负责人筛选无效':result.busy?'正在读取数据集':result.error!==null?'暂时无法读取数据集':isEmptyResult?(hasFilters?'没有符合条件的数据集':'还没有可访问的数据集'):'当前页没有数据集';
-  function clearFilters():void{const next=new URLSearchParams(params);for(const key of ['q','kind','space','owner_id','offset',...(showQuality?['quality_status']:[])])next.delete(key);setParams(next);}
+  const emptyDescription=invalidOwner?'负责人筛选无效':invalidStale?'新鲜度筛选无效':result.busy?'正在读取数据集':result.error!==null?'暂时无法读取数据集':isEmptyResult?(hasFilters?'没有符合条件的数据集':'还没有可访问的数据集'):'当前页没有数据集';
+  function clearFilters():void{const next=new URLSearchParams(params);for(const key of ['q','kind','space','owner_id','stale','offset',...(showQuality?['quality_status']:[])])next.delete(key);setParams(next);}
   function openSql(dataset:Dataset):void{
     if(workspace?.canOpenDataset(dataset)!==true)return;
     const opened=workspace.openDataset(dataset);
@@ -97,10 +102,13 @@ export function Catalog():ReactElement{
           <Space wrap><Input.Search key={q} defaultValue={q} aria-label="搜索数据集" placeholder="名称、标签或说明" onSearch={v=>filter('q',v)} allowClear/>
             <Select aria-label="数据集类型" value={kind} onChange={v=>filter('kind',v)} style={{width:180}} options={[{value:'',label:'全部类型'},...Object.entries(KINDS).map(([value,label])=>({value,label}))]}/>
             {showQuality&&<Select aria-label="数据质量状态" value={quality} onChange={v=>filter('quality_status',v)} style={{width:170}} options={[{value:'',label:'全部质量状态'},...Object.entries(QUALITY).map(([value,state])=>({value,label:state.label}))]}/>}
+            <Select aria-label="数据集新鲜度" value={invalidStale?undefined:stale} placeholder="无效新鲜度筛选" onChange={v=>filter('stale',v)} style={{width:180}} options={[{value:'',label:'全部新鲜度'},{value:'true',label:'已标记过旧'},{value:'false',label:'未标记过旧'}]}/>
+            {hasStaleFilter&&<Button onClick={()=>filter('stale','')}>清除新鲜度筛选</Button>}
             {myOwner!==null&&<Button aria-pressed={owner!==''&&owner.toLowerCase()===myOwner.toLowerCase()} onClick={()=>filter('owner_id',myOwner)}>只看我的</Button>}
             {hasOwnerFilter&&<Button onClick={()=>filter('owner_id','')}>清除负责人筛选</Button>}
             <Select aria-label="数据集排序" value={sort} onChange={v=>filter('sort',v==='full_name'?'':v)} style={{width:170}} options={[{value:'full_name',label:'逻辑名升序'},{value:'-updated_at',label:'最近更新'}]}/></Space>
           {invalidOwner&&<Alert type="warning" showIcon message="负责人筛选无效，请清除后重新选择。"/>}
+          {invalidStale&&<Alert type="warning" showIcon message="新鲜度筛选无效，请清除后重新选择。"/>}
           {owner&&<Space wrap><Typography.Text>{ownerSummary}</Typography.Text><Typography.Text type="secondary">只显示你有权发现的数据集，不会切换查看身份。</Typography.Text></Space>}
           {result.error!==null&&<RequestError error={result.error} retry={result.retry}/>}
           <Table<Dataset> dataSource={result.data?.items??[]} loading={result.busy} rowKey="id" scroll={{x:'max-content'}} locale={{emptyText:<Empty description={emptyDescription}>{canClearFilters&&<Button onClick={clearFilters}>清除筛选</Button>}</Empty>}}

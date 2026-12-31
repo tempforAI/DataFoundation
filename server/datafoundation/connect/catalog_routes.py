@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, TypedDict
 from uuid import UUID
 
 from fastapi import APIRouter, Request
@@ -25,6 +25,10 @@ _REGISTER = RouteSpec(feature="df.dataset.manage", resource=("source", "manage")
 def _error(exc: SourceConflict | PolicyError) -> ApiError:
     code = str(exc)
     return ApiError(code if code in ERROR_STATUS else "permission_denied")
+
+
+class _StaleFilter(TypedDict, total=False):
+    stale: bool
 
 
 @page_route(router, "GET", "/catalog/search", spec=_READ, response_model=SearchOut)
@@ -68,7 +72,13 @@ async def list_datasets(
     limit: int = 50,
     offset: int = 0,
     sort: str = "full_name",
+    stale: Literal["true", "false"] | None = None,
 ) -> DatasetList:
+    stale_filter: _StaleFilter = {}
+    if stale is not None:
+        if len(request.query_params.getlist("stale")) > 1:
+            raise ApiError("validation_failed")
+        stale_filter["stale"] = stale == "true"
     try:
         return await CatalogRead(request.app.state.db).list(
             current_principal(request),
@@ -80,6 +90,7 @@ async def list_datasets(
             limit=limit,
             offset=offset,
             sort=sort,
+            **stale_filter,
         )
     except (SourceConflict, PolicyError) as exc:
         raise _error(exc) from None
