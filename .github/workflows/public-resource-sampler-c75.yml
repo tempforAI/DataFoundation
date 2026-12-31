@@ -1,0 +1,280 @@
+name: Verify the standard tier two resource sampler CLI contract on fixed synthetic responses
+'on':
+  push:
+    branches: ['codex/public-resource-sampler-c75-2206e32']
+permissions:
+  contents: read
+jobs:
+  resource-sampler:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out only the public candidate without persistent credentials
+        id: checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Freeze the real C74 product and the exact resource sampler additions
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = 'tempforAI/DataFoundation' && test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = 'refs/heads/codex/public-resource-sampler-c75-2206e32'
+          python3 - <<'PY'
+          import ast,json,os,re,stat,subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(['git','--no-optional-locks',*args])
+          def tree(revision):
+              return {path.decode():tuple(header.decode().split()) for row in git('ls-tree','-rz',revision).split(b'\0') if row for header,path in [row.split(b'\t',1)]}
+          base='2206e329b5af13cefe7ab9cb55774c22c9ef8edb'
+          base_tree='5ac096098d7f248752db062b6fe4d3a085f8fe48'
+          flow='.github/workflows/public-resource-sampler-c75.yml'
+          test='server/tests/gate/resource_sampler_cli.py'
+          script='scripts/measure-resources.sh'
+          doc='docs/14-部署运维与配置.md'
+          head=os.environ['GITHUB_SHA']
+          assert re.fullmatch(r'[0-9a-f]{40}',head)
+          assert git('rev-parse','HEAD').decode().strip()==head
+          assert git('rev-parse',base+'^{tree}').decode().strip()==base_tree
+          parent=[line.split()[1].decode() for line in git('cat-file','-p',head).split(b'\n\n',1)[0].splitlines() if line.startswith(b'parent ')]
+          assert parent==[base]
+          original=tree(base);current=tree(head)
+          assert len(original)==1449 and len(current)==1452
+          assert set(current)-set(original)=={flow,test,script}
+          assert current[flow][:2]==('100644','blob')
+          assert current[script]==('100755','blob','b9df8be11424a149474532381edfe570c1b55e02')
+          assert current[test]==('100644','blob','9792fc1def46ff0b6b67727e02f1c32decb49e73')
+          assert original[doc]==('100644','blob','4e59cf81782586ed85ad0633530b923d087c1161')
+          assert current[doc]==('100644','blob','48769d45d1ffb2c7917f706984a24efd54f38437')
+          assert current==original|{flow:current[flow],test:current[test],script:current[script],doc:current[doc]}
+          pins=json.loads(r'''{"server/pyproject.toml":["100644","4dc522adcba641a2ecc3ae7f7867258094affb7e"],"server/requirements.lock":["100644","8715f1d6a98e44898f924381a493d9bb86cc045a"],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255"],"server/tests/conftest.py":["100644","460807479ff274d3abc43c5766fceb2ea4080741"],"server/tests/gate/__init__.py":["100644","e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"],"scripts/ruff.toml":["100644","d8085b7fe82436cd807f918a3d46fa29502341d0"],"deploy/docker-compose.yml":["100644","536cce143bdae9363ca4ca514424156e73054638"],"deploy/docker-compose.https.yml":["100644","d4c2ef94e3e06318ab7dd59d405cbb63b9463185"]}''')
+          assert len(pins)==8
+          for path,(mode,sha) in pins.items():
+              assert original[path]==current[path]==(mode,'blob',sha)
+          for path in [*pins,flow,test,script,doc]:
+              assert git('hash-object','--',path).decode().strip()==current[path][2]
+          old_doc=git('show',base+':'+doc).decode('utf-8').splitlines(keepends=True)
+          new_doc=Path(doc).read_text(encoding='utf-8').splitlines(keepends=True)
+          assert old_doc[: 1720]==new_doc[: 1720]
+          assert old_doc[1721:]==new_doc[1733:]
+          assert len(new_doc)-len(old_doc)==12
+          module=ast.parse(Path(test).read_text(encoding='utf-8'))
+          functions=[node.name for node in module.body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name.startswith('test_')]
+          assert functions==["test_two_samples_report_real_timing_and_same_round_peak_without_a_daemon","test_decimal_and_binary_units_remain_exact_in_mib","test_missing_or_invalid_explicit_configuration_never_calls_the_stub","test_existing_outputs_and_owned_links_are_preserved_without_calls","test_empty_multiple_or_duplicate_scope_ids_never_start_stats","test_changed_scope_after_sampling_discards_the_unpublished_report","test_malformed_or_incomplete_stats_are_rejected_without_fabricated_values","test_cli_failure_private_stderr_and_oversized_output_never_become_a_report","test_owned_termination_during_a_fixed_command_removes_private_state"]
+          assert not any(isinstance(node,ast.Attribute) and node.attr=='live' for node in ast.walk(module))
+          source=Path(script).read_text(encoding='utf-8').splitlines(keepends=True)
+          start=[i for i,row in enumerate(source) if row=="exec python3 -I -B - \"$@\" <<'PY'\n"]
+          assert len(start)==1 and source[-1]=='PY\n'
+          ast.parse(''.join(source[start[0]+1:-1]))
+          assert not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching')
+          ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+          tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          assert ws==Path.cwd().resolve(strict=True)
+          assert not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+          run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+          assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+          own=tmp/f'c75-{run}-{attempt}'
+          assert own.parent==tmp and not own.exists() and not own.is_symlink()
+          own.mkdir(mode=0o700)
+          for name in ('home','tmp'):
+              (own/name).mkdir(mode=0o700)
+          assert own.resolve(strict=True)==own and stat.S_IMODE(own.stat().st_mode)==0o700
+          assert own.stat().st_uid==os.geteuid()
+          item=own.lstat()
+          with open(os.environ['GITHUB_ENV'],'a') as handle:
+              print('OWN='+str(own),file=handle)
+              for key,value in [('OWN_DEV',item.st_dev),('OWN_INO',item.st_ino),('OWN_UID',item.st_uid)]: print(f'{key}={value}',file=handle)
+          print('C75_SOURCE original=1449 current=1452 original_pins=8 additions=3 modifications=1 doc_inverse=1 test_nodes=9')
+          PY
+      - name: Set up the original locked Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install only the original hash-locked public Python wheels
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          python -m venv "$OWN/venv"
+          "$OWN/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$OWN/venv/bin/python" -m pip check
+          "$OWN/venv/bin/python" - <<'PY'
+          import sys
+          from importlib.metadata import version
+          assert sys.version_info[:2]==(3,12)
+          assert version('pytest').startswith('9.2.')
+          assert version('ruff')=='0.17.7' and version('mypy')=='2.5.0'
+          print('C75_RUNTIME python='+sys.version.split()[0]+' pytest='+version('pytest')+' ruff='+version('ruff')+' mypy='+version('mypy'))
+          PY
+      - name: Check complete original Python formatting lint and repository types
+        id: static
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          fmt=0;lint=0;typ=0;syntax=0
+          sh -n scripts/measure-resources.sh >"$OWN/syntax.log" 2>&1 || syntax=$?
+          "$OWN/venv/bin/ruff" format --check --no-cache server scripts >"$OWN/format.log" 2>&1 || fmt=$?
+          "$OWN/venv/bin/ruff" check --no-cache server scripts >"$OWN/lint.log" 2>&1 || lint=$?
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy") >"$OWN/types.log" 2>&1 || typ=$?
+          printf 'C75_STATIC format=%s lint=%s mypy=%s shell_syntax=%s\n' "$fmt" "$lint" "$typ" "$syntax"
+          "$OWN/venv/bin/python" - <<'PY'
+          import os,re
+          from pathlib import Path
+          own=Path(os.environ['OWN'])
+          allowed={'resource_sampler_cli.py':'test'}
+          for gate,name in (('format','format.log'),('lint','lint.log'),('mypy','types.log')):
+              content=(own/name).read_text(encoding='utf-8',errors='replace').splitlines()
+              for filename,label in allowed.items():
+                  numbers=sorted({int(m) for row in content for m in re.findall(r'\b'+re.escape(filename)+r':([0-9]+)',row)})
+                  assert len(numbers)<=128
+                  if numbers:
+                      print('C75_STATIC_LINES',gate,label,','.join(map(str,numbers)))
+                  if any(re.fullmatch(r'(?:Would reformat|would reformat): .*'+re.escape(filename),row) for row in content):
+                      print('C75_FORMAT_NEEDED',gate,label)
+              if gate=='lint':
+                  codes=sorted({match.group(1) for row in content if (match:=re.match(r'^([A-Z]{1,8}[0-9]{2,4})\b',row))})
+                  if codes: print('C75_LINT_CODES',','.join(codes))
+              for row in content:
+                  formatted=re.fullmatch(r'([0-9]+) files? already formatted',row)
+                  if gate=='format' and formatted: print('C75_FORMAT_FILES',int(formatted.group(1)))
+                  if gate=='lint' and row=='All checks passed!': print('C75_LINT_PASSED 1')
+                  if re.fullmatch(r'Success: no issues found in [0-9]+ source files?',row):
+                      print(row)
+          PY
+          test "$fmt" -eq 0 && test "$lint" -eq 0 && test "$typ" -eq 0 && test "$syntax" -eq 0
+      - name: Exercise the real sampler entry against only the fixed owned CLI responses
+        id: cases
+        if: steps.static.outcome == 'success'
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          rc=0
+          env -i "PATH=$OWN/venv/bin" "HOME=$OWN/home" "TMPDIR=$OWN/tmp" \
+            PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PIP_NO_INDEX=1 DF_TEST_GATE=1 LC_ALL=C.UTF-8 \
+            /usr/bin/timeout 210s "$OWN/venv/bin/python" -m pytest -q -s --tb=line --show-capture=no \
+            -p no:cacheprovider --basetemp="$OWN/cases" --junitxml="$OWN/case.xml" \
+            'tests/gate/resource_sampler_cli.py::test_two_samples_report_real_timing_and_same_round_peak_without_a_daemon' 'tests/gate/resource_sampler_cli.py::test_decimal_and_binary_units_remain_exact_in_mib' 'tests/gate/resource_sampler_cli.py::test_missing_or_invalid_explicit_configuration_never_calls_the_stub' 'tests/gate/resource_sampler_cli.py::test_existing_outputs_and_owned_links_are_preserved_without_calls' 'tests/gate/resource_sampler_cli.py::test_empty_multiple_or_duplicate_scope_ids_never_start_stats' 'tests/gate/resource_sampler_cli.py::test_changed_scope_after_sampling_discards_the_unpublished_report' 'tests/gate/resource_sampler_cli.py::test_malformed_or_incomplete_stats_are_rejected_without_fabricated_values' 'tests/gate/resource_sampler_cli.py::test_cli_failure_private_stderr_and_oversized_output_never_become_a_report' 'tests/gate/resource_sampler_cli.py::test_owned_termination_during_a_fixed_command_removes_private_state' >"$OWN/case.log" 2>&1 || rc=$?
+          printf '%s\n' "$rc" >"$OWN/pytest.rc"
+          printf 'C75_TEST_RC %s\n' "$rc"
+          exit "$rc"
+      - name: Verify all exact JUnit nodes, strict original gate counts and safe observed sampler values
+        if: always() && !cancelled() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python3 - <<'PY'
+          import json,os,re
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          own=Path(os.environ['OWN'])
+          report=own/'case.xml';log=own/'case.log';rcfile=own/'pytest.rc'
+          expected=["test_two_samples_report_real_timing_and_same_round_peak_without_a_daemon","test_decimal_and_binary_units_remain_exact_in_mib","test_missing_or_invalid_explicit_configuration_never_calls_the_stub","test_existing_outputs_and_owned_links_are_preserved_without_calls","test_empty_multiple_or_duplicate_scope_ids_never_start_stats","test_changed_scope_after_sampling_discards_the_unpublished_report","test_malformed_or_incomplete_stats_are_rejected_without_fabricated_values","test_cli_failure_private_stderr_and_oversized_output_never_become_a_report","test_owned_termination_during_a_fixed_command_removes_private_state"]
+          states={name:'not_run' for name in expected}
+          structural=0;seen=set();suite=None;root=None
+          if report.is_file() and not report.is_symlink():
+              try:
+                  assert report.stat().st_uid==os.geteuid() and report.stat().st_size<=8*1024*1024
+                  root=ET.parse(report).getroot()
+                  suites=list(root.iter('testsuite'));cases=list(root.iter('testcase'))
+                  assert len(suites)==1
+                  suite=suites[0]
+                  for case in cases:
+                      name=case.attrib.get('name');cls=case.attrib.get('classname')
+                      if cls!='tests.gate.resource_sampler_cli' or name not in states or name in seen:
+                          structural+=1;continue
+                      seen.add(name)
+                      problems=[node for node in case if node.tag in ('failure','error','skipped')]
+                      assert len(problems)<=1
+                      states[name]=problems[0].tag if problems else 'passed'
+                      for problem in problems:
+                          categories={'AssertionError':'assertion','ImportError':'import','ModuleNotFoundError':'import','TypeError':'type','ValueError':'value','KeyError':'key','OSError':'os','FileNotFoundError':'os'}
+                          category=categories.get(problem.attrib.get('type',''),'other')
+                          lines=sorted({int(n) for n in re.findall(r'\bresource_sampler_cli\.py:([0-9]+)',problem.text or '')})
+                          assert len(lines)<=64 and all(1<=n<=800 for n in lines)
+                          print('C75_FAILURE',json.dumps({'name':name,'category':category,'lines':lines},sort_keys=True,separators=(',',':')))
+              except Exception:
+                  structural+=1
+          counts={key:list(states.values()).count(key) for key in ('passed','failure','error','skipped','not_run')}
+          for name,state in states.items(): print('C75_CASE',json.dumps({'title':name,'status':state},sort_keys=True,separators=(',',':')))
+          print('C75_JUNIT',json.dumps({'selected':len(expected),'seen':len(seen),'structural':structural,**counts},sort_keys=True,separators=(',',':')))
+          assert log.is_file() and not log.is_symlink() and rcfile.is_file() and not rcfile.is_symlink()
+          assert log.stat().st_uid==rcfile.stat().st_uid==os.geteuid() and log.stat().st_size<=8*1024*1024 and rcfile.stat().st_size<=16
+          value=rcfile.read_text(encoding='ascii').strip()
+          assert re.fullmatch(r'[0-9]{1,3}',value)
+          rc=int(value)
+          print('C75_PYTEST_RC',rc)
+          output=log.read_text(encoding='utf-8',errors='replace').splitlines()
+          summaries=[match for row in output if (match:=re.fullmatch(r'DF-PYTEST-SUMMARY passed=([0-9]+) failed=([0-9]+) skipped=([0-9]+) errors=([0-9]+) xfailed=([0-9]+) xpassed=([0-9]+) gate=([01])',row))]
+          converted=[match for row in output if (match:=re.fullmatch(r'DF-PYTEST-ORIGINAL-SKIPS converted=([0-9]+)',row))]
+          assert len(summaries)==len(converted)==1
+          gate_counts=[int(value) for value in summaries[0].groups()]
+          original_skips=int(converted[0][1])
+          assert all(0<=number<=len(expected) for number in gate_counts[:-1]) and 0<=original_skips<=len(expected)
+          print('C75_GATE_COUNTS',json.dumps({**dict(zip(('passed','failed','skipped','errors','xfailed','xpassed','gate'),gate_counts,strict=True)),'original_skips':original_skips},sort_keys=True,separators=(',',':')))
+          fixed={'samples':2,'ps_calls':12,'stats_calls':2,'unique_ids':3,'peak_server_milli_mib':512000,'peak_postgres_milli_mib':256000,'peak_worker_milli_mib':32000,'peak_round_milli_mib':672000,'sum_individual_peaks_milli_mib':800000,'output_mode':384,'never_real_socket':1,'owned_cleanup':1}
+          observations=[]
+          for row in output:
+              marker=re.fullmatch(r'[.FE]*\s*C75_SAMPLE (\{[^\r\n]+\})',row)
+              if marker:
+                  actual=json.loads(marker.group(1))
+                  assert type(actual) is dict and set(actual)==set(fixed)|{'interval_ms'}
+                  assert all(type(number) is int and 0<=number<=1000000 for number in actual.values())
+                  observations.append(actual)
+          print('C75_SAMPLE_REPORTS',len(observations))
+          for measured in observations: print('C75_MEASURED',json.dumps(measured,sort_keys=True,separators=(',',':')))
+          assert len(observations)==1
+          actual=observations[0]
+          assert {k:v for k,v in actual.items() if k!='interval_ms'}==fixed and 1000<=actual['interval_ms']<15000
+          assert suite is not None and suite.attrib.get('name')=='pytest' and int(suite.attrib['tests'])==len(expected)
+          assert all(int(suite.attrib[name])==0 for name in ('failures','errors','skipped'))
+          assert structural==0 and seen==set(expected) and counts=={'passed':len(expected),'failure':0,'error':0,'skipped':0,'not_run':0}
+          assert rc==original_skips==0 and gate_counts==[len(expected),0,0,0,0,0,1]
+          print('C75_SCOPE fixed_synthetic_cli_contract_not_real_docker_socket_daemon_or_target_performance')
+          PY
+      - name: Verify original sources and remove only the current private outputs
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python3 - <<'PY'
+          import json,os,re,shutil,stat,subprocess
+          from pathlib import Path
+          ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+          tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          assert ws==Path.cwd().resolve(strict=True)
+          assert not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+          run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+          assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+          own=tmp/f'c75-{run}-{attempt}'
+          assert os.environ['OWN']==str(own) and own.parent==tmp
+          assert own.is_dir() and not own.is_symlink() and own.resolve(strict=True)==own
+          assert own.stat().st_uid==os.geteuid() and stat.S_IMODE(own.stat().st_mode)==0o700
+          actual=own.lstat()
+          assert (actual.st_dev,actual.st_ino,actual.st_uid)==tuple(int(os.environ[k]) for k in ('OWN_DEV','OWN_INO','OWN_UID'))
+          assert shutil.rmtree.avoids_symlink_attacks
+          shutil.rmtree(own)
+          removed=not own.exists() and not own.is_symlink()
+          def git(*args):
+              return subprocess.check_output(['git','--no-optional-locks',*args])
+          clean=(git('rev-parse','HEAD').decode().strip()==os.environ['GITHUB_SHA'] and not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching'))
+          print('C75_CLEAN',json.dumps({'owned_removed':int(removed),'source_clean':int(bool(clean))},sort_keys=True,separators=(',',':')))
+          assert removed and clean
+          PY
