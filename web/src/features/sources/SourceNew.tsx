@@ -104,7 +104,7 @@ export function SourceNew(): ReactElement {
         <Col xs={24} md={12}>
           <Form.Item label="源键" required
             extra={<span id="source-key-rules">小写字母开头，2–32 个字母、数字或下划线，保存后不可直接修改；不得使用保留字或以 src_、_df 开头。重名等最终校验由服务器执行。</span>}
-            validateStatus={keyError ? 'error' : undefined}
+            {...(keyError ? { validateStatus: 'error' as const } : {})}
             help={keyError ? <span id="source-key-feedback" role="status">{keyError}</span> : undefined}>
             <Input aria-label="源键" aria-invalid={Boolean(keyError)} aria-describedby={keyError ? 'source-key-rules source-key-feedback' : 'source-key-rules'} value={key} maxLength={32} onChange={e=>{setKey(e.target.value);setKeyEdited(true);changed();}} />
           </Form.Item>
