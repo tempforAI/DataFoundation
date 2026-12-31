@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from typing import Any, cast
 from uuid import UUID
 
@@ -90,7 +91,7 @@ def _result(
         elapsed_ms=3,
         applied={
             "filtered": False,
-            "summary": "已按你的权限计算:涉及的数据没有行过滤或脱敏。",
+            "summary": "",
             "datasets": [{"name": "raw.c64_sample", "row_filtered": False, "masked_columns": []}],
         },
         result_code=result_code,
@@ -100,7 +101,7 @@ def _result(
 
 
 def _old_reader_body(result: QueryResult) -> str:
-    text = f"查询目的：{_PURPOSE}。结果已按当前数据权限过滤。"
+    text = f"查询目的：{_PURPOSE}。\n已按你的权限计算:涉及的数据没有行过滤或脱敏。\n"
     if result.truncated:
         text += "网关结果已截断；此处行数不是完整结果总数。"
     if result.source_changed:
@@ -374,3 +375,110 @@ def test_non_sql_complete_table_keeps_the_original_public_shape() -> None:
         "structuredContent": {"columns": ["label"], "rows": [["sample"]], "total": 1},
     }
     _bounded(payload)
+
+
+def _read_summary_payload(applied: dict[str, Any], expected_summary: str) -> str:
+    """Consume only the supplied ordinary DTO, without checking or executing a policy."""
+    result = replace(_result(("seq",), ((1,),)), applied=applied)
+    recorded = ReturnedResult(result)
+    adapter = SqlQuery(cast(QueryService, recorded))
+    output = asyncio.run(adapter(_CALLER, {"sql": _SQL, "purpose": _PURPOSE, "max_rows": 200}))
+    assert len(recorded.calls) == 1
+    agent, sql, limits, visibility = recorded.calls[0]
+    assert sql == _SQL and limits == QueryLimits(max_rows=200, timeout_seconds=10)
+    assert visibility is None
+    assert (
+        agent.tenant_id,
+        agent.user_id,
+        agent.installation_id,
+        agent.client_id,
+        agent.turn_id,
+        agent.request_id,
+        agent.tool,
+        agent.scope,
+        agent.exp,
+        agent.zens_request_id,
+        agent.agent_key,
+        agent.agent_version,
+        agent.trial,
+    ) == (
+        _CALLER.tenant,
+        _CALLER.user,
+        _CALLER.installation,
+        _CALLER.client_id,
+        _CALLER.turn,
+        _CALLER.request,
+        "sql_query",
+        _CALLER.scope,
+        _CALLER.exp,
+        _CALLER.zens_id,
+        _CALLER.agent,
+        _CALLER.version,
+        _CALLER.trial,
+    )
+    body = f"查询目的：{_PURPOSE}。\n{expected_summary}\n本回合可通过 result.r1 复用该逻辑查询。"
+    assert output == Output(
+        body,
+        result.dataset_ids,
+        ("seq",),
+        result.rows,
+        result.row_count,
+        result_code="r1",
+    )
+    assert recorded.result is result
+    payload = render("sql_query", output)
+    text, table, _, _ = _bounded(payload)
+    assert table == {"columns": ["seq"], "rows": [[1]], "total": 1}
+    _first_line(text, 1, truncated=False)
+    assert text.splitlines()[1:] == body.splitlines()
+    assert output.text.splitlines()[1] == expected_summary
+    assert text.count(expected_summary) == 1
+    assert "结果已按当前数据权限过滤。" not in text
+    assert "已截断" not in text and "超过" not in text
+    return text
+
+
+def test_fixed_returned_filtered_summary_is_used_verbatim_on_its_own_line() -> None:
+    # This is a fixed already-returned metadata projection, not a policy evaluation.
+    applied: dict[str, Any] = {
+        "filtered": True,
+        "summary": "已按权限过滤数据",
+        "datasets": [{"name": "raw.c64_sample", "row_filtered": True, "masked_columns": []}],
+    }
+    text = _read_summary_payload(applied, "已按权限过滤数据")
+    assert text.splitlines()[2] == applied["summary"]
+    assert "已按权限过滤数据。" not in text
+    assert "权限说明未返回。" not in text
+    assert "涉及的数据没有行过滤或脱敏" not in text
+
+
+def test_missing_or_malformed_returned_summary_is_neutral_and_not_echoed() -> None:
+    # These defensive scalar shapes are not claimed to be normal gateway emissions.
+    for key in ("filtered", "summary"):
+        applied = _result(("seq",), ((1,),)).applied
+        del applied[key]
+        text = _read_summary_payload(applied, "权限说明未返回。")
+        assert "已按权限过滤数据" not in text
+        assert "涉及的数据没有行过滤或脱敏" not in text
+    for key, value in (("filtered", 1), ("summary", None)):
+        applied = _result(("seq",), ((1,),)).applied
+        applied[key] = value
+        text = _read_summary_payload(applied, "权限说明未返回。")
+        assert "已按权限过滤数据" not in text
+        assert "涉及的数据没有行过滤或脱敏" not in text
+        assert "None" not in text
+
+
+def test_inconsistent_or_unknown_returned_summary_is_neutral_and_not_echoed() -> None:
+    # Unknown content is an inert ordinary fixture, never a hidden predicate or name.
+    for filtered, summary in (
+        (True, ""),
+        (False, "已按权限过滤数据"),
+        (True, "普通摘要样例"),
+    ):
+        applied = _result(("seq",), ((1,),)).applied
+        applied["filtered"], applied["summary"] = filtered, summary
+        text = _read_summary_payload(applied, "权限说明未返回。")
+        assert "已按权限过滤数据" not in text
+        assert "涉及的数据没有行过滤或脱敏" not in text
+        assert "普通摘要样例" not in text
