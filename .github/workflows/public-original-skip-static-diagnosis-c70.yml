@@ -1,0 +1,174 @@
+name: Diagnose only the newly added C70 ordinary test format and lint
+'on':
+  push:
+    branches: ['codex/public-original-skip-static-diagnosis-c70-fc78684']
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONNOUSERSITE: '1'
+      NO_COLOR: '1'
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        id: python
+        with:
+          python-version: '3.12'
+      - name: Freeze known original-product baseline and only diagnostic workflow addition
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          python -I -B - <<'PY'
+          import json,os,re,stat,subprocess,sys
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(['git','--no-optional-locks',*args],stderr=subprocess.DEVNULL)
+          def tree(rev):
+              result={}
+              for item in git('ls-tree','-rz',rev).split(b'\0'):
+                  if item:
+                      meta,path=item.split(b'\t',1)
+                      mode,kind,sha=meta.decode('ascii').split()
+                      assert kind=='blob' and mode in ('100644','100755') and path not in result
+                      result[path.decode('utf-8')]=(mode,sha)
+              return result
+          base='fc7868431199a87dfe8825acb1622c0d912136d3'
+          old_tree='351398f8c80340ebc20c85b2f2554779215d2bd1'
+          flow='.github/workflows/public-original-skip-static-diagnosis-c70.yml'
+          test='server/tests/gate/test_original_skip_reporting.py'
+          assert sys.version_info[:2]==(3,12)
+          assert os.environ['GITHUB_EVENT_NAME']=='push' and os.environ['GITHUB_REF']=='refs/heads/codex/public-original-skip-static-diagnosis-c70-fc78684'
+          assert git('show','-s','--format=%P','HEAD').decode().strip()==base
+          assert git('rev-parse',base+'^{tree}').decode().strip()==old_tree
+          assert git('rev-parse','HEAD').decode().strip()==os.environ['GITHUB_SHA']
+          old=tree(base);current=tree('HEAD')
+          assert len(old)==1443 and len(current)==1444 and set(current)-set(old)=={flow}
+          assert all(current[k]==v for k,v in old.items()) and current[flow][0]=='100644'
+          assert old[test]==('100644','a852a976fc5a425ea790a0976f6665fe173a9e43')
+          assert old['server/requirements-dev.lock']==('100644','8f9d43149dc7c471e772897b6435081ac193b255')
+          assert old['server/pyproject.toml']==('100644','4dc522adcba641a2ecc3ae7f7867258094affb7e')
+          assert not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching')
+          ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+          root=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          assert Path.cwd().resolve()==ws and not root.is_relative_to(ws) and not ws.is_relative_to(root)
+          run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+          assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+          own=root/f'df-c70-static-{run}-{attempt}'
+          own.mkdir(mode=0o700)
+          st=own.lstat()
+          assert stat.S_ISDIR(st.st_mode) and not own.is_symlink() and st.st_uid==os.geteuid() and stat.S_IMODE(st.st_mode)==0o700
+          with open(os.environ['GITHUB_ENV'],'a') as out:
+              out.write(f'OWN={own}\nOWN_DEV={st.st_dev}\nOWN_INO={st.st_ino}\nOWN_UID={st.st_uid}\n')
+          lines=Path('server/requirements-dev.lock').read_text().splitlines(keepends=True)
+          starts=[i for i,line in enumerate(lines) if line=='ruff==0.17.7 \\\n']
+          assert len(starts)==1
+          start=starts[0];end=start+1
+          while end<len(lines) and lines[end].lstrip().startswith('--hash=sha256:'):
+              assert re.fullmatch(r'    --hash=sha256:[0-9a-f]{64}(?: \\)?\n',lines[end])
+              end+=1
+          assert end-start==19 and not lines[end-1].rstrip().endswith('\\')
+          (own/'ruff.lock').write_text(''.join(lines[start:end]))
+          print('C70_STATIC_DIAG_SOURCE original=1443 current=1444 only_new_workflow=1 lock_ruff_hashes=18')
+          PY
+      - name: Install only exact original Ruff wheel with hashes
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          python -I -B -m venv "$OWN/venv"
+          "$OWN/venv/bin/python" -I -B -m pip --isolated install --disable-pip-version-check --no-cache-dir --require-hashes --only-binary=:all: --no-deps --index-url https://pypi.org/simple -r "$OWN/ruff.lock" >"$OWN/install.log" 2>&1
+          test "$("$OWN/venv/bin/ruff" --version)" = 'ruff 0.17.7'
+          echo 'C70_STATIC_DIAG_LOCK version=0.17.7'
+      - name: Run read-only Ruff format diff and lint only on the new ordinary test
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          rc=0
+          "$OWN/venv/bin/ruff" format --diff --check --no-cache server/tests/gate/test_original_skip_reporting.py >"$OWN/diff" 2>"$OWN/stderr" || rc=$?
+          lint=0
+          "$OWN/venv/bin/ruff" check --output-format concise --no-cache server/tests/gate/test_original_skip_reporting.py >"$OWN/lint.out" 2>"$OWN/lint.err" || lint=$?
+          export FORMAT_RC="$rc" LINT_RC="$lint"
+          python -I -B - <<'PY'
+          import os,re
+          from pathlib import Path
+          own=Path(os.environ['OWN'])
+          rc=int(os.environ['FORMAT_RC'])
+          diff=(own/'diff').read_text(encoding='utf-8')
+          err=(own/'stderr').read_text(encoding='utf-8')
+          print(f'C70_STATIC_DIAG_RC actual={rc}')
+          lines=diff.splitlines()
+          if rc==0:
+              assert not diff
+              print('C70_STATIC_DIAG_DIFF hunks=0 changed=0')
+          elif rc==1:
+              test='server/tests/gate/test_original_skip_reporting.py'
+              headers=[line for line in lines if line.startswith(('--- ','+++ '))]
+              assert len(headers)==2 and headers[0].split()[1] in (test,'a/'+test) and headers[1].split()[1] in (test,'b/'+test)
+              assert len(lines)<=100 and len(diff)<=12000
+              hunks=sum(line.startswith('@@ ') for line in lines)
+              changes=sum(line.startswith(('+','-')) and not line.startswith(('+++ ','--- ')) for line in lines)
+              assert hunks>=1 and changes>=1
+              print(f'C70_STATIC_DIAG_DIFF hunks={hunks} changed={changes}')
+              for line in lines:
+                  if line.startswith(('@@ ','+','-')) and not line.startswith(('+++ ','--- ')):
+                      print('C70_STATIC_DIAG_LINE '+line)
+          else:
+              print('C70_STATIC_DIAG_UNAVAILABLE')
+              raise SystemExit(1)
+          assert not err or re.fullmatch(r'1 file would be reformatted\n?',err)
+          lint_rc=int(os.environ['LINT_RC'])
+          print(f'C70_STATIC_DIAG_LINT_RC actual={lint_rc}')
+          lint_output=(own/'lint.out').read_text(encoding='utf-8')
+          lint_err=(own/'lint.err').read_text(encoding='utf-8')
+          test='server/tests/gate/test_original_skip_reporting.py'
+          found=[]
+          for line in lint_output.splitlines():
+              match=re.fullmatch(re.escape(test)+r':([0-9]+):([0-9]+): ([A-Z]+[0-9]+)(?: .*)?',line)
+              if match:
+                  row,col,rule=match.groups()
+                  assert 1<=int(row)<=400 and 1<=int(col)<=200
+                  found.append((int(row),int(col),rule))
+                  print(f'C70_STATIC_DIAG_LINT_LOCATION line={row} column={col} rule={rule}')
+          print(f'C70_STATIC_DIAG_LINT_COUNTS target={len(found)}')
+          assert lint_rc==1 and found and not lint_err
+          summaries=re.findall(r'(?m)^Found ([0-9]+) errors?[.]$',lint_output)
+          assert len(summaries)==1 and int(summaries[0])==len(found)
+          PY
+      - name: Always clean own directory and verify no source was changed
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python -I -B - <<'PY'
+          import os,shutil,stat,subprocess
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          own=root/f"df-c70-static-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+          if own.exists() or own.is_symlink():
+              assert os.environ.get('OWN')==str(own) and own.resolve(strict=True)==own and not own.is_symlink()
+              st=own.lstat()
+              assert (st.st_dev,st.st_ino,st.st_uid)==tuple(int(os.environ[k]) for k in ('OWN_DEV','OWN_INO','OWN_UID'))
+              assert st.st_uid==os.geteuid() and stat.S_IMODE(st.st_mode)==0o700 and stat.S_ISDIR(st.st_mode) and shutil.rmtree.avoids_symlink_attacks
+              shutil.rmtree(own)
+          clean=(not subprocess.check_output(['git','--no-optional-locks','status','--porcelain=v1','--untracked-files=all','--ignored=matching']))
+          removed=not own.exists() and not own.is_symlink()
+          print(f'C70_STATIC_DIAG_CLEAN removed={int(removed)} source_clean={int(clean)}')
+          assert removed and clean
+          PY
