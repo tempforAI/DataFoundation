@@ -35,6 +35,7 @@ GATE_ENV = "DF_TEST_GATE"
 # 设了它时把 req 标记的反查表写到该路径(gate.sh phase/release 用)。
 REQ_INDEX_ENV = "DF_REQ_INDEX"
 REQ_PATTERN = re.compile(r"^\d{2}:\S+$")
+_ORIGINAL_SKIPS_KEY = pytest.StashKey[int]()
 # 依赖容器的连接串变量(由 scripts/test-deps.sh 写入被忽略的 deploy/.test-deps.env)。
 LIVE_DSN_ENV = {
     "meta": "DF_TEST_META_PG_URL",  # 元数据库:pgvector/pgvector:pg16(17 §2.3)
@@ -64,6 +65,8 @@ MARKERS = (
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    # 每个 Config 独立计数,避免 pytester 同进程内层会话串数。
+    config.stash[_ORIGINAL_SKIPS_KEY] = 0
     # 标记在这里登记(而不是 pyproject),这样任何加载本 conftest 的会话(含 pytester 里的内层会话)
     # 都按同一套标记与 --strict-markers 校验。
     for line in MARKERS:
@@ -113,6 +116,10 @@ def pytest_runtest_makereport(
 ) -> Generator[None, pytest.TestReport, pytest.TestReport]:
     rep = yield
     if gate_mode() and rep.skipped:
+        if not hasattr(rep, "wasxfail"):
+            item.config.stash[_ORIGINAL_SKIPS_KEY] = (
+                item.config.stash.get(_ORIGINAL_SKIPS_KEY, 0) + 1
+            )
         kind = "预期失败" if hasattr(rep, "wasxfail") else "跳过"
         rep.outcome = "failed"
         rep.longrepr = f"闸门模式(DF_TEST_GATE=1)下{kind}判为失败(17 §2.3):{_gate_reason(rep)}"
@@ -127,6 +134,10 @@ def pytest_make_collect_report(
 ) -> Generator[None, pytest.CollectReport, pytest.CollectReport]:
     rep = yield
     if gate_mode() and rep.skipped:
+        if not hasattr(rep, "wasxfail"):
+            collector.config.stash[_ORIGINAL_SKIPS_KEY] = (
+                collector.config.stash.get(_ORIGINAL_SKIPS_KEY, 0) + 1
+            )
         rep.outcome = "failed"
         rep.longrepr = (
             f"闸门模式(DF_TEST_GATE=1)下收集阶段跳过判为失败(17 §2.3):{_gate_reason(rep)}"
@@ -135,7 +146,7 @@ def pytest_make_collect_report(
 
 
 def pytest_terminal_summary(terminalreporter: Any) -> None:
-    """末尾打印一行机读汇总,`scripts/gate.sh` 据此列出每层的通过、失败、跳过数(17:17-01)。"""
+    """保留原机读汇总,另报原跳过转换次数,供 gate.sh 单列真实跳过数(17:17-01)。"""
     stats = terminalreporter.stats
 
     def count(key: str) -> int:
@@ -153,6 +164,9 @@ def pytest_terminal_summary(terminalreporter: Any) -> None:
             "1" if gate_mode() else "0",
         )
     )
+    # 独立补充行,不改原汇总协议;读取实际终端所属会话的计数。
+    converted = terminalreporter.config.stash.get(_ORIGINAL_SKIPS_KEY, 0) if gate_mode() else 0
+    terminalreporter.write_line(f"DF-PYTEST-ORIGINAL-SKIPS converted={converted}")
 
 
 # ---------------------------------------------------------------- 禁网

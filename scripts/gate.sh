@@ -42,13 +42,43 @@ layer() {
 
 note() { NOTE[$1]="${NOTE[$1]:+${NOTE[$1]};}$2"; }
 
-# 从日志里累加测试框架报告的跳过数(pytest 的 DF-PYTEST-SUMMARY 行、vitest 的汇总行)。
+# 从日志里累加最终 skipped 与原跳过转换数;原 summary/vitest 累加规则不变。
+# 旧 summary 可无补充行;每条新补充行只可使用前一条完整 pytest summary 一次。
 count_skips() {
   local id="$1" log="$2" n
-  n="$(awk '
+  if ! n="$(awk '
+    /DF-PYTEST-SUMMARY/ {
+      summary_available = (NF == 8 && $1 == "DF-PYTEST-SUMMARY" &&
+          $2 ~ /^passed=[0-9]+$/ && $3 ~ /^failed=[0-9]+$/ &&
+          $4 ~ /^skipped=[0-9]+$/ && $5 ~ /^errors=[0-9]+$/ &&
+          $6 ~ /^xfailed=[0-9]+$/ && $7 ~ /^xpassed=[0-9]+$/ &&
+          $8 ~ /^gate=[01]$/)
+    }
     /DF-PYTEST-SUMMARY/ { for (i = 1; i <= NF; i++) if ($i ~ /^skipped=/) { split($i, kv, "="); s += kv[2] } }
     /Tests +[0-9]/ && / skipped/ { for (i = 2; i <= NF; i++) if ($i ~ /^skipped/) s += $(i - 1) }
-    END { print s + 0 }' "$log")"
+    /^DF-PYTEST-ORIGINAL-SKIPS([[:space:]]|$)/ {
+      original_lines++
+      if (!summary_available || $0 !~ /^DF-PYTEST-ORIGINAL-SKIPS converted=[0-9]+$/) {
+        invalid = 1
+      } else {
+        split($2, kv, "=")
+        converted += kv[2]
+      }
+      summary_available = 0
+    }
+    END {
+      if (invalid) exit 2
+      if (original_lines) {
+        total = s + converted
+        if (s < 0 || s != int(s) || total > 2147483647) exit 2
+        printf "%.0f\n", total
+      } else {
+        print s + 0
+      }
+    }' "$log")"; then
+    echo "pytest 原跳过补充汇总未配对、重复或格式错误" >>"$log"
+    return 1
+  fi
   SKIP[$id]=$((SKIP[$id] + n))
   [[ $n -eq 0 ]]
 }
