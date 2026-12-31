@@ -1,0 +1,223 @@
+name: Verify task cancellation conflicts use a later observed read of the same task
+'on':
+  push:
+    branches: ['codex/public-task-cancel-conflict-c54-22908da']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out only the exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify the frozen original tree and only the reviewed detail and tracker changes
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = tempforAI/DataFoundation && test "$GITHUB_REF" = 'refs/heads/codex/public-task-cancel-conflict-c54-22908da'
+          python3 - <<'PY'
+          import json,os,subprocess
+          def git(*args):return subprocess.check_output(['git',*args])
+          def tree(ref):
+              return {p.decode():tuple(m.decode().split()) for row in git('ls-tree','-rz',ref).split(b'\0') if row for m,p in [row.split(b'\t',1)]}
+          def parent(ref):
+              a=[l.split()[1].decode() for l in git('cat-file','-p',ref).split(b'\n\n',1)[0].splitlines() if l.startswith(b'parent ')]
+              assert len(a)==1;return a[0]
+          def blob(h):return ('100644','blob',h)
+          base='22908daf7bfc7041d488b45e9497c43a84829078';head=os.environ['GITHUB_SHA']
+          flow='.github/workflows/public-task-cancel-conflict-c54.yml';test='web/src/features/tasks/Tasks.cancelConflict.test.tsx';products=json.loads(r'''{"web/src/features/tasks/Tasks.tsx":"7e2981a0c2b60d26c29652532f41445ffe8d024b","web/src/features/tasks/useTrackedJob.ts":"ac6ac757e21741c5bf74383b4e3a3a0be5983798"}''');original_products=json.loads(r'''{"web/src/features/tasks/Tasks.tsx":"f5b5987cd18b12cf3d4f4dca9f80461c5a676e7a","web/src/features/tasks/useTrackedJob.ts":"a2c71affc6df1ff6484dd4dcecd0abf3d6092c38"}''')
+          assert git('rev-parse','HEAD').decode().strip()==head and git('rev-parse',base+'^{tree}').decode().strip()=='bd479414375979e096ecf6f1bbdf825572de0dda'
+          orig=tree(base);here=tree(head);prev=parent(head)
+          assert len(orig)==1428 and flow not in orig and test not in orig and len(here)==1430
+          assert all(orig[p]==blob(h) for p,h in original_products.items()) and here[flow][:2]==('100644','blob') and here[test]==blob('b5824ba53d8b184d16e4089b934f398d124760d9')
+          frozen=json.loads(r'''{"web/package.json":"8c5f0f840f91eac285d5eb8f7c3662f410354b74","web/package-lock.json":"0f653ffe0b91994b6090f4a6482cf3ad01eeb583","web/tsconfig.json":"58ec6ef3518356c7c916c33bbbfa898165678940","web/vite.config.ts":"68184d069b95eb956a96c6e8190f7217fb64ebe9","web/eslint.config.js":"4ded14860402274adf58defb1a7c376a3cd49c7f","web/index.html":"f7250b571e6928bef687b400ea14a53b17fcc566","web/scripts/check-startup-budget.mjs":"87aebf6f202243f939e77e7a07c98d6a46cdd37a","web/scripts/measure-startup-budget.mjs":"4e1cdd36ea91126c177e8f3a55b4164566243f62","web/scripts/arch-check.mjs":"af6d10662551785a785504d8b6de902035bdc898","web/src/main.tsx":"b5c8f173b2e66a0fc61c55bf05ff60bea3c8d57e","web/src/app/router.tsx":"992958afbc4a5a3760a763b5344739b3efa1708c","web/src/app/App.tsx":"5ce9e1a11643ec806b1a49caf494534b12feda87","web/src/app/Home.tsx":"2fb74382e08b8d437b3e9b8639b15be055feaedd","web/src/app/session.tsx":"28dd71b760178ef9951b17e53f5225a5ae9e8252","web/src/api/client.ts":"82ba5441f056ef18ea227c740737714feb1da9b0","web/src/api/errors.ts":"8543a3fa522cfda23155a4df37b827c2a1e7983b","web/src/api/schema.d.ts":"68d82acf82b1ce7bed3c671bab1ff512756f6151","web/src/api/openapi.json":"73e897cfd58dd2bd0edccf843177fc4e1986cea3","web/src/shared/useRequest.ts":"ebd62f391146f27ba41bd1b5f6650130c4da6964","web/src/shared/RequestState.tsx":"db4dfcac8d62f9f11a545e98131fc8378cb032bf","web/src/shared/RequestIdHint.tsx":"4d09c9574fc92eb3273e3c768558789ebf4cc317","web/src/features/tasks/ElapsedJob.tsx":"b7eac46e69ba041b4d0806347c8edd250ac3b7c4","web/src/features/tasks/useWorkCounts.ts":"e4d85993bb7ea8d1f9f44435dcd973fa791877cd","web/src/features/tasks/workModel.ts":"64bf98f138c5d77e110490402d2dfba58be04c1f","web/src/features/tasks/workTimeQuery.ts":"5c3b0343a2bb621d8b75b8719dfd871fe972112e","web/src/features/sources/ExistingDiscoveryJob.tsx":"0aaf3ab010ae2145b32a9b8e5466d807135caa7e","web/src/features/sources/SourceDetail.tsx":"474d261e190d84a04718f8d17afba41f4d2a9ba1","server/datafoundation/api/work_routes.py":"23e9709b15637b4786863845b8bf3c2239466456","server/datafoundation/api/error_codes.py":"c2aa321fd5e4298daf9dd676ff43d6e27c17b47f","web/src/features/sql/Console.tsx":"37f79dd4f745bfebab2c467331d279e67fe03ceb",".github/workflows/public-console-engine-busy-c53.yml":"b8aae460c43d58020f026881c21e1d1846e33ad3","web/src/features/tasks/Tasks.test.tsx":"d638480375065d828dd7acc9b604b4d0071f19cb","web/src/features/tasks/TaskTracking.test.tsx":"5777277316decd2d2ccab5cd9186bd02a4dfbf9f","web/src/features/sources/SourceDetail.discoveryJob.test.tsx":"89a63b9a7da99582a45e27bfeef90fa1d96a116b"}''')
+          for path,h in frozen.items():assert orig[path]==here[path]==blob(h)
+          baseline=orig|{flow:here[flow],test:here[test]}
+          if here==baseline:
+              assert prev==base;phase='baseline'
+          else:
+              assert tree(prev)==baseline and parent(prev)==base
+              assert here==baseline|{p:blob(h) for p,h in products.items()}
+              plans=json.loads(r'''{"web/src/features/tasks/Tasks.tsx":[[1,2,1,2],[4,5,4,5],[24,24,24,42],[25,27,43,96],[30,31,99,100],[35,36,104,105]],"web/src/features/tasks/useTrackedJob.ts":[[4,5,4,5],[6,7,6,10],[10,10,13,15],[33,33,38,39],[37,38,43,44],[41,42,47,48],[78,79,84,88]]}''')
+              for path,plan in plans.items():
+                  before=git('show',base+':'+path);after=git('show',head+':'+path)
+                  before_lines=before.splitlines(keepends=True);changed=after.splitlines(keepends=True);recovered=changed.copy()
+                  for a,b,c,d in reversed(plan):
+                      assert 0<=a<=b<=len(before_lines) and 0<=c<=d<=len(changed)
+                      assert before_lines[a:b]!=changed[c:d]
+                      recovered[c:d]=before_lines[a:b]
+                  assert recovered==before_lines and before!=after
+              tasks='web/src/features/tasks/Tasks.tsx';tracker='web/src/features/tasks/useTrackedJob.ts'
+              before=git('show',base+':'+tracker);after=git('show',head+':'+tracker)
+              assert before.count(b"request<Job>('GET', path, { signal: ctl.signal })")==after.count(b"request<Job>('GET', path, { signal: ctl.signal })")==1
+              assert before.count(b"'/jobs/' + encodeURIComponent(id)")==after.count(b"'/jobs/' + encodeURIComponent(id)")==1
+              assert before.count(b'window.setTimeout(')==after.count(b'window.setTimeout(')==1
+              assert before.count(b'window.clearTimeout(')==after.count(b'window.clearTimeout(')==1
+              assert before.count(b'2_000 : age < 300_000 ? 5_000 : 15_000')==after.count(b'2_000 : age < 300_000 ? 5_000 : 15_000')==1
+              b_tasks=git('show',base+':'+tasks);a_tasks=git('show',head+':'+tasks)
+              assert b_tasks.count(b"+'/cancel'")==a_tasks.count(b"+'/cancel'")==1
+              assert b_tasks.count(b'window.setInterval(refresh,15_000)')==a_tasks.count(b'window.setInterval(refresh,15_000)')==1
+              def part(value,start,end):return value[value.index(start):value.index(end)]
+              assert part(before,b'    const opened = performance.now();',b'      active = ctl;')==part(after,b'    const opened = performance.now();',b'      active = ctl;')
+              assert part(before,b'      } finally {',b'  const current = result')==part(after,b'      } finally {',b'  const current = result')
+              assert b_tasks[b_tasks.index(b'export function Tasks()'):]==a_tasks[a_tasks.index(b'export function Tasks()'):]
+              assert part(b_tasks,b'type ExportResponse=',b'function TaskDetail(')==part(a_tasks,b'type ExportResponse=',b'type CancelConflict=')
+              original_post=b"request<Job>('POST','/jobs/'+encodeURIComponent(job.id)+'/cancel')"
+              assert b_tasks.count(original_post)==a_tasks.count(original_post)==1
+              assert b_tasks.count(b'request<')==a_tasks.count(b'request<')==2
+              phase='fresh-cancel-outcome'
+          for path in [flow,test,*products,*frozen]:assert git('hash-object','--',path).decode().strip()==here[path][2]
+          assert not git('status','--porcelain=v1','--untracked-files=all')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out:print('phase='+phase,file=out)
+          print('C54_SOURCE',phase,'base=1428 current=1430; original client, job endpoint, permissions and every other source preserved')
+          PY
+      - name: Set up the original Node build series
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install only the repository locked web dependencies
+        id: install
+        shell: bash
+        working-directory: web
+        run: |
+          set -euo pipefail
+          test "$(node -p process.versions.node)" = '24.22.3'
+          own="$RUNNER_TEMP/df-c54-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test ! -e "$own"; mkdir -m 700 "$own"
+          echo "OWN=$own" >>"$GITHUB_ENV"
+          npm ci --no-audit --no-fund
+      - name: Typecheck and lint the real application, tests and build tooling
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          type_rc=0; lint_rc=0
+          npm run typecheck || type_rc=$?
+          npm run lint || lint_rc=$?
+          echo "STARTUP_STATIC type=$type_rc lint_arch=$lint_rc"
+          test "$type_rc" -eq 0 && test "$lint_rc" -eq 0
+      - name: Run the five original tracking and confirmation cases plus every new fixed conflict case
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          prior_rc=0; conflict_rc=0
+          timeout 175s npm test -- 'src/features/tasks/Tasks.test.tsx' 'src/features/tasks/TaskTracking.test.tsx' 'src/features/sources/SourceDetail.discoveryJob.test.tsx' -t '(?:uses own jobs and only actual cancelable task then reports confirmed cancellation|tracks the opened job until its returned terminal status and progress are shown|pauses the open tracker while hidden and backs off at thirty seconds and five minutes|allows only one pending read and releases the active request on hide or unmount|tracks only the matching returned discovery through its terminal state)$' --reporter=default --reporter=json --outputFile="$OWN/prior.json" || prior_rc=$?
+          timeout 175s npm test -- 'src/features/tasks/Tasks.cancelConflict.test.tsx' --reporter=default --reporter=json --outputFile="$OWN/conflict.json" || conflict_rc=$?
+          echo "C54_TEST_RC prior=$prior_rc conflict=$conflict_rc"
+          test "$prior_rc" -eq 0 && test "$conflict_rc" -eq 0
+      - name: Verify selected case names, real statuses and the 13 unselected registrations
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        env:
+          PHASE: ${{ steps.source.outputs.phase }}
+        run: |
+          set -euo pipefail
+          node --input-type=commonjs <<'JS'
+          const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+          const prior={"src/features/tasks/Tasks.test.tsx":{"count":2,"selected":["uses own jobs and only actual cancelable task then reports confirmed cancellation"]},"src/features/tasks/TaskTracking.test.tsx":{"count":3,"selected":["tracks the opened job until its returned terminal status and progress are shown","pauses the open tracker while hidden and backs off at thirty seconds and five minutes","allows only one pending read and releases the active request on hide or unmount"]},"src/features/sources/SourceDetail.discoveryJob.test.tsx":{"count":13,"selected":["tracks only the matching returned discovery through its terminal state"]}},added='src/features/tasks/Tasks.cancelConflict.test.tsx',newNames=["explains each fresh terminal result without attributing it to the rejected cancellation","does not count a periodic terminal read completed before the conflict as the later refresh","ignores the aborted pre-conflict read and follows a genuinely later running task to its terminal state","waits through hidden refreshes and clears an explanation on read failure until explicit recovery","does not infer a cancellation outcome from a wrong binding or malformed fresh result","requires a new explicit confirmation after a verified fresh pending task is still cancelable","does not attach a late cancellation rejection to another job, identity or departed page","aborts a conflict refresh and ignores its late terminal result after a scope change","keeps other errors generic even when the existing retry returns a terminal task","does not treat a local callback failure after a successful POST as a server cancellation refusal"];
+          const read=n=>JSON.parse(fs.readFileSync(path.join(process.env.OWN,n),'utf8'));
+          const q=read('prior.json'),p=read('conflict.json');
+          const norm=s=>path.relative(process.cwd(),s.name);assert.deepEqual(q.testResults.map(norm).sort(),Object.keys(prior).sort());
+          assert.equal(p.testResults.length,1);assert.equal(norm(p.testResults[0]),added);
+          const counts={prior:{passed:0,failed:0,notRun:0},new:{passed:0,failed:0,notRun:0},unselected:0};
+          function selected(group,file,row){
+            const key=row.status==='passed'?'passed':row.status==='failed'?'failed':'notRun';counts[group][key]++;
+            console.log('C54_CASE',group,key,file,row.title);
+          }
+          for(const suite of q.testResults){
+            const file=norm(suite),ex=prior[file],seen=[];
+            assert.equal(suite.assertionResults.length,ex.count,file);
+            for(const row of suite.assertionResults){
+              if(ex.selected.includes(row.title)){seen.push(row.title);selected('prior',file,row);}
+              else{assert(['skipped','pending','disabled'].includes(row.status),file);counts.unselected++;}
+            }
+            assert.deepEqual(seen.sort(),[...ex.selected].sort(),file);
+          }
+          const fresh=p.testResults[0].assertionResults;
+          for(const row of fresh)selected('new',added,row);
+          console.log('C54_CASES',JSON.stringify({phase:process.env.PHASE,counts,oldRegistered:18}));
+          assert.deepEqual(fresh.map(row=>row.title).sort(),[...newNames].sort());
+          assert.deepEqual(counts,{prior:{passed:5,failed:0,notRun:0},new:{passed:10,failed:0,notRun:0},unselected:13});
+          assert.equal(q.success,true);assert.equal(p.success,true);
+          JS
+      - name: Run the unchanged standard npm production build command
+        id: normal
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 210s npm run build >"$OWN/normal.log" 2>&1 || rc=$?
+          cat "$OWN/normal.log"
+          echo "STARTUP_STANDARD_BUILD_RC $rc"
+          exit "$rc"
+      - name: Independently compare normal assets byte-for-byte and measure the exact initial graph
+        id: observed
+        if: always() && !cancelled() && steps.install.outcome == 'success' && steps.normal.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          timeout 240s node scripts/measure-startup-budget.mjs >"$OWN/observation.log" 2>&1 || rc=$?
+          cat "$OWN/observation.log"
+          echo "STARTUP_OBSERVER_RC $rc"
+          exit "$rc"
+      - name: Compare the separately measured first-load asset URLs, bytes and hard limit
+        if: always() && !cancelled() && steps.install.outcome == 'success' && steps.normal.outcome == 'success'
+        working-directory: web
+        env:
+          STAGE: ${{ steps.source.outputs.phase }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          const stage=process.env.STAGE,owned=process.env.OWN;
+          function records(file,prefix){return fs.readFileSync(path.join(owned,file),'utf8').split(/\r?\n/).map(line=>line.replace(/\x1b\[[0-9;]*m/g,'')).filter(line=>line.startsWith(prefix+' ')).map(line=>JSON.parse(line.slice(prefix.length+1)));}
+          const standard=records('normal.log','DF_STARTUP_BUDGET'), observations=records('observation.log','DF_STARTUP_OBSERVATION');
+          assert.equal(observations.length,1,'complete independent observation required');const independent=observations[0];
+          assert.equal(independent.stage,'production-output-compared-with-diagnostic-output');
+          assert.equal(independent.equivalentOutputs.exact,true);assert(independent.equivalentOutputs.allArtifactCount>=independent.equivalentOutputs.htmlJsCssCount&&independent.equivalentOutputs.htmlJsCssCount>=2);
+          const required=['src/main.tsx','src/app/router.tsx','src/app/App.tsx','src/app/Home.tsx'],settings='src/features/settings/GeneralSettings.tsx';
+          function shape(report,independentMeter){
+            assert.equal(report.base,'/app/');assert.equal(report.gzipLevel,6);assert.equal(report.limitBytes,350000);assert.equal(report.kiBLimitBytes,358400);
+            assert(Array.isArray(report.assets)&&report.assets.length>0);
+            const byUrl=report.assets.map(a=>{const file=independentMeter?a.file:a.fileName;assert.equal(a.url,'/app/'+file);assert(Number.isSafeInteger(a.rawBytes)&&a.rawBytes>0&&Number.isSafeInteger(a.gzipBytes)&&a.gzipBytes>0);return [a.url,a.rawBytes,a.gzipBytes];}).sort(([a],[b])=>a<b?-1:a>b?1:0);
+            const urls=new Set(byUrl.map(a=>a[0]));assert.equal(urls.size,byUrl.length);
+            assert.equal(report.totalRawBytes,byUrl.reduce((s,a)=>s+a[1],0));assert.equal(report.totalGzipBytes,byUrl.reduce((s,a)=>s+a[2],0));
+            assert.equal(report.withinDecimalBudget,report.totalGzipBytes<=350000);assert.equal(report.withinKiBBudget,report.totalGzipBytes<=358400);
+            const actual={};for(const id of required){const paths=report.moduleFiles[id];assert(Array.isArray(paths));actual[id]=paths.map(p=>independentMeter?'/app/'+p:p).filter(p=>urls.has(p)).sort();assert(actual[id].length>0);}
+            const settingsFiles=(independentMeter?report.moduleFiles[settings].map(p=>'/app/'+p):report.settingsFiles).slice().sort();assert(settingsFiles.length>0);
+            assert.equal(report.settingsInStartup,settingsFiles.some(p=>urls.has(p)));
+            return {assets:byUrl,raw:report.totalRawBytes,gzip:report.totalGzipBytes,fitSI:report.withinDecimalBudget,fitKiB:report.withinKiBBudget,owners:actual,settingsFiles,settingsInStartup:report.settingsInStartup,deferred:(independentMeter?report.deferredRouteFiles.map(p=>'/app/'+p):report.excludedRouteFiles).slice().sort()};
+          }
+          const a=shape(independent,true);
+          assert(['baseline','fresh-cancel-outcome'].includes(stage));assert.equal(standard.length,1);assert.deepEqual(shape(standard[0],false),a);assert.equal(a.settingsInStartup,false);
+          console.log('STARTUP_OBSERVERS_MATCH',JSON.stringify({stage,independent:true,defaultBuildGuard:standard.length===1,assets:a.assets,raw:a.raw,gzip:a.gzip,limit:350000,withinSI:a.fitSI,kiBLimit:358400,withinKiB:a.fitKiB,settingsInStartup:a.settingsInStartup,requiredModules:required.length,deferredRoutes:a.deferred.length,identicalArtifacts:independent.equivalentOutputs.allArtifactCount,identicalHtmlJsCss:independent.equivalentOutputs.htmlJsCssCount}));
+          assert(a.fitSI,'both task-view stages must meet the unchanged hard byte budget');
+          JS
+      - name: Verify unchanged originals and remove only owned temporary outputs
+        if: always() && !cancelled() && steps.source.outcome == 'success' && env.OWN != ''
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -C "$GITHUB_WORKSPACE" diff --exit-code -- .
+          test -z "$(git -C "$GITHUB_WORKSPACE" status --porcelain=v1 --untracked-files=all)"
+          test "$OWN" = "$RUNNER_TEMP/df-c54-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test -d "$OWN" && test ! -L "$OWN"; rm -r -- "$OWN"; test ! -e "$OWN"
+          echo 'STARTUP_CLEAN true'
