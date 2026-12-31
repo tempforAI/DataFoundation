@@ -1,0 +1,554 @@
+name: Verify the four ordinary public health sample compatibility rules
+'on':
+  push:
+    branches: ['codex/public-contract-health-compat-c63-4714428']
+    paths: ['.github/workflows/public-contract-health-compat-c63.yml']
+permissions:
+  contents: read
+jobs:
+  health-compatibility:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false && github.ref == 'refs/heads/codex/public-contract-health-compat-c63-4714428'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out only the exact public candidate without persistent credentials
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the sole C61 parent, the original tools and the public health input
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          python3 -I -B - <<'PY'
+          import json
+          import os
+          import shutil
+          import stat
+          import subprocess
+          from pathlib import Path
+          
+          def git(*args):
+              return subprocess.check_output(['git', '--no-optional-locks', *args], stderr=subprocess.PIPE)
+          
+          def entries(ref):
+              result = {}
+              for item in git('ls-tree', '-rz', '--full-tree', ref).split(b'\0'):
+                  if item:
+                      meta, name = item.split(b'\t', 1)
+                      result[name.decode('utf-8')] = tuple(meta.decode('ascii').split())
+              return result
+          
+          def clean():
+              return (not git('status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching')
+                      and subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--'],
+                                         capture_output=True, check=False).returncode == 0)
+          
+          own = None
+          identity = None
+          try:
+              base = '471442854c2c3c9701dc09c9d2452e6ac9d79fdd'
+              expected_tree = '40293a692346c20148a7389bcbad4c088bbdb845'
+              flow = '.github/workflows/public-contract-health-compat-c63.yml'
+              pins = {
+              "contract-tests/MANIFEST.sha256": "45308f8ba3795effbce37d4d2487f7d0b910572f",
+              "contract-tests/README.md": "64fd1145c4a7935b251146c613a2261be514f76a",
+              "contract-tests/VERSION": "6d7de6e6abef13b18021a3591debc53ac00616d4",
+              "contract-tests/cases.json": "7c906065a8a5db4f6dbfcf563a8ca5ecb58acae9",
+              "contract-tests/tools/check_compat.py": "678f85ac9b5d3dd7ec8a0ee0f834eab0284556a6",
+              "contract-tests/tools/matcher.py": "bd9142a88a3f0a9e18909522c997d0f48c85336e",
+              "contract-tests/tools/validate.py": "47e06d0c53abca46ac8701b6656995db1e319d27",
+              "contract-tests/v1.0/health/health-ok.json": "97879579d3f7e5f876997d89d159e419a4d855a8",
+              "docs/17-测试与验收策略.md": "edf051b61a929da9f58db08f58f63bcc0e827528",
+              "scripts/gate.sh": "b2f09849803eb16acb982d3746218615a845c1eb"
+          }
+              assert os.environ['GITHUB_REPOSITORY'] == 'tempforAI/DataFoundation'
+              assert os.environ['GITHUB_REF'] == 'refs/heads/codex/public-contract-health-compat-c63-4714428'
+              head = git('rev-parse', 'HEAD').decode('ascii').strip()
+              assert head == os.environ['GITHUB_SHA']
+              assert git('show', '-s', '--format=%P', head).decode('ascii').strip() == base
+              assert git('rev-parse', base + '^{tree}').decode('ascii').strip() == expected_tree
+              old, current = entries(base), entries(head)
+              assert len(old) == 1432 and len(current) == 1433
+              assert flow not in old and set(current) == set(old) | {flow}
+              assert all(current[name] == meta for name, meta in old.items())
+              assert current[flow][:2] == ('100644', 'blob')
+              assert all(old[name][1:] == ('blob', digest) for name, digest in pins.items())
+              assert len(pins) == 10
+              delta = git('diff', '--name-status', '--no-renames', base, head, '--').decode('utf-8')
+              assert delta == 'A\t' + flow + '\n'
+              assert clean()
+              root = Path(os.environ['GITHUB_WORKSPACE'])
+              temporary = Path(os.environ['RUNNER_TEMP'])
+              assert root.is_absolute() and root.is_dir() and root.resolve(strict=True) == root
+              assert temporary.is_absolute() and temporary.is_dir() and not temporary.is_symlink()
+              assert temporary.resolve(strict=True) == temporary
+              assert not temporary.is_relative_to(root) and not root.is_relative_to(temporary)
+              run_id, attempt = os.environ['GITHUB_RUN_ID'], os.environ['GITHUB_RUN_ATTEMPT']
+              assert run_id.isascii() and run_id.isdecimal() and attempt.isascii() and attempt.isdecimal()
+              own = temporary / ('df-c63-health-' + run_id + '-' + attempt)
+              assert own.parent == temporary and not own.exists() and not own.is_symlink()
+              own.mkdir(mode=0o700)
+              info = own.lstat()
+              identity = (info.st_dev, info.st_ino, info.st_uid)
+              assert stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700
+              assert info.st_uid == os.geteuid() and own.resolve(strict=True) == own
+              for name in ('home', 'tmp', 'pairs'):
+                  (own / name).mkdir(mode=0o700)
+              assert '\n' not in str(own) and '\r' not in str(own)
+              with Path(os.environ['GITHUB_ENV']).open('a', encoding='utf-8') as target:
+                  target.write('C63_OWN=' + str(own) + '\n')
+                  target.write('C63_DEV=' + str(identity[0]) + '\n')
+                  target.write('C63_INO=' + str(identity[1]) + '\n')
+                  target.write('C63_UID=' + str(identity[2]) + '\n')
+              print('C63_SOURCE ' + json.dumps({'original_files': len(old), 'candidate_files': len(current),
+                                               'pins': len(pins), 'originals_unchanged': 1}, sort_keys=True))
+          except Exception:
+              if own is not None and identity is not None:
+                  try:
+                      current = own.lstat()
+                      assert (current.st_dev, current.st_ino, current.st_uid) == identity
+                      assert stat.S_ISDIR(current.st_mode) and not own.is_symlink()
+                      assert shutil.rmtree.avoids_symlink_attacks
+                      shutil.rmtree(own)
+                  except Exception:
+                      print('C63_SOURCE private_cleanup_failed=1')
+              print('C63_SOURCE failed=1')
+              raise SystemExit(1)
+          PY
+      - name: Select the original standard-library Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Compare only the four isolated old and new health sample pairs
+        id: comparisons
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          python3 -I -B - <<'PY'
+          import copy
+          import hashlib
+          import json
+          import os
+          import stat
+          import subprocess
+          import sys
+          from pathlib import Path
+          
+          HEALTH = 'v1.0/health/health-ok.json'
+          SOURCE_SAMPLE = 'contract-tests/' + HEALTH
+          INPUTS = ('VERSION', 'cases.json', HEALTH)
+          FILES = frozenset((*INPUTS, 'MANIFEST.sha256'))
+          DIRS = frozenset(('v1.0', 'v1.0/health'))
+          PROTECTED = ('contract-tests/tools/check_compat.py', 'contract-tests/tools/validate.py',
+                       'contract-tests/tools/matcher.py', 'contract-tests/VERSION', SOURCE_SAMPLE)
+          SAMPLE_SHA256 = '23ed6fd4861d9bbcc7634609ab2d5b504b4a3a64f3e80bf3b3cadedcfa219226'
+          
+          def own_root():
+              root = Path(os.environ['GITHUB_WORKSPACE'])
+              temporary = Path(os.environ['RUNNER_TEMP'])
+              own = Path(os.environ['C63_OWN'])
+              expected = temporary / ('df-c63-health-' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT'])
+              assert own == expected and own.parent == temporary
+              assert temporary.resolve(strict=True) == temporary and not temporary.is_symlink()
+              assert not own.is_relative_to(root) and not root.is_relative_to(own)
+              info = own.lstat()
+              assert stat.S_ISDIR(info.st_mode) and not own.is_symlink()
+              assert own.resolve(strict=True) == own and stat.S_IMODE(info.st_mode) == 0o700
+              assert (info.st_dev, info.st_ino, info.st_uid) == (
+                  int(os.environ['C63_DEV']), int(os.environ['C63_INO']), int(os.environ['C63_UID']))
+              assert info.st_uid == os.geteuid()
+              return root, own
+          
+          def file_fact(path):
+              info = path.lstat()
+              assert stat.S_ISREG(info.st_mode) and not path.is_symlink()
+              assert info.st_uid == os.geteuid()
+              return [info.st_dev, info.st_ino, info.st_uid, stat.S_IMODE(info.st_mode), info.st_size,
+                      hashlib.sha256(path.read_bytes()).hexdigest()]
+          
+          def side_facts(side):
+              info = side.lstat()
+              assert stat.S_ISDIR(info.st_mode) and not side.is_symlink()
+              assert info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700
+              present = {path.relative_to(side).as_posix(): path for path in side.rglob('*')}
+              assert set(present) == FILES | DIRS
+              for name in DIRS:
+                  entry = present[name].lstat()
+                  assert stat.S_ISDIR(entry.st_mode) and not present[name].is_symlink()
+                  assert entry.st_uid == os.geteuid() and stat.S_IMODE(entry.st_mode) == 0o700
+              facts = {name: file_fact(present[name]) for name in sorted(FILES)}
+              assert all(fact[3] == 0o600 for fact in facts.values())
+              return {'root': [info.st_dev, info.st_ino, info.st_uid, stat.S_IMODE(info.st_mode)], 'files': facts}
+          
+          def manifest_bytes(values):
+              return (''.join(hashlib.sha256(values[name]).hexdigest() + '  ' + name + '\n'
+                              for name in sorted(INPUTS))).encode('utf-8')
+          
+          def registry(optional):
+              return {'schema': 'contract-cases/1', 'protocol': '1.0', 'cases': [{
+                  'id': 'health.ok', 'files': [HEALTH], 'direction': 'extension->zens',
+                  'endpoint': 'GET /zens/v1/health', 'http_status': 200, 'headers': {},
+                  'producer': 'extension', 'consumer': 'zens', 'since': '1.0', 'phase': 0,
+                  'strict_request': False, 'generated': None, 'expect_reject': False,
+                  'kind': 'body', 'group': 'health', 'optional': optional,
+              }]}
+          
+          def encoded(value):
+              return (json.dumps(value, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+          
+          def write_new(path, value):
+              assert not path.exists() and not path.is_symlink()
+              fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+              with os.fdopen(fd, 'wb') as target:
+                  target.write(value)
+              assert path.read_bytes() == value and stat.S_IMODE(path.lstat().st_mode) == 0o600
+          
+          def load_private(path):
+              fact = file_fact(path)
+              assert fact[3] == 0o600
+              return path.read_bytes()
+          
+          def source_facts(root):
+              return {name: file_fact(root / name) for name in PROTECTED}
+          
+          def clean():
+              def git(*args):
+                  return subprocess.check_output(['git', '--no-optional-locks', *args], stderr=subprocess.PIPE)
+              return (git('rev-parse', 'HEAD').decode('ascii').strip() == os.environ['GITHUB_SHA']
+                      and not git('status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching')
+                      and subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--'],
+                                         capture_output=True, check=False).returncode == 0)
+          
+          try:
+              assert sys.version_info[:2] == (3, 12) and not sys.flags.optimize
+              root, own = own_root()
+              assert clean()
+              sample_bytes = (root / SOURCE_SAMPLE).read_bytes()
+              assert hashlib.sha256(sample_bytes).hexdigest() == SAMPLE_SHA256
+              assert (root / 'contract-tests/VERSION').read_bytes() == b'1.0.2\n'
+              sample = json.loads(sample_bytes)
+              assert sample == {'status': 'ok', 'version': '{{str}}',
+                                'protocol': {'min': '1.0', 'max': '1.0'}, 'time': '{{ts}}'}
+              protected = source_facts(root)
+              write_new(own / 'sources-before.json', encoded(protected))
+              children = []
+              for number in range(1, 5):
+                  pair = own / 'pairs' / ('case-' + str(number))
+                  pair.mkdir(mode=0o700)
+                  new_sample = copy.deepcopy(sample)
+                  optional = []
+                  if number == 1:
+                      del new_sample['time']
+                  elif number == 2:
+                      new_sample['time'] = 0
+                  elif number == 3:
+                      new_sample['version'] = '0.3.0'
+                  else:
+                      new_sample['uptime_seconds'] = '{{int}}'
+                      optional = ['/uptime_seconds']
+                  for label, version, body, optionals in (
+                      ('old', b'1.0.2\n', sample_bytes, []),
+                      ('new', b'1.0.3\n', encoded(new_sample), optional),
+                  ):
+                      side = pair / label
+                      side.mkdir(mode=0o700)
+                      (side / 'v1.0').mkdir(mode=0o700)
+                      (side / 'v1.0/health').mkdir(mode=0o700)
+                      values = {'VERSION': version, 'cases.json': encoded(registry(optionals)), HEALTH: body}
+                      values['MANIFEST.sha256'] = manifest_bytes(values)
+                      for name in sorted(values):
+                          write_new(side / name, values[name])
+                  before = {label: side_facts(pair / label) for label in ('old', 'new')}
+                  write_new(pair / 'inputs-before.json', encoded(before))
+                  assert not list(pair.rglob('__pycache__')) and not list(pair.rglob('.git'))
+                  child = {'case': number, 'ran': 0, 'completed': 0, 'rc': None, 'timed_out': 0}
+                  stdout, stderr = b'', b''
+                  command = ['python3', '-I', '-B', str(root / 'contract-tests/tools/check_compat.py'),
+                             str(pair / 'old'), str(pair / 'new')]
+                  environment = {'PATH': os.environ['PATH'], 'HOME': str(own / 'home'),
+                                 'TMPDIR': str(own / 'tmp'), 'LC_ALL': 'C.UTF-8', 'LANG': 'C.UTF-8'}
+                  try:
+                      result = subprocess.run(command, cwd=pair, env=environment, capture_output=True,
+                                              timeout=30, check=False)
+                      child.update(ran=1, completed=1, rc=result.returncode)
+                      stdout, stderr = result.stdout, result.stderr
+                  except subprocess.TimeoutExpired as failure:
+                      child.update(ran=1, timed_out=1)
+                      stdout = failure.stdout if isinstance(failure.stdout, bytes) else b''
+                      stderr = failure.stderr if isinstance(failure.stderr, bytes) else b''
+                  except OSError:
+                      pass
+                  assert len(stdout) <= 16384 and len(stderr) <= 16384
+                  write_new(pair / 'stdout.bin', stdout)
+                  write_new(pair / 'stderr.bin', stderr)
+                  write_new(pair / 'process.json', encoded(child))
+                  after = {label: side_facts(pair / label) for label in ('old', 'new')}
+                  write_new(pair / 'inputs-after.json', encoded(after))
+                  assert before == after
+                  assert set(path.name for path in pair.iterdir()) == {
+                      'old', 'new', 'inputs-before.json', 'inputs-after.json',
+                      'stdout.bin', 'stderr.bin', 'process.json'}
+                  assert not list(pair.rglob('__pycache__')) and not list(pair.rglob('.git'))
+                  children.append(child)
+              assert source_facts(root) == protected and clean()
+              write_new(own / 'processes.json', encoded(children))
+              print('C63_PROCESSES ' + json.dumps({
+                  'attempted': len(children), 'started': sum(item['ran'] for item in children),
+                  'completed': sum(item['completed'] for item in children),
+                  'input_sets': 2 * len(children), 'sources_unchanged': 1}, sort_keys=True))
+          except Exception:
+              print('C63_EXECUTION failed=1')
+              raise SystemExit(1)
+          PY
+      - name: Independently verify exact return codes and only the expected diagnostics
+        id: evidence
+        if: always() && !cancelled() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          python3 -I -B - <<'PY'
+          import copy
+          import hashlib
+          import json
+          import os
+          import stat
+          import subprocess
+          import sys
+          from pathlib import Path
+          
+          HEALTH = 'v1.0/health/health-ok.json'
+          SOURCE_SAMPLE = 'contract-tests/' + HEALTH
+          INPUTS = ('VERSION', 'cases.json', HEALTH)
+          FILES = frozenset((*INPUTS, 'MANIFEST.sha256'))
+          DIRS = frozenset(('v1.0', 'v1.0/health'))
+          PROTECTED = ('contract-tests/tools/check_compat.py', 'contract-tests/tools/validate.py',
+                       'contract-tests/tools/matcher.py', 'contract-tests/VERSION', SOURCE_SAMPLE)
+          SAMPLE_SHA256 = '23ed6fd4861d9bbcc7634609ab2d5b504b4a3a64f3e80bf3b3cadedcfa219226'
+          
+          def own_root():
+              root = Path(os.environ['GITHUB_WORKSPACE'])
+              temporary = Path(os.environ['RUNNER_TEMP'])
+              own = Path(os.environ['C63_OWN'])
+              expected = temporary / ('df-c63-health-' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT'])
+              assert own == expected and own.parent == temporary
+              assert temporary.resolve(strict=True) == temporary and not temporary.is_symlink()
+              assert not own.is_relative_to(root) and not root.is_relative_to(own)
+              info = own.lstat()
+              assert stat.S_ISDIR(info.st_mode) and not own.is_symlink()
+              assert own.resolve(strict=True) == own and stat.S_IMODE(info.st_mode) == 0o700
+              assert (info.st_dev, info.st_ino, info.st_uid) == (
+                  int(os.environ['C63_DEV']), int(os.environ['C63_INO']), int(os.environ['C63_UID']))
+              assert info.st_uid == os.geteuid()
+              return root, own
+          
+          def file_fact(path):
+              info = path.lstat()
+              assert stat.S_ISREG(info.st_mode) and not path.is_symlink()
+              assert info.st_uid == os.geteuid()
+              return [info.st_dev, info.st_ino, info.st_uid, stat.S_IMODE(info.st_mode), info.st_size,
+                      hashlib.sha256(path.read_bytes()).hexdigest()]
+          
+          def side_facts(side):
+              info = side.lstat()
+              assert stat.S_ISDIR(info.st_mode) and not side.is_symlink()
+              assert info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700
+              present = {path.relative_to(side).as_posix(): path for path in side.rglob('*')}
+              assert set(present) == FILES | DIRS
+              for name in DIRS:
+                  entry = present[name].lstat()
+                  assert stat.S_ISDIR(entry.st_mode) and not present[name].is_symlink()
+                  assert entry.st_uid == os.geteuid() and stat.S_IMODE(entry.st_mode) == 0o700
+              facts = {name: file_fact(present[name]) for name in sorted(FILES)}
+              assert all(fact[3] == 0o600 for fact in facts.values())
+              return {'root': [info.st_dev, info.st_ino, info.st_uid, stat.S_IMODE(info.st_mode)], 'files': facts}
+          
+          def manifest_bytes(values):
+              return (''.join(hashlib.sha256(values[name]).hexdigest() + '  ' + name + '\n'
+                              for name in sorted(INPUTS))).encode('utf-8')
+          
+          def registry(optional):
+              return {'schema': 'contract-cases/1', 'protocol': '1.0', 'cases': [{
+                  'id': 'health.ok', 'files': [HEALTH], 'direction': 'extension->zens',
+                  'endpoint': 'GET /zens/v1/health', 'http_status': 200, 'headers': {},
+                  'producer': 'extension', 'consumer': 'zens', 'since': '1.0', 'phase': 0,
+                  'strict_request': False, 'generated': None, 'expect_reject': False,
+                  'kind': 'body', 'group': 'health', 'optional': optional,
+              }]}
+          
+          def encoded(value):
+              return (json.dumps(value, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+          
+          def write_new(path, value):
+              assert not path.exists() and not path.is_symlink()
+              fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+              with os.fdopen(fd, 'wb') as target:
+                  target.write(value)
+              assert path.read_bytes() == value and stat.S_IMODE(path.lstat().st_mode) == 0o600
+          
+          def load_private(path):
+              fact = file_fact(path)
+              assert fact[3] == 0o600
+              return path.read_bytes()
+          
+          def source_facts(root):
+              return {name: file_fact(root / name) for name in PROTECTED}
+          
+          def clean():
+              def git(*args):
+                  return subprocess.check_output(['git', '--no-optional-locks', *args], stderr=subprocess.PIPE)
+              return (git('rev-parse', 'HEAD').decode('ascii').strip() == os.environ['GITHUB_SHA']
+                      and not git('status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching')
+                      and subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--'],
+                                         capture_output=True, check=False).returncode == 0)
+          
+          def verify_side(side, expected_version, expected_body, expected_optionals):
+              facts = side_facts(side)
+              actual = {name: load_private(side / name) for name in FILES}
+              assert actual['VERSION'] == expected_version
+              assert json.loads(actual[HEALTH]) == expected_body
+              assert json.loads(actual['cases.json']) == registry(expected_optionals)
+              assert actual['MANIFEST.sha256'] == manifest_bytes(actual)
+              return facts
+          
+          try:
+              assert sys.version_info[:2] == (3, 12) and not sys.flags.optimize
+              root, own = own_root()
+              original = (root / SOURCE_SAMPLE).read_bytes()
+              assert hashlib.sha256(original).hexdigest() == SAMPLE_SHA256
+              assert (root / 'contract-tests/VERSION').read_bytes() == b'1.0.2\n'
+              before_source = json.loads(load_private(own / 'sources-before.json'))
+              source_unchanged = source_facts(root) == before_source and clean()
+              assert source_unchanged
+              processes = json.loads(load_private(own / 'processes.json'))
+              assert isinstance(processes, list) and len(processes) == 4
+              expected_rc = (1, 1, 1, 0)
+              expected_problem_counts = (1, 1, 1, 0)
+              summary_one = 'check_compat [OLD → NEW]: 1 problem(s)\n'
+              expected_stdout = (
+                  'INCOMPATIBLE v1.0/health/health-ok.json /time: 删了键(或改了键名)\n' + summary_one,
+                  'INCOMPATIBLE v1.0/health/health-ok.json /time: 改了类型(string → number)\n' + summary_one,
+                  "INCOMPATIBLE v1.0/health/health-ok.json /version: 占位符收紧或改动('{{str}}' → '0.3.0')\n" + summary_one,
+                  'check_compat [OLD → NEW]: 0 problem(s)\n',
+              )
+              measured = []
+              for number in range(1, 5):
+                  pair = own / 'pairs' / ('case-' + str(number))
+                  actual = json.loads(load_private(pair / 'process.json'))
+                  assert actual == processes[number - 1] and set(actual) == {
+                      'case', 'ran', 'completed', 'rc', 'timed_out'}
+                  assert actual['case'] == number
+                  assert actual['rc'] is None or type(actual['rc']) is int
+                  stdout = load_private(pair / 'stdout.bin')
+                  stderr = load_private(pair / 'stderr.bin')
+                  before = json.loads(load_private(pair / 'inputs-before.json'))
+                  after = json.loads(load_private(pair / 'inputs-after.json'))
+                  body = json.loads(original)
+                  new = copy.deepcopy(body)
+                  optionals = []
+                  if number == 1:
+                      del new['time']
+                  elif number == 2:
+                      new['time'] = 0
+                  elif number == 3:
+                      new['version'] = '0.3.0'
+                  else:
+                      new['uptime_seconds'] = '{{int}}'
+                      optionals = ['/uptime_seconds']
+                  observed = {
+                      'old': verify_side(pair / 'old', b'1.0.2\n', body, []),
+                      'new': verify_side(pair / 'new', b'1.0.3\n', new, optionals),
+                  }
+                  assert load_private(pair / 'old' / HEALTH) == original
+                  inputs_unchanged = before == after == observed
+                  assert inputs_unchanged
+                  decoded = stdout.decode('utf-8', errors='strict')
+                  lines = decoded.splitlines()
+                  final = lines[-1] if lines else ''
+                  problems = -1
+                  if final == 'check_compat [OLD → NEW]: 1 problem(s)':
+                      problems = 1
+                  elif final == 'check_compat [OLD → NEW]: 0 problem(s)':
+                      problems = 0
+                  exact = stdout == expected_stdout[number - 1].encode('utf-8')
+                  rc_matches = (actual['ran'] == actual['completed'] == 1 and actual['timed_out'] == 0
+                                and actual['rc'] == expected_rc[number - 1])
+                  measured.append({'case': number, 'rc': actual['rc'], 'problem_count': problems,
+                                   'rc_matches': int(rc_matches), 'exact_diagnostic': int(exact),
+                                   'stderr_empty': int(stderr == b''), 'inputs_unchanged': int(inputs_unchanged)})
+                  print('C63_CASE ' + json.dumps(measured[-1], sort_keys=True, separators=(',', ':')))
+                  assert set(path.name for path in pair.iterdir()) == {
+                      'old', 'new', 'inputs-before.json', 'inputs-after.json',
+                      'stdout.bin', 'stderr.bin', 'process.json'}
+                  assert not list(pair.rglob('__pycache__')) and not list(pair.rglob('.git'))
+              assert set(path.name for path in (own / 'pairs').iterdir()) == {
+                  'case-1', 'case-2', 'case-3', 'case-4'}
+              assert source_facts(root) == before_source and clean()
+              matched = sum(item['rc_matches'] and item['exact_diagnostic'] and item['stderr_empty']
+                            and item['problem_count'] == expected_problem_counts[item['case'] - 1]
+                            and item['inputs_unchanged'] for item in measured)
+              print('C63_COMPATIBILITY ' + json.dumps({
+                  'comparisons': len(measured), 'matched': matched,
+                  'incompatibilities_detected': sum(item['rc'] == 1 and item['problem_count'] == 1
+                                                    and item['exact_diagnostic'] for item in measured[:3]),
+                  'optional_additions_accepted': int(measured[3]['rc'] == 0
+                                                     and measured[3]['problem_count'] == 0
+                                                     and measured[3]['exact_diagnostic']),
+                  'sources_unchanged': int(source_unchanged)}, sort_keys=True, separators=(',', ':')))
+              assert matched == 4
+          except Exception:
+              print('C63_EVIDENCE failed=1')
+              raise SystemExit(1)
+          PY
+      - name: Remove only the owned private inputs and confirm an unchanged checkout
+        id: cleanup
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          python3 -I -B - <<'PY'
+          import json
+          import os
+          import shutil
+          import stat
+          import subprocess
+          from pathlib import Path
+          
+          try:
+              temporary = Path(os.environ['RUNNER_TEMP'])
+              root = Path(os.environ['GITHUB_WORKSPACE'])
+              own = Path(os.environ['C63_OWN'])
+              expected = temporary / ('df-c63-health-' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT'])
+              assert own == expected and own.parent == temporary
+              assert temporary.resolve(strict=True) == temporary and not temporary.is_symlink()
+              assert not own.is_relative_to(root) and not root.is_relative_to(own)
+              info = own.lstat()
+              assert stat.S_ISDIR(info.st_mode) and not own.is_symlink() and own.resolve(strict=True) == own
+              assert stat.S_IMODE(info.st_mode) == 0o700 and info.st_uid == os.geteuid()
+              assert (info.st_dev, info.st_ino, info.st_uid) == (
+                  int(os.environ['C63_DEV']), int(os.environ['C63_INO']), int(os.environ['C63_UID']))
+              assert shutil.rmtree.avoids_symlink_attacks
+              shutil.rmtree(own)
+              removed = not own.exists() and not own.is_symlink()
+              def git(*args):
+                  return subprocess.check_output(['git', '--no-optional-locks', *args], stderr=subprocess.PIPE)
+              unchanged = (git('rev-parse', 'HEAD').decode('ascii').strip() == os.environ['GITHUB_SHA']
+                           and not git('status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching')
+                           and subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--'],
+                                              capture_output=True, check=False).returncode == 0)
+              print('C63_CLEAN ' + json.dumps({'private_outputs_removed': int(removed),
+                                              'workspace_unchanged': int(unchanged)}, sort_keys=True))
+              assert removed and unchanged
+          except Exception:
+              print('C63_CLEAN failed=1')
+              raise SystemExit(1)
+          PY
