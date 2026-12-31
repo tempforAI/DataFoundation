@@ -1,0 +1,277 @@
+name: Verify the original operator local backup calendar retention
+'on':
+  push:
+    branches: ['codex/public-local-backup-retention-c62-4714428']
+permissions:
+  contents: read
+jobs:
+  local-retention:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out only the public candidate without persistent credentials
+        id: checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Freeze the complete C61 product and the two acceptance-only additions
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = 'tempforAI/DataFoundation'
+          test "$GITHUB_REF" = 'refs/heads/codex/public-local-backup-retention-c62-4714428'
+          python3 - <<'PY'
+          import ast,json,os,re,stat,subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(['git','--no-optional-locks',*args])
+          def tree(revision):
+              return {path.decode():tuple(header.decode().split()) for row in git('ls-tree','-rz',revision).split(b'\0') if row for header,path in [row.split(b'\t',1)]}
+          base='471442854c2c3c9701dc09c9d2452e6ac9d79fdd'
+          base_tree='40293a692346c20148a7389bcbad4c088bbdb845'
+          flow='.github/workflows/public-local-backup-retention-c62.yml'
+          test='server/tests/gate/local_backup_retention_c62.py'
+          head=os.environ['GITHUB_SHA']
+          assert re.fullmatch(r'[0-9a-f]{40}',head)
+          assert git('rev-parse','HEAD').decode().strip()==head
+          assert git('rev-parse',base+'^{tree}').decode().strip()==base_tree
+          parent=[line.split()[1].decode() for line in git('cat-file','-p',head).split(b'\n\n',1)[0].splitlines() if line.startswith(b'parent ')]
+          assert parent==[base]
+          original=tree(base);current=tree(head)
+          assert len(original)==1432 and len(current)==1434
+          assert set(current)-set(original)=={flow,test}
+          assert all(current[path]==entry for path,entry in original.items())
+          assert current[flow][:2]==('100644','blob')
+          assert current[test]==('100644','blob','79b9d590610f096e3e9bc60e92a9796d1b007dfb')
+          pins=json.loads(r'''{"server/pyproject.toml":["100644","4dc522adcba641a2ecc3ae7f7867258094affb7e"],"server/requirements.lock":["100644","8715f1d6a98e44898f924381a493d9bb86cc045a"],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255"],"server/tests/conftest.py":["100644","3491daf33bcb7a95e40188d18619396c44b94d63"],"server/tests/support/env.py":["100644","69e72d88856837b213409fa21c557b16de896caa"],"server/tests/support/clock.py":["100644","66be76f19755831111f383e36e531b4b8682c3a2"],"server/tests/gate/__init__.py":["100644","e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"],"server/datafoundation/admin.py":["100644","157b066afc3a4bc5ad00fcd11c7a39b4ddb9c27b"],"server/datafoundation/config.py":["100644","53dc29de7adde05c1c7fb9c0b49d6e2a41a4ff60"],"server/datafoundation/__init__.py":["100644","0f93ddc8b9804d5f35863af42442f02231c3612b"],"server/datafoundation/startup.py":["100644","c03db4a1123fcd15b6bff34bff0eb40445605311"],"server/datafoundation/store/__init__.py":["100644","5f4e8236f7c4f7476c50c11d0ba06e1364398b41"],"server/datafoundation/store/backup.py":["100644","ac586840f485aea7fd78ad3a5c77a2f9147c56d0"],"server/datafoundation/store/backup_codec.py":["100644","7be2f82abf1c289695727977b80b49cae4661811"],"server/datafoundation/store/backup_retention.py":["100644","21e901888d5a7a73589e3b02a788af4f48a8075f"],"server/datafoundation/store/migrate.py":["100644","0d5b42bb161ecf7fc9c28cbe77bde2cc621b8209"],"docs/14-部署运维与配置.md":["100644","0ee00ed0b2f481c0ad43304001aef81c0fd7752a"],"server/migrations/0001_tenancy.sql":["100644","48471c4b6e206cac1a751cae1aca59603b664790"],"server/migrations/0002_connect.sql":["100644","173157bbed8d983894b4aea6b70e765e697f1c60"],"server/migrations/0003_policy.sql":["100644","33a3230089b56821720b789c924ea0c412041f4c"],"server/migrations/0004_actions_master.sql":["100644","fb06952cb91bf299e85388f07cadce6775a4f7d3"],"server/migrations/0005_pipeline.sql":["100644","23011a3e7d40b7c6f11f4f64b41c617614236e70"],"server/migrations/0006_semantic.sql":["100644","dfaf07eddbe2d5af8112da5d94ded7bb1074fc42"],"server/migrations/0007_ai.sql":["100644","5547bd3ce91d11033754da57d802bb1725c924c3"],"server/migrations/0008_openapi.sql":["100644","5cddc018785c86dbd9c5584accc41a496262e1d0"],"server/migrations/0009_audit.sql":["100644","b69dfa358c79188043207edd801a7b6ce7443db9"],"server/migrations/0010_jobs_recovery.sql":["100644","72921a94aca40f40b5691633a7b0f5f5bb9481ae"],"server/migrations/0011_audit_anchor_order.sql":["100644","a03ce3f67a760cc104de9800bf96aa2cd06cf5b8"],"server/migrations/0012_master_sync_identity.sql":["100644","a7eca1b53e9a58cc55e80f85987fdca371810274"],"server/migrations/0013_ai_usage_reservations.sql":["100644","24114b1a4c5d1c6109524a0298504d702fa8b82e"],"server/migrations/0014_audit_export_kind.sql":["100644","cca6552135a6d29994038a0415b9388dbfca634c"],"server/migrations/0015_source_object_identity.sql":["100644","b7420dfcfb9ed92e6cd0662a4cdb917dfdb738fd"],"server/migrations/0016_agent_result_watermarks.sql":["100644","3b3c756b52906df3ed5277a5ff7bffc99a86b55b"],"server/migrations/0017_master_sync_schedule.sql":["100644","10381d84c0b3cf3b2430bc8f9ceb7956033552eb"],"server/migrations/0018_key_epoch_fence.sql":["100644","fdb643c7049da97ccbc76cddbd28c6f563ca1193"],"server/migrations/0019_quality_binding.sql":["100644","c097d8eddd2e616cc4690c4ada9151c61055a76c"],"server/migrations/0020_lake_provision_attempt.sql":["100644","9de6307f5cfe2919f2c5a8f7a9eb9d19d65ebef5"],"server/migrations/0021_sync_initial_attempt.sql":["100644","7103f55d94d6661f0927a7f5aea17d0ca3793929"],"server/migrations/0022_initial_publication_receipt.sql":["100644","665f6ad8746d1dea6b0a9c7f6f856a2fba445fe1"],"server/tests/test_backup_retention.py":["100644","a1516add84abfa63b37bdee2d3ac25f5509de859"]}''')
+          assert len(pins)==40
+          for path,(mode,sha) in pins.items():
+              assert original[path]==current[path]==(mode,'blob',sha)
+          assert len([p for p in original if p.startswith('server/migrations/') and p.endswith('.sql')])==22
+          for path in [*pins,flow,test]:
+              assert git('hash-object','--',path).decode().strip()==current[path][2]
+          module=ast.parse(Path(test).read_text(encoding='utf-8'))
+          functions=[node.name for node in module.body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name.startswith('test_')]
+          assert functions==['test_operator_default_backup_retention_keeps_calendar_union']
+          assert not any(isinstance(node,ast.Attribute) and node.attr=='live' for node in ast.walk(module))
+          assert not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching')
+          ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+          tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          assert ws==Path.cwd().resolve(strict=True)
+          assert not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+          run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+          assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+          own=tmp/f'df-c62-retention-{run}-{attempt}'
+          assert own.parent==tmp and not own.exists() and not own.is_symlink()
+          own.mkdir(mode=0o700)
+          for name in ('home','tmp'):
+              (own/name).mkdir(mode=0o700)
+          assert own.resolve(strict=True)==own and stat.S_IMODE(own.stat().st_mode)==0o700
+          assert own.stat().st_uid==os.geteuid()
+          with open(os.environ['GITHUB_ENV'],'a') as handle:
+              print('OWN='+str(own),file=handle)
+          print('C62_SOURCE original=1432 current=1434 original_pins=40 migration_inputs=22 test_nodes=1')
+          PY
+      - name: Set up the original locked Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install only the original hash-locked public Python wheels
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          python -m venv "$OWN/venv"
+          "$OWN/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$OWN/venv/bin/python" -m pip check
+          "$OWN/venv/bin/python" - <<'PY'
+          import sys
+          from importlib.metadata import version
+          assert sys.version_info[:2]==(3,12)
+          assert version('pytest').startswith('9.2.')
+          assert version('ruff')=='0.17.7' and version('mypy')=='2.5.0'
+          print('C62_RUNTIME python='+sys.version.split()[0]+' pytest='+version('pytest')+' ruff='+version('ruff')+' mypy='+version('mypy'))
+          PY
+      - name: Check complete original Python formatting lint and repository types
+        id: static
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          fmt=0;lint=0;typ=0
+          "$OWN/venv/bin/ruff" format --check --no-cache server scripts >"$OWN/format.log" 2>&1 || fmt=$?
+          "$OWN/venv/bin/ruff" check --no-cache server scripts >"$OWN/lint.log" 2>&1 || lint=$?
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy") >"$OWN/types.log" 2>&1 || typ=$?
+          printf 'C62_STATIC format=%s lint=%s mypy=%s\n' "$fmt" "$lint" "$typ"
+          "$OWN/venv/bin/python" - <<'PY'
+          import os,re
+          from pathlib import Path
+          own=Path(os.environ['OWN'])
+          allowed={'local_backup_retention_c62.py':'test','admin.py':'admin','backup.py':'backup','backup_codec.py':'codec','backup_retention.py':'retention'}
+          for gate,name in (('format','format.log'),('lint','lint.log'),('mypy','types.log')):
+              content=(own/name).read_text(encoding='utf-8',errors='replace').splitlines()
+              for filename,label in allowed.items():
+                  numbers=sorted({int(m) for row in content for m in re.findall(r'\b'+re.escape(filename)+r':([0-9]+)',row)})
+                  assert len(numbers)<=128
+                  if numbers:
+                      print('C62_STATIC_LINES',gate,label,','.join(map(str,numbers)))
+                  if any(re.fullmatch(r'(?:Would reformat|would reformat): .*'+re.escape(filename),row) for row in content):
+                      print('C62_FORMAT_NEEDED',gate,label)
+              if gate=='lint':
+                  codes=sorted({match.group(1) for row in content if (match:=re.match(r'^([A-Z]{1,8}[0-9]{2,4})\b',row))})
+                  if codes: print('C62_LINT_CODES',','.join(codes))
+              for row in content:
+                  formatted=re.fullmatch(r'([0-9]+) files? already formatted',row)
+                  if gate=='format' and formatted: print('C62_FORMAT_FILES',int(formatted.group(1)))
+                  if gate=='lint' and row=='All checks passed!': print('C62_LINT_PASSED 1')
+                  if re.fullmatch(r'Success: no issues found in [0-9]+ source files?',row):
+                      print(row)
+          PY
+          test "$fmt" -eq 0 && test "$lint" -eq 0 && test "$typ" -eq 0
+      - name: Exercise the one original operator dry-run confirmation and post-check journey
+        id: cases
+        if: steps.static.outcome == 'success'
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          rc=0
+          env -i "PATH=$OWN/venv/bin:$PATH" "HOME=$OWN/home" "TMPDIR=$OWN/tmp" \
+            PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PIP_NO_INDEX=1 DF_TEST_GATE=1 LC_ALL=C.UTF-8 \
+            timeout 180s "$OWN/venv/bin/python" -m pytest -q -s --tb=line --show-capture=no \
+            -p no:cacheprovider --basetemp="$OWN/cases" --junitxml="$OWN/case.xml" \
+            'tests/gate/local_backup_retention_c62.py::test_operator_default_backup_retention_keeps_calendar_union' >"$OWN/case.log" 2>&1 || rc=$?
+          printf '%s\n' "$rc" >"$OWN/pytest.rc"
+          printf 'C62_TEST_RC %s\n' "$rc"
+          exit "$rc"
+      - name: Verify the exact JUnit node and the fixed local retention counts
+        if: always() && !cancelled() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python3 - <<'PY'
+          import json,os,re
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          own=Path(os.environ['OWN'])
+          report=own/'case.xml';log=own/'case.log';rcfile=own/'pytest.rc'
+          expected=('tests.gate.local_backup_retention_c62','test_operator_default_backup_retention_keeps_calendar_union')
+          if not report.is_file():
+              print('C62_JUNIT',json.dumps({'selected':1,'seen':0,'passed':0,'failure':0,'error':0,'skipped':0,'not_run':1},sort_keys=True,separators=(',',':')))
+              raise AssertionError('The selected node has no terminal JUnit evidence')
+          root=ET.parse(report).getroot()
+          suites=list(root.iter('testsuite'));cases=list(root.iter('testcase'))
+          def safe_problem(problem):
+              categories={'AssertionError':'assertion','ImportError':'import','ModuleNotFoundError':'import','TypeError':'type','ValueError':'value','KeyError':'key','OSError':'os','FileNotFoundError':'os'}
+              print('C62_FAILURE_CATEGORY',categories.get(problem.attrib.get('type',''),'other'))
+              allowed={'local_backup_retention_c62.py':'test','admin.py':'admin','backup.py':'backup','backup_codec.py':'codec','backup_retention.py':'retention','migrate.py':'migrate'}
+              for filename,label in allowed.items():
+                  numbers=sorted({int(n) for n in re.findall(r'\b'+re.escape(filename)+r':([0-9]+)',problem.text or '')})
+                  assert len(numbers)<=128
+                  if numbers: print('C62_FAILURE_LINES',label,','.join(map(str,numbers)))
+          exact=(len(suites)==1 and len(cases)==1 and (cases[0].attrib.get('classname'),cases[0].attrib.get('name'))==expected)
+          if not exact:
+              print('C62_JUNIT',json.dumps({'selected':1,'seen':0,'passed':0,'failure':0,'error':sum(1 for node in root.iter('error')),'skipped':0,'not_run':1},sort_keys=True,separators=(',',':')))
+              for node in root.iter():
+                  if node.tag in ('failure','error','skipped'): safe_problem(node)
+              raise AssertionError('The exact selected node identity was not observed')
+          suite=suites[0];case=cases[0]
+          problems=[node for node in case if node.tag in ('failure','error','skipped')]
+          assert len(problems)<=1
+          state='passed' if not problems else problems[0].tag
+          observed_counts={'selected':1,'seen':1,'passed':int(state=='passed'),'failure':int(state=='failure'),'error':int(state=='error'),'skipped':int(state=='skipped'),'not_run':0}
+          print('C62_JUNIT',json.dumps(observed_counts,sort_keys=True,separators=(',',':')))
+          for problem in problems: safe_problem(problem)
+          assert log.is_file() and rcfile.is_file()
+          value=rcfile.read_text(encoding='ascii').strip()
+          assert re.fullmatch(r'[0-9]{1,3}',value)
+          rc=int(value)
+          print('C62_PYTEST_RC',rc)
+          output=log.read_text(encoding='utf-8',errors='replace').splitlines()
+          summaries=[match for row in output if (match:=re.fullmatch(r'DF-PYTEST-SUMMARY passed=([0-9]+) failed=([0-9]+) skipped=([0-9]+) errors=([0-9]+) xfailed=([0-9]+) xpassed=([0-9]+) gate=([01])',row))]
+          assert len(summaries)==1
+          gate_counts=[int(value) for value in summaries[0].groups()]
+          assert all(0<=number<=1 for number in gate_counts)
+          print('C62_GATE_COUNTS',json.dumps(dict(zip(('passed','failed','skipped','errors','xfailed','xpassed','gate'),gate_counts,strict=True)),sort_keys=True,separators=(',',':')))
+          expected_values=json.loads(r'''{"initial_total":22,"initial_daily":19,"initial_protected":3,"initial_files":110,"first_rc":0,"first_stderr_empty":1,"first_selected":3,"first_remaining":22,"first_unchanged":1,"yes_rc":0,"yes_stderr_empty":1,"yes_selected":3,"final_daily":16,"final_protected":3,"final_total":19,"retained_unchanged":1,"last_rc":0,"last_stderr_empty":1,"last_selected":0,"last_remaining":19,"last_unchanged":1,"commands":3,"quarantine_remaining":0,"env_keys_restored":1,"backup_root_restored":1,"owned_root_removed":1}''')
+          assert len(expected_values)==26
+          source_length=len(Path('server/tests/gate/local_backup_retention_c62.py').read_bytes().splitlines())
+          observations=[];diagnostics=[]
+          for row in output:
+              diagnostic=re.fullmatch(r'[.FE]*\s*C62_DIAG (\{[^\r\n]+\})',row)
+              if diagnostic:
+                  note=json.loads(diagnostic.group(1))
+                  assert type(note) is dict and set(note)=={'stage','category','lines'}
+                  assert note['stage'] in ('imports','environment','fixture','preview','confirmed','remaining','cleanup')
+                  assert note['category'] in ('assertion','import','type','value','key','os','other')
+                  assert type(note['lines']) is list and len(note['lines'])<=16
+                  assert all(type(number) is int and 1<=number<=source_length for number in note['lines'])
+                  diagnostics.append(note)
+                  continue
+              marker=re.fullmatch(r'[.FE]*\s*C62_RETENTION_COUNTS (\{[^\r\n]+\})',row)
+              if marker:
+                  measured=json.loads(marker.group(1))
+                  assert type(measured) is dict and set(measured)<=set(expected_values)
+                  assert all(type(number) is int and -255<=number<=1048576 for number in measured.values())
+                  observations.append(measured)
+          assert len(diagnostics)<=1
+          for note in diagnostics:
+              print('C62_SAFE_DIAG',json.dumps(note,sort_keys=True,separators=(',',':')))
+          if not observations:
+              print('C62_RETENTION_MATCH observed_reports=0 observed_fields=0 unobserved_fields=26 complete=0 matches=0')
+              raise AssertionError('The selected node has no measured retention report')
+          assert len(observations)==1
+          measured=observations[0]
+          print('C62_MEASURED',json.dumps(measured,sort_keys=True,separators=(',',':')))
+          complete=set(measured)==set(expected_values)
+          matches=complete and measured==expected_values
+          print('C62_RETENTION_MATCH',json.dumps({'observed_reports':1,'observed_fields':len(measured),'unobserved_fields':26-len(measured),'complete':int(complete),'matches':int(matches)},sort_keys=True,separators=(',',':')))
+          assert complete and matches and not diagnostics, 'Measured local retention evidence did not all match'
+          assert suite.attrib.get('name')=='pytest' and int(suite.attrib['tests'])==1
+          assert all(int(suite.attrib[name])==0 for name in ('failures','errors','skipped'))
+          assert not list(case) and state=='passed' and rc==0
+          assert gate_counts==[1,0,0,0,0,0,1]
+          print('C62_SCOPE local_calendar_counts_on_new_synthetic_generations_not_restore_remote_expiry_or_concurrency')
+          PY
+      - name: Verify original sources and remove only the current private outputs
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python3 - <<'PY'
+          import json,os,re,shutil,stat,subprocess
+          from pathlib import Path
+          ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+          tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          assert ws==Path.cwd().resolve(strict=True)
+          assert not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+          run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+          assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+          own=tmp/f'df-c62-retention-{run}-{attempt}'
+          assert os.environ['OWN']==str(own) and own.parent==tmp
+          assert own.is_dir() and not own.is_symlink() and own.resolve(strict=True)==own
+          assert own.stat().st_uid==os.geteuid() and stat.S_IMODE(own.stat().st_mode)==0o700
+          assert shutil.rmtree.avoids_symlink_attacks
+          shutil.rmtree(own)
+          removed=not own.exists() and not own.is_symlink()
+          def git(*args):
+              return subprocess.check_output(['git','--no-optional-locks',*args])
+          clean=(git('rev-parse','HEAD').decode().strip()==os.environ['GITHUB_SHA'] and not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching'))
+          print('C62_CLEAN',json.dumps({'owned_removed':int(removed),'source_clean':int(bool(clean))},sort_keys=True,separators=(',',':')))
+          assert removed and clean
+          PY
