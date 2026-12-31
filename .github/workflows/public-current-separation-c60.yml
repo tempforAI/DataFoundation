@@ -1,0 +1,280 @@
+name: Verify the current DataFoundation separation rules with the unchanged checker
+'on':
+  push:
+    branches: ['codex/public-current-separation-c60-1c06e97']
+    paths: ['.github/workflows/public-current-separation-c60.yml']
+permissions:
+  contents: read
+jobs:
+  current-separation:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false && github.ref == 'refs/heads/codex/public-current-separation-c60-1c06e97'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+    steps:
+      - name: Check out the exact public candidate without persistent credentials
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the sole C54 parent and every original separation input
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          def git(*args):
+              return subprocess.check_output(['git', *args], stderr=subprocess.PIPE)
+
+          def tree(ref):
+              return {
+                  path.decode('utf-8'): tuple(meta.decode('ascii').split())
+                  for line in git('ls-tree', '-rz', ref).split(b'\0') if line
+                  for meta, path in [line.split(b'\t', 1)]
+              }
+
+          def clean():
+              return (
+                  not git('status', '--porcelain=v1', '--untracked-files=all')
+                  and not git('ls-files', '-z', '--others', '--exclude-standard')
+                  and not git('ls-files', '-z', '--others', '--ignored', '--exclude-standard')
+                  and subprocess.run(
+                      ['git', 'diff', '--quiet', 'HEAD', '--'],
+                      capture_output=True, check=False,
+                  ).returncode == 0
+              )
+
+          def main():
+              assert os.environ.get('GITHUB_ACTIONS') == 'true'
+              assert os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
+              assert (os.environ.get('RUNNER_OS'), os.environ.get('RUNNER_ARCH')) == ('Linux', 'X64')
+              assert os.environ.get('GITHUB_REPOSITORY') == 'tempforAI/DataFoundation'
+              assert os.environ.get('GITHUB_REF') == 'refs/heads/codex/public-current-separation-c60-1c06e97'
+              parent = '1c06e97c4eee4cfdd39c12885e0e67ed572fc4de'
+              expected_tree = 'c2572c7c46abe371fc8ddc3618d6da9e263cd578'
+              head = os.environ['GITHUB_SHA']
+              workflow = '.github/workflows/public-current-separation-c60.yml'
+              assert git('rev-parse', 'HEAD').decode().strip() == head
+              assert git('rev-parse', parent + '^{tree}').decode().strip() == expected_tree
+              parents = [
+                  line.split()[1].decode()
+                  for line in git('cat-file', '-p', head).split(b'\n\n', 1)[0].splitlines()
+                  if line.startswith(b'parent ')
+              ]
+              assert parents == [parent]
+              original, current = tree(parent), tree(head)
+              assert len(original) == 1430 and len(current) == 1431
+              assert workflow not in original
+              assert current[workflow][:2] == ('100644', 'blob')
+              assert current == original | {workflow: current[workflow]}
+              pins = json.loads(r'''{"scripts/check_separation.py":["100755","blob","26467cfe999dfc8400db2255c80b04f0af878c7e"],"scripts/separation-allow.json":["100644","blob","bd5e03eb720617a940193831df6e20a95f87afa3"],"server/pyproject.toml":["100644","blob","4dc522adcba641a2ecc3ae7f7867258094affb7e"],"server/requirements.lock":["100644","blob","8715f1d6a98e44898f924381a493d9bb86cc045a"],"server/requirements-dev.lock":["100644","blob","8f9d43149dc7c471e772897b6435081ac193b255"],"web/package.json":["100644","blob","8c5f0f840f91eac285d5eb8f7c3662f410354b74"],"web/package-lock.json":["100644","blob","0f653ffe0b91994b6090f4a6482cf3ad01eeb583"],"web/vite.config.ts":["100644","blob","68184d069b95eb956a96c6e8190f7217fb64ebe9"],"web/tsconfig.json":["100644","blob","58ec6ef3518356c7c916c33bbbfa898165678940"],"server/datafoundation/bridge/paths.py":["100644","blob","60d989030fa6df427be1983a7ceb03c08c06eeef"]}''')
+              assert len(pins) == 10
+              assert all(original[path] == current[path] == tuple(pin) for path, pin in pins.items())
+              assert git('hash-object', '--', workflow).decode().strip() == current[workflow][2]
+              assert clean()
+              root = Path.cwd()
+              files = sorted({
+                  path.decode('utf-8')
+                  for path in git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split(b'\0')
+                  if path and (root / path.decode('utf-8')).is_file()
+              })
+              assert set(files) == set(current)
+              dependencies = (
+                  ['server/pyproject.toml']
+                  + sorted(path.relative_to(root).as_posix() for path in (root / 'server').glob('requirements*.lock') if path.is_file())
+                  + ['web/package.json', 'web/package-lock.json']
+              )
+              assert dependencies == [
+                  'server/pyproject.toml', 'server/requirements-dev.lock',
+                  'server/requirements.lock', 'web/package.json', 'web/package-lock.json',
+              ]
+              config_globs = (
+                  'server/pyproject.toml', 'web/vite.config.*',
+                  'web/tsconfig*.json', 'web/vitest.config.*',
+              )
+              configs = sorted({
+                  path.relative_to(root).as_posix()
+                  for pattern in config_globs for path in root.glob(pattern)
+              } & set(files))
+              assert configs == ['server/pyproject.toml', 'web/tsconfig.json', 'web/vite.config.ts']
+              counts = {
+                  'r1_dependency_files': len(dependencies),
+                  'r2_python_inputs': sum(path.startswith('server/') and path.endswith('.py') for path in files),
+                  'r2_web_inputs': sum(path.startswith('web/src/') and path.endswith(('.ts', '.tsx')) for path in files),
+                  'r3_config_inputs': len(configs),
+                  'r3_gitmodules': int((root / '.gitmodules').exists()),
+                  'r3_gitlinks': sum(meta[0] == '160000' for meta in current.values()),
+                  'r3_symlinks': sum(meta[0] == '120000' for meta in current.values()),
+                  'r4_python_inputs': sum(path.startswith('server/datafoundation/') and path.endswith('.py') for path in files),
+              }
+              assert counts == {
+                  'r1_dependency_files': 5, 'r2_python_inputs': 825,
+                  'r2_web_inputs': 154, 'r3_config_inputs': 3,
+                  'r3_gitmodules': 0, 'r3_gitlinks': 0, 'r3_symlinks': 0,
+                  'r4_python_inputs': 325,
+              }
+              assert all(not (root / path).is_symlink() for path in files)
+              run_id, attempt = os.environ['GITHUB_RUN_ID'], os.environ['GITHUB_RUN_ATTEMPT']
+              assert run_id.isascii() and run_id.isdecimal() and attempt.isascii() and attempt.isdecimal()
+              temporary = Path(os.environ['RUNNER_TEMP'])
+              assert temporary.is_absolute() and temporary.is_dir()
+              assert not temporary.resolve().is_relative_to(root.resolve())
+              assert '\n' not in str(temporary) and '\r' not in str(temporary)
+              own = temporary / ('df-c60-separation-' + run_id + '-' + attempt)
+              assert not own.exists() and not own.is_symlink()
+              assert own.parent.resolve() == temporary.resolve()
+              own.mkdir(mode=0o700)
+              with Path(os.environ['GITHUB_ENV']).open('a', encoding='utf-8') as environment:
+                  environment.write('OWN=' + str(own) + '\n')
+              print('C60_SOURCE original=1430 current=1431 pinned_originals=10 workflow_additions=1')
+              print('C60_INPUTS', json.dumps(counts, sort_keys=True, separators=(',', ':')))
+
+          try:
+              main()
+          except Exception:
+              print('C60_SOURCE_GUARD failed')
+              raise SystemExit(1)
+          PY
+      - name: Set up Python standard library only
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Run the original all command once with a private output capture
+        id: separation
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+          try:
+              assert sys.version_info[:2] == (3, 12)
+              assert os.environ.get('PYTHONDONTWRITEBYTECODE') == '1'
+              own = Path(os.environ['OWN'])
+              assert own == Path(os.environ['RUNNER_TEMP']) / ('df-c60-separation-' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT'])
+              assert own.is_dir() and not own.is_symlink() and not list(own.iterdir())
+              assert not subprocess.check_output(['git', 'status', '--porcelain=v1', '--untracked-files=all'], stderr=subprocess.PIPE)
+              assert not subprocess.check_output(['git', 'ls-files', '-z', '--others', '--ignored', '--exclude-standard'], stderr=subprocess.PIPE)
+              print('C60_RUNTIME python_major=3 python_minor=12 standard_library_only=1')
+          except Exception:
+              print('C60_PRE_COMMAND_GUARD failed')
+              raise SystemExit(1)
+          PY
+          printf '1\n' > "$OWN/command.started"
+          rc=0
+          python3 scripts/check_separation.py all > "$OWN/checker.stdout" 2> "$OWN/checker.stderr" || rc=$?
+          printf '%s\n' "$rc" > "$OWN/command.rc"
+          printf 'C60_COMMAND_RC %s\n' "$rc"
+          exit "$rc"
+      - name: Verify the original command outcome without publishing paths or output bodies
+        if: always() && !cancelled() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          def main():
+              own = Path(os.environ['OWN'])
+              assert own == Path(os.environ['RUNNER_TEMP']) / ('df-c60-separation-' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT'])
+              assert own.is_dir() and not own.is_symlink()
+              started, rcfile = own / 'command.started', own / 'command.rc'
+              attempted = int(started.is_file() and not started.is_symlink())
+              if not rcfile.is_file() or rcfile.is_symlink():
+                  print('C60_RESULT attempted=' + str(attempted) + ' terminal=0 passed=0')
+                  return 1
+              raw_rc = rcfile.read_text(encoding='ascii').strip()
+              assert re.fullmatch(r'[0-9]{1,3}', raw_rc)
+              rc = int(raw_rc)
+              stdout, stderr = own / 'checker.stdout', own / 'checker.stderr'
+              assert attempted == 1 and stdout.is_file() and stderr.is_file()
+              assert not stdout.is_symlink() and not stderr.is_symlink()
+              output, errors = stdout.read_bytes(), stderr.read_bytes()
+              passed = rc == 0 and output == 'check_separation all:通过\n'.encode('utf-8') and errors == b''
+              print('C60_RESULT attempted=1 terminal=1 rc=' + str(rc) + ' passed=' + str(int(passed)))
+              if passed:
+                  print('check_separation all:通过')
+                  print('C60_RULE_FINDINGS R1=0 R2=0 R3=0 R4=0')
+                  print('C60_SCOPE datafoundation_original_R1_R4_only_not_cross_repository_or_runtime')
+                  return 0
+              findings = {'R1': 0, 'R2': 0, 'R3': 0, 'R4': 0}
+              rule_codes = {'R1': 'SEP-1.5', 'R2': 'SEP-1.6', 'R3': 'SEP-1.6', 'R4': 'SEP-1.7'}
+              parsed = False
+              try:
+                  lines = output.decode('utf-8').splitlines()
+                  summary = re.fullmatch(r'check_separation all:([0-9]+) 项违规或疑似', lines[-1]) if lines else None
+                  if rc == 1 and not errors and summary:
+                      parsed = True
+                      for line in lines[:-1]:
+                          finding = re.fullmatch(r'(R[1-4]) (SEP-1\.[567]) [^\r\n]+:[0-9]+ [^\r\n]+', line)
+                          if not finding or rule_codes[finding[1]] != finding[2]:
+                              parsed = False
+                              break
+                          findings[finding[1]] += 1
+                      parsed = parsed and sum(findings.values()) == int(summary[1]) and sum(findings.values()) > 0
+              except (UnicodeError, ValueError):
+                  parsed = False
+              if parsed:
+                  print('C60_RULE_FINDINGS', json.dumps(findings, sort_keys=True, separators=(',', ':')))
+              else:
+                  print('C60_RULE_FINDINGS unparsed=1')
+              return 1
+
+          try:
+              raise SystemExit(main())
+          except Exception:
+              print('C60_EVIDENCE_GUARD failed')
+              raise SystemExit(1)
+          PY
+      - name: Verify unchanged sources and remove only owned private output files
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python3 - <<'PY'
+          import os
+          import shutil
+          import subprocess
+          from pathlib import Path
+          try:
+              def git(*args):
+                  return subprocess.check_output(['git', *args], stderr=subprocess.PIPE)
+              own = Path(os.environ['OWN'])
+              temporary = Path(os.environ['RUNNER_TEMP'])
+              assert own == temporary / ('df-c60-separation-' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT'])
+              assert own.is_dir() and not own.is_symlink() and own.parent.resolve() == temporary.resolve()
+              clean = (
+                  git('rev-parse', 'HEAD').decode().strip() == os.environ['GITHUB_SHA']
+                  and not git('status', '--porcelain=v1', '--untracked-files=all')
+                  and not git('ls-files', '-z', '--others', '--exclude-standard')
+                  and not git('ls-files', '-z', '--others', '--ignored', '--exclude-standard')
+                  and subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--'], capture_output=True, check=False).returncode == 0
+              )
+              shutil.rmtree(own)
+              assert not own.exists() and not own.is_symlink()
+              assert clean
+              assert not git('status', '--porcelain=v1', '--untracked-files=all')
+              assert not git('ls-files', '-z', '--others', '--ignored', '--exclude-standard')
+              print('C60_CLEAN workspace_unchanged=1 private_outputs_removed=1')
+          except Exception:
+              print('C60_CLEAN failed')
+              raise SystemExit(1)
+          PY
