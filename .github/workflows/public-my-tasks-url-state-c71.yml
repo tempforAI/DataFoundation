@@ -61,22 +61,30 @@ jobs:
               old='c5f89d711fb8c2060b1fb5c0235242a1630dd937'
               new='7064651d98007e6b0eaf7bed6c9849dbac1f4dbe'
               helper_sha='e542c1cf7fe6551f53127546fa8073e72a162198'
-              test_sha='195598a82161da039909281a5258aeb4d0746d2b'
+              first_head='d58063b7dc0b122d7d128a4743181be6678032ac'
+              first_tree='8c1408174dfcdcc92210c30120330552ad6cbad3'
+              first_flow='beb926bcc87813c1a767ce040a1d074b26494aca'
+              old_test_sha='195598a82161da039909281a5258aeb4d0746d2b'
+              test_sha='e773281c3a1719e1a380876d813fda9c7a9ac22f'
               assert git('rev-parse','HEAD').decode('ascii').strip()==head
               assert git('rev-parse',base+'^{tree}').decode('ascii').strip()==base_tree
               orig=tree(base);here=tree(head);up=parents(head)
               assert len(orig)==base_count
               assert flow not in orig and test not in orig and helper not in orig and orig[product]==blob(old)
               assert here[flow][:2]==('100644','blob') and here[test]==blob(test_sha)
-              baseline=orig|{flow:here[flow],test:blob(test_sha)}
-              if up==[base]:
-                  assert len(here)==base_count+2 and here==baseline
-                  phase='baseline'
-              else:
-                  assert len(up)==1 and parents(up[0])==[base]
-                  assert tree(up[0])==baseline
-                  assert len(here)==base_count+3 and here==baseline|{product:blob(new),helper:blob(helper_sha)}
-                  phase='product'
+              assert up==[first_head] and parents(first_head)==[base]
+              assert git('rev-parse',first_head+'^{tree}').decode('ascii').strip()==first_tree
+              baseline=orig|{flow:blob(first_flow),test:blob(old_test_sha)}
+              assert tree(first_head)==baseline
+              assert len(here)==base_count+3 and here==baseline|{product:blob(new),helper:blob(helper_sha),test:blob(test_sha),flow:here[flow]}
+              assert here[flow]!=baseline[flow]
+              old_source=git('show',first_head+':'+test).decode('utf-8')
+              new_source=Path(test).read_text(encoding='utf-8')
+              old_line="const LAST = ROWS[30]!;"
+              new_line="const LAST = ROWS[30];\nif (LAST === undefined) throw new Error('Missing fixed second-page fixture');"
+              assert old_source.count(old_line)==1 and new_source.count(new_line)==1
+              assert old_source.replace(old_line,new_line)==new_source and new_source.replace(new_line,old_line)==old_source
+              phase='product'
               frozen=json.loads(r'''{"web/package.json":"8c5f0f840f91eac285d5eb8f7c3662f410354b74","web/package-lock.json":"0f653ffe0b91994b6090f4a6482cf3ad01eeb583","web/tsconfig.json":"58ec6ef3518356c7c916c33bbbfa898165678940","web/vite.config.ts":"68184d069b95eb956a96c6e8190f7217fb64ebe9","web/eslint.config.js":"4ded14860402274adf58defb1a7c376a3cd49c7f","web/index.html":"f7250b571e6928bef687b400ea14a53b17fcc566","web/scripts/check-startup-budget.mjs":"87aebf6f202243f939e77e7a07c98d6a46cdd37a","web/scripts/measure-startup-budget.mjs":"4e1cdd36ea91126c177e8f3a55b4164566243f62","web/scripts/arch-check.mjs":"af6d10662551785a785504d8b6de902035bdc898","web/src/main.tsx":"b5c8f173b2e66a0fc61c55bf05ff60bea3c8d57e","web/src/app/router.tsx":"992958afbc4a5a3760a763b5344739b3efa1708c","web/src/app/App.tsx":"5ce9e1a11643ec806b1a49caf494534b12feda87","web/src/app/Home.tsx":"2fb74382e08b8d437b3e9b8639b15be055feaedd","web/src/app/session.tsx":"28dd71b760178ef9951b17e53f5225a5ae9e8252","web/src/api/client.ts":"82ba5441f056ef18ea227c740737714feb1da9b0","web/src/api/schema.d.ts":"68d82acf82b1ce7bed3c671bab1ff512756f6151","web/src/shared/RequestState.tsx":"db4dfcac8d62f9f11a545e98131fc8378cb032bf","web/src/shared/useRequest.ts":"ebd62f391146f27ba41bd1b5f6650130c4da6964","web/src/shared/businessDateTime.ts":"8365c017dc0009a129f61bb11854f878a52cac57","web/src/features/tasks/workTimeQuery.ts":"5c3b0343a2bb621d8b75b8719dfd871fe972112e","web/src/features/tasks/workModel.ts":"64bf98f138c5d77e110490402d2dfba58be04c1f","web/src/features/tasks/useTrackedJob.ts":"ac6ac757e21741c5bf74383b4e3a3a0be5983798","web/src/features/tasks/TaskBusinessTime.test.tsx":"8f7e7dce889e5a644dfdcb890798eaabc291c0bd","docs/13-前端页面规范.md":"d8a8f942631603c3b97c7136a9a763822e0e9afa"}''')
               for path,sha in frozen.items():
                   assert orig[path]==here[path]==blob(sha)

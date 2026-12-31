@@ -56,7 +56,8 @@ function job(ordinal: number, target = TARGET, at = '2026-01-31T16:35:00Z'): Job
   };
 }
 const ROWS = Array.from({ length: 31 }, (_, index) => job(index + 1));
-const LAST = ROWS[30]!;
+const LAST = ROWS[30];
+if (LAST === undefined) throw new Error('Missing fixed second-page fixture');
 const FIRST_PAGE: Jobs = { items: ROWS.slice(0, 30), total: 31 };
 const SECOND_PAGE: Jobs = { items: [LAST], total: 31 };
 

@@ -11,6 +11,9 @@ import { businessTime } from '../../shared/format';
 import { safeDownloadPath } from '../sql/model';
 import { KIND,STATUS,WORK_CHANGED,safeWorkLink,validId } from './workModel';
 import { businessWorkQuery } from './workTimeQuery';
+import { inputMinute } from '../../shared/businessDateTime';
+import { mineTaskParams,readMineTaskUrl } from './taskListUrl';
+import type { MineTaskFilters } from './taskListUrl';
 import type { Job,Jobs } from './workModel';
 import { useTrackedJob } from './useTrackedJob';
 import { ElapsedJob } from './ElapsedJob';
@@ -102,7 +105,7 @@ function TaskDetail({id,changed}:{id:string;changed:()=>void}):ReactElement {
  <Space><Button onClick={()=>{setLatest(null);detail.retry();}}>刷新真实状态</Button>{job.cancelable&&<Popconfirm key={cancelGeneration} title="取消该任务？已发生的外部操作不会撤回。" okText="确认取消" cancelText="返回" disabled={busy||!canCancel} open={confirmation!==null&&confirmation.generation===cancelGeneration} onOpenChange={open=>openCancel(open,cancelGeneration)} onConfirm={()=>{void cancel(cancelGeneration,confirmation);}}><Button danger disabled={busy||!canCancel}>取消任务</Button></Popconfirm>}</Space>
  </Space>;
 }
-export function Tasks():ReactElement {
+function AdminTasks():ReactElement {
  const {me}=useSession();const admin=me.features.includes('df.pipeline.manage')||me.features.includes('df.settings.manage');const [params,setParams]=useSearchParams();const selected=params.get('job');const selectedId=selected&&validId(selected)?selected:null;
  const [draft,setDraft]=useState({mine:true,status:'',kind:'',target:'',start:'',end:''});const [active,setActive]=useState(draft);const [page,setPage]=useState(1);const [validation,setValidation]=useState('');const result=useRequest<Jobs>('/jobs?'+businessWorkQuery(admin?active.mine:true,active.status,active.kind,active.target,active.start,active.end,page,me.timezone));
  const refresh=result.retry;useEffect(()=>{const id=window.setInterval(refresh,15_000);return()=>window.clearInterval(id);},[refresh]);
@@ -120,4 +123,67 @@ export function Tasks():ReactElement {
  ]}/><Pagination current={page} total={result.data?.total??0} pageSize={30} showSizeChanger={false} onChange={setPage}/></Loading>}
  <Drawer title="任务详情" size="large" open={selectedId!==null} onClose={()=>setParams({})}>{selectedId&&<TaskDetail key={JSON.stringify([me.tenant?.id??null,me.user?.id??null,selectedId])} id={selectedId} changed={refresh}/>}</Drawer>
  </Space>;
+}
+
+type MineTaskFilterProps = {
+ initial:MineTaskFilters;timezone:string;selectedId:string|null;
+ apply:(params:URLSearchParams)=>void;
+};
+function MineTaskFilterForm({initial,timezone,selectedId,apply}:MineTaskFilterProps):ReactElement {
+ const [draft,setDraft]=useState(()=>({...initial,start:inputMinute(initial.start,timezone),end:inputMinute(initial.end,timezone)}));
+ const [startEdited,setStartEdited]=useState(false);const [endEdited,setEndEdited]=useState(false);const [validation,setValidation]=useState('');
+ function search():void {
+  try {
+   const query=new URLSearchParams(businessWorkQuery(true,draft.status,draft.kind,draft.target,startEdited?draft.start:initial.start,endEdited?draft.end:initial.end,1,timezone));
+   const filters={...draft,start:startEdited?query.get('from')??'':initial.start,end:endEdited?query.get('to')??'':initial.end};
+   const next=mineTaskParams(filters,1,selectedId,timezone);
+   setValidation('');apply(next);
+  }catch(err){setValidation(err instanceof Error?err.message:'筛选无效。');}
+ }
+ return <Space direction="vertical" style={{width:'100%'}}>
+ <Space wrap>
+ <Select aria-label="状态" value={draft.status||null} allowClear placeholder="状态" options={Object.entries(STATUS).map(([value,label])=>({value,label}))} onChange={v=>setDraft({...draft,status:v??''})}/>
+ <Select aria-label="任务类型" value={draft.kind||null} allowClear placeholder="类型" options={Object.entries(KIND).map(([value,label])=>({value,label}))} onChange={v=>setDraft({...draft,kind:v??''})}/>
+ <Input aria-label="对象 UUID" placeholder="对象 UUID" value={draft.target} onChange={e=>setDraft({...draft,target:e.target.value})}/>
+ <Input aria-label="开始时间" type="datetime-local" value={draft.start} onChange={e=>{setDraft({...draft,start:e.target.value});setStartEdited(true);}}/>
+ <Input aria-label="结束时间" type="datetime-local" value={draft.end} onChange={e=>{setDraft({...draft,end:e.target.value});setEndEdited(true);}}/>
+ <Button type="primary" onClick={search}>查询任务</Button>
+ </Space>{validation&&<Alert type="warning" message={validation}/>}
+ </Space>;
+}
+function MineTasks():ReactElement {
+ const {me}=useSession();const [params,setParams]=useSearchParams();
+ const route=readMineTaskUrl(params,me.timezone);const enabled=route.ok;
+ const result=useRequest<Jobs>(route.ok?'/jobs?'+route.query:null);
+ const refresh=result.retry;
+ useEffect(()=>{if(!enabled)return;const id=window.setInterval(refresh,15_000);return()=>window.clearInterval(id);},[refresh,enabled]);
+ const initial:MineTaskFilters=route.ok?route.filters:{status:'',kind:'',target:'',start:'',end:''};
+ const filterKey=route.ok?JSON.stringify([me.timezone,initial]):'invalid:'+params.toString();
+ const selectedId=route.ok?route.selectedId:null;
+ function selectJob(id:string|null):void {
+  if(!route.ok)return;
+  const next=new URLSearchParams(params);if(id===null)next.delete('job');else next.set('job',id);setParams(next);
+ }
+ function selectPage(page:number):void {
+  if(!route.ok)return;
+  const next=new URLSearchParams(params);if(page===1)next.delete('page');else next.set('page',String(page));setParams(next);
+ }
+ return <Space direction="vertical" size={16} style={{width:'100%'}}><Typography.Title level={2}>任务中心</Typography.Title><Alert type="info" message="默认只显示本人发起的任务。进度由服务端提供；不可取消的任务不显示取消按钮。取消不代表撤回已发生的外部操作。"/>
+ <Typography.Paragraph type="secondary">时间筛选与结果均按业务时区 {me.timezone} 显示，开始或结束时间可留空。</Typography.Paragraph>
+ <MineTaskFilterForm key={filterKey} initial={initial} timezone={me.timezone} selectedId={selectedId} apply={next=>{if(next.toString()!==params.toString())setParams(next);}}/>
+ <Button disabled={!enabled} onClick={refresh}>刷新</Button>
+ {!route.ok?<Space direction="vertical"><Alert type="warning" message={route.message}/><Button onClick={()=>setParams(new URLSearchParams())}>清除链接筛选</Button></Space>
+ :result.error!==null?<RequestError error={result.error} retry={refresh}/>:<Loading busy={result.busy}><Table rowKey="id" size="small" pagination={false} dataSource={result.data?.items??[]} scroll={{x:'max-content'}} columns={[
+ {title:'类型',dataIndex:'kind_label'},{title:'对象',render:(_:unknown,j:Job)=>j.target.id?(safeWorkLink(j.result_link)?<Link to={safeWorkLink(j.result_link)??'/tasks'}>{j.target.type}:{j.target.id}</Link>:`${j.target.type}:${j.target.id}`):'—'},
+ {title:'状态',render:(_:unknown,j:Job)=><Tag color={j.status==='failed'?'red':j.status==='done'?'green':'default'}>{STATUS[j.status]}</Tag>},
+ {title:'进度',render:(_:unknown,j:Job)=>j.progress?`${j.progress.done}/${j.progress.total} ${j.progress.unit}`:'—'},
+ {title:'开始',render:(_:unknown,j:Job)=>j.started_at?businessTime(j.started_at,me.timezone,true):'—'},{title:'结束',render:(_:unknown,j:Job)=>j.finished_at?businessTime(j.finished_at,me.timezone,true):'—'},{title:'失败原因',dataIndex:'last_error'},
+ {title:'操作',render:(_:unknown,j:Job)=><Button type="link" onClick={()=>selectJob(j.id)}>{j.cancelable?'详情/取消':'详情'}</Button>}
+ ]}/><Pagination current={route.page} total={result.data?.total??0} pageSize={30} showSizeChanger={false} onChange={selectPage}/></Loading>}
+ <Drawer title="任务详情" size="large" open={selectedId!==null} onClose={()=>selectJob(null)}>{selectedId&&<TaskDetail key={JSON.stringify([me.tenant?.id??null,me.user?.id??null,selectedId])} id={selectedId} changed={refresh}/>}</Drawer>
+ </Space>;
+}
+export function Tasks():ReactElement {
+ const {me}=useSession();
+ return me.features.includes('df.pipeline.manage')||me.features.includes('df.settings.manage')?<AdminTasks/>:<MineTasks/>;
 }
