@@ -2,12 +2,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { request } from '../../api/client';
 import type { Job } from './workModel';
 
-type ReadState = { id: string; data: Job | null; error: unknown };
+type ReadState = { id: string; data: Job | null; error: unknown; readSequence: number };
 
-export function useTrackedJob(id: string): { data: Job | null; error: unknown; busy: boolean; retry: () => void } {
+export function useTrackedJob(id: string): {
+  data: Job | null; error: unknown; busy: boolean; retry: () => void;
+  readSequence: number; getStartedSequence: () => number;
+} {
   const [result, setResult] = useState<ReadState | null>(null);
   const manual = useRef<(() => void) | null>(null);
   const retry = useCallback(() => { manual.current?.(); }, []);
+  const startedSequence = useRef(0);
+  const getStartedSequence = useCallback(() => startedSequence.current, []);
 
   useEffect(() => {
     const opened = performance.now();
@@ -31,15 +36,16 @@ export function useTrackedJob(id: string): { data: Job | null; error: unknown; b
       clearTimer();
       const ctl = new AbortController();
       active = ctl;
+      const readSequence = ++startedSequence.current;
       try {
         const data = await request<Job>('GET', path, { signal: ctl.signal });
         if (!alive || ctl.signal.aborted) return;
         stopped = data.status !== 'pending' && data.status !== 'running';
-        setResult({ id, data, error: null });
+        setResult({ id, data, error: null, readSequence });
       } catch (error: unknown) {
         if (!alive || ctl.signal.aborted) return;
         stopped = true;
-        setResult({ id, data: null, error });
+        setResult({ id, data: null, error, readSequence });
       } finally {
         if (active === ctl) {
           active = null;
@@ -76,5 +82,8 @@ export function useTrackedJob(id: string): { data: Job | null; error: unknown; b
   }, [id]);
 
   const current = result?.id === id ? result : null;
-  return { data: current?.data ?? null, error: current?.error ?? null, busy: current === null, retry };
+  return {
+    data: current?.data ?? null, error: current?.error ?? null, busy: current === null, retry,
+    readSequence: current?.readSequence ?? 0, getStartedSequence,
+  };
 }

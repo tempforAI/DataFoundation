@@ -1,8 +1,8 @@
 import { Alert, Button, Card, Descriptions, Drawer, Input, Pagination, Popconfirm, Progress, Select, Space, Table, Tag, Typography } from 'antd';
-import { useEffect,useState } from 'react';
+import { useEffect,useLayoutEffect,useRef,useState } from 'react';
 import type { ReactElement } from 'react';
 import { Link,useSearchParams } from 'react-router';
-import { request } from '../../api/client';
+import { ApiError,request } from '../../api/client';
 import type { components } from '../../api/schema';
 import { useSession } from '../../app/session';
 import { Loading,RequestError } from '../../shared/RequestState';
@@ -22,18 +22,87 @@ function ExportDownload({id}:{id:string}):ReactElement {
  async function download():Promise<void>{if(!info.data?.file_available||busy)return;setBusy(true);setErr(null);try{const response=await request<LinkResponse>('POST','/exports/'+encodeURIComponent(id)+'/download-link');const path=safeDownloadPath(response.url,id);if(!path)throw new Error('下载链接无效。');window.location.assign(path);}catch(e){setErr(e);}finally{setBusy(false);}}
  return <Card size="small" title="本人导出结果">{info.error!==null&&<RequestError error={info.error} retry={info.retry}/>} {err!==null&&<RequestError error={err}/>}{info.data&&<Space wrap><Typography.Text>{info.data.status}{info.data.row_count!==null?` · ${info.data.row_count} 行`:''}</Typography.Text>{info.data.truncated&&<Tag color="orange">截断</Tag>}{info.data.error&&<Typography.Text type="danger">{info.data.error.message}</Typography.Text>}{info.data.file_available&&<Button type="primary" disabled={busy} onClick={()=>{void download();}}>一次性下载</Button>}</Space>}<Button type="link" onClick={info.retry}>刷新导出状态</Button></Card>;
 }
+type CancelConflict={scope:string;jobKey:string;after:number};
+type CancelPrompt={scope:string;jobKey:string;generation:number};
+
+function cancelJobKey(job:Job|null,id:string):string|null {
+ if(!job||typeof job.id!=='string'||job.id.length!==36||!validId(job.id)
+   ||!validId(id)||job.id.toLowerCase()!==id.toLowerCase()
+   ||typeof job.kind!=='string'||job.kind.length===0
+   ||!job.target||typeof job.target!=='object'||Array.isArray(job.target)
+   ||typeof job.target.type!=='string'||job.target.type.length===0
+   ||!(job.target.id===null||typeof job.target.id==='string'&&job.target.id.length===36&&validId(job.target.id)))return null;
+ return JSON.stringify([job.id.toLowerCase(),job.kind,job.target.type,job.target.id?.toLowerCase()??null]);
+}
+function refreshedCancelJob(job:Job|null,id:string,conflict:CancelConflict):Job|null {
+ if(!job||cancelJobKey(job,id)!==conflict.jobKey||typeof job.cancelable!=='boolean'
+   ||!Object.prototype.hasOwnProperty.call(STATUS,job.status))return null;
+ if(job.status!=='pending'&&job.status!=='running'&&job.cancelable)return null;
+ return job;
+}
 function TaskDetail({id,changed}:{id:string;changed:()=>void}):ReactElement {
- const {me}=useSession();const detail=useTrackedJob(id);const [busy,setBusy]=useState(false);const [error,setError]=useState<unknown>(null);const [latest,setLatest]=useState<Job|null>(null);const job=latest??detail.data;
- async function cancel():Promise<void>{if(!job?.cancelable||busy)return;setBusy(true);setError(null);try{const current=await request<Job>('POST','/jobs/'+encodeURIComponent(job.id)+'/cancel');setLatest(current);changed();detail.retry();window.dispatchEvent(new Event(WORK_CHANGED));}catch(err){setError(err);detail.retry();}finally{setBusy(false);}}
+ const {me}=useSession();const detail=useTrackedJob(id);const [busy,setBusy]=useState(false);const [error,setError]=useState<unknown>(null);const [latest,setLatest]=useState<Job|null>(null);
+ const [conflict,setConflict]=useState<CancelConflict|null>(null);const [cancelGeneration,setCancelGeneration]=useState(0);const [confirmation,setConfirmation]=useState<CancelPrompt|null>(null);
+ const scope=JSON.stringify([me.tenant?.id??null,me.user?.id??null,id]);
+ const currentConflict=conflict?.scope===scope?conflict:null;
+ const refreshed=currentConflict!==null&&detail.error===null&&detail.readSequence>currentConflict.after
+   ?refreshedCancelJob(detail.data,id,currentConflict):null;
+ const job=currentConflict!==null?refreshed:latest??detail.data;
+ const jobKey=cancelJobKey(job,id);const canCancel=job?.cancelable===true&&jobKey!==null;
+ const current=useRef({scope,job,jobKey,canCancel});
+ const lifecycle=useRef<object|null>(null);const sending=useRef(false);const generation=useRef(0);const prompt=useRef<CancelPrompt|null>(null);
+ useLayoutEffect(()=>{const mounted={};lifecycle.current=mounted;return()=>{if(lifecycle.current===mounted)lifecycle.current=null;prompt.current=null;};},[]);
+ useLayoutEffect(()=>{current.current={scope,job,jobKey,canCancel};},[scope,job,jobKey,canCancel]);
+ useLayoutEffect(()=>{
+  prompt.current=confirmation;
+  if(confirmation!==null&&(!canCancel||confirmation.scope!==scope||confirmation.jobKey!==jobKey)){
+   prompt.current=null;setConfirmation(null);
+  }
+ },[confirmation,canCancel,scope,jobKey]);
+ function openCancel(open:boolean,expectedGeneration:number):void {
+  if(generation.current!==expectedGeneration)return;
+  const observed=current.current;
+  setConfirmation(open&&lifecycle.current!==null&&!sending.current&&observed.canCancel&&observed.jobKey!==null
+    ?{scope:observed.scope,jobKey:observed.jobKey,generation:expectedGeneration}:null);
+ }
+ async function cancel(expectedGeneration:number,confirmation:CancelPrompt|null):Promise<void> {
+  const observed=current.current;const mounted=lifecycle.current;const job=observed.job;
+  if(mounted===null||sending.current||generation.current!==expectedGeneration
+    ||confirmation===null||prompt.current!==confirmation||confirmation.generation!==expectedGeneration||confirmation.scope!==observed.scope
+    ||confirmation.jobKey!==observed.jobKey||!observed.canCancel||!job)return;
+  const operation=++generation.current;prompt.current=null;setConfirmation(null);sending.current=true;setCancelGeneration(operation);setBusy(true);setError(null);setConflict(null);
+  const isCurrent=():boolean=>lifecycle.current===mounted&&generation.current===operation&&current.current.scope===confirmation.scope;
+  let accepted=false;
+  try {
+   const current=await request<Job>('POST','/jobs/'+encodeURIComponent(job.id)+'/cancel');
+   accepted=true;
+   if(!isCurrent())return;
+   setLatest(current);changed();detail.retry();window.dispatchEvent(new Event(WORK_CHANGED));
+  }catch(err){
+   if(!isCurrent())return;
+   setError(err);
+   if(!accepted&&err instanceof ApiError&&err.status===409&&err.code==='job_not_cancelable'){
+    const after=detail.getStartedSequence();
+    setLatest(null);setConflict({scope:confirmation.scope,jobKey:confirmation.jobKey,after});
+   }
+   detail.retry();
+  }finally{if(isCurrent()){sending.current=false;setBusy(false);}}
+ }
+ const conflictMessage=currentConflict===null?null:refreshed===null?'尚未核实当前任务状态，本次取消未受理'
+   :refreshed.status==='pending'?'任务仍在排队，本次取消未受理'
+   :refreshed.status==='running'?'任务仍在运行，本次取消未受理':'任务已结束，本次取消未受理';
+ const conflictNotice=conflictMessage===null?null:<section aria-label="取消结果说明"><Alert type="info" message={conflictMessage}/></section>;
+ if(!job&&currentConflict!==null)return <Space direction="vertical" style={{width:'100%'}}>{detail.error!==null&&<RequestError error={detail.error} retry={detail.retry}/>} {error!==null&&<RequestError error={error}/>}
+ {conflictNotice}{detail.error===null&&detail.data!==null&&<Button onClick={()=>{setLatest(null);detail.retry();}}>刷新真实状态</Button>}</Space>;
  if(!job)return detail.error!==null?<RequestError error={detail.error} retry={detail.retry}/>:<Loading busy={detail.busy}>正在读取任务</Loading>;
  const link=safeWorkLink(job.result_link);
  const reviewLink=Boolean(me.tenant?.id&&me.user?.id)&&me.features.includes('df.catalog.view')&&me.features.includes('df.dataset.manage')&&typeof job.id==='string'&&validId(job.id)&&validId(id)&&job.id.toLowerCase()===id.toLowerCase()&&job.kind==='ai_catalog'&&job.status==='done'&&job.target.type==='dataset'&&job.target.id!==null&&validId(job.target.id)&&link==='/datasets/'+job.target.id?'/catalog/suggestions?dataset_id='+encodeURIComponent(job.target.id):null;
- return <Space direction="vertical" style={{width:'100%'}}>{detail.error!==null&&<RequestError error={detail.error} retry={detail.retry}/>} {error!==null&&<RequestError error={error}/>}
+ return <Space direction="vertical" style={{width:'100%'}}>{detail.error!==null&&<RequestError error={detail.error} retry={detail.retry}/>} {error!==null&&<RequestError error={error}/>} {conflictNotice}
  <Descriptions title={job.kind_label} column={1} items={[{key:'id',label:'任务编号',children:job.id},{key:'status',label:'状态',children:<Tag>{STATUS[job.status]}</Tag>},{key:'target',label:'对象',children:job.target.id?`${job.target.type}:${job.target.id}`:'—'},{key:'attempts',label:'尝试',children:`${job.attempts} / ${job.max_attempts}`},{key:'run',label:'预计运行',children:businessTime(job.run_at,me.timezone,true)},{key:'start',label:'开始',children:job.started_at?businessTime(job.started_at,me.timezone,true):'—'},{key:'finish',label:'结束',children:job.finished_at?businessTime(job.finished_at,me.timezone,true):'—'}]}/>
  {job.progress&&<Space direction="vertical"><Typography.Text>{job.progress.done} / {job.progress.total} {job.progress.unit}</Typography.Text><Progress percent={Math.floor(job.progress.done/job.progress.total*100)}/></Space>}
  {!job.progress&&job.status==='running'&&<ElapsedJob key={job.started_at??''} startedAt={job.started_at}/> }
  {job.last_error&&<Alert type={job.status==='failed'?'error':'info'} message={job.last_error}/>}{link&&<Link to={link}>查看目标对象</Link>}{reviewLink&&<Link to={reviewLink}>查看本表待审建议</Link>}{job.export_id&&validId(job.export_id)&&<ExportDownload id={job.export_id}/>}
- <Space><Button onClick={()=>{setLatest(null);detail.retry();}}>刷新真实状态</Button>{job.cancelable&&<Popconfirm title="取消该任务？已发生的外部操作不会撤回。" okText="确认取消" cancelText="返回" onConfirm={()=>{void cancel();}}><Button danger disabled={busy}>取消任务</Button></Popconfirm>}</Space>
+ <Space><Button onClick={()=>{setLatest(null);detail.retry();}}>刷新真实状态</Button>{job.cancelable&&<Popconfirm key={cancelGeneration} title="取消该任务？已发生的外部操作不会撤回。" okText="确认取消" cancelText="返回" disabled={busy||!canCancel} open={confirmation!==null&&confirmation.generation===cancelGeneration} onOpenChange={open=>openCancel(open,cancelGeneration)} onConfirm={()=>{void cancel(cancelGeneration,confirmation);}}><Button danger disabled={busy||!canCancel}>取消任务</Button></Popconfirm>}</Space>
  </Space>;
 }
 export function Tasks():ReactElement {
