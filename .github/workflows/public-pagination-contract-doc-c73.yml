@@ -1,0 +1,250 @@
+name: Verify documented pagination exceptions against the unchanged public contract
+'on':
+  push:
+    branches: ['codex/public-pagination-contract-doc-c73-7fd6b84']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONNOUSERSITE: '1'
+    steps:
+      - name: Check out the exact public documentation product without persistent credentials
+        id: checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select standard-library Python only
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Verify five documentation edits and statically compare the frozen existing API contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python -I -B - <<'PY'
+          import ast,json,os,re,subprocess,sys
+          from pathlib import Path
+          BASE='7fd6b84f34220ea7128109c7df34923430967ff7'
+          BASE_TREE='c63291a1f7687cc5b8cf6e2dfe2ec116e9312937'
+          FLOW='.github/workflows/public-pagination-contract-doc-c73.yml'
+          DOC='docs/12-数据基座接口契约.md'
+          OLD='b89fc78a76102562260a3a80466ffa6a357ac0c0'
+          NEW='3786c83ddd0e9c6cd407d095a932eb9a07c37d01'
+          PINS=json.loads(r'''{"server/datafoundation/connect/source_routes.py":"cb52117891e43e8170d159bd2e7a7de663fc8195","server/datafoundation/connect/catalog_routes.py":"bb60ee4d6466af1b80b2e1853bcb71ebf2f4bb16","server/datafoundation/connect/catalog_read.py":"884e379f7dbac7a8ee0f0993fceab8f67331d985","server/datafoundation/api/error_codes.py":"c2aa321fd5e4298daf9dd676ff43d6e27c17b47f","web/src/api/openapi.json":"73e897cfd58dd2bd0edccf843177fc4e1986cea3","docs/12-数据基座接口契约.md":"b89fc78a76102562260a3a80466ffa6a357ac0c0"}''')
+          CHANGES=json.loads(r'''[[133,"| 分页 | 管理类列表一律 `?limit=&offset=`,返回 `{\"items\":[…],\"total\":N}`;`limit` 缺省 20、上限 100(审计与运行记录上限 200),超过上限 400 `bad_request`,不静默截断;`offset` 非负;`total` 是满足筛选条件的总数 |","| 分页 | 管理类列表一律 `?limit=&offset=`,返回 `{\"items\":[…],\"total\":N}`;`limit` 缺省 20、上限 100(审计与运行记录上限 200),超过上限 400 `bad_request`,不静默截断;仅 `GET /sources` 和 `GET /datasets` 例外:`limit` 缺省 50、范围 1–200(含两端),`offset` 缺省 0;`limit` 越界或 `offset` 为负返回 422 `validation_failed`,不截断;`offset` 非负;`total` 是满足筛选条件的总数 |"],[480,"| `GET /sources` | 登录 | `?lifecycle=&type=&q=&connectivity=unknown\\|ok\\|failed&limit=&offset=&sort=name\\|-updated_at`;只列可发现的(`R:source:discover`);`connectivity` 可选,按已记录连通状态在分页前筛选(包括需重新测试的历史失败),不触发连接测试;省略保持原行为 | 200 `{items: [Source], total}` | — | 一 |","| `GET /sources` | 登录 | `?lifecycle=&type=&q=&connectivity=unknown\\|ok\\|failed&limit=&offset=&sort=name\\|-updated_at`;`limit` 缺省 50、范围 1–200(含两端),`offset` 缺省 0 且非负(§1.7 已发布例外);只列可发现的(`R:source:discover`);`connectivity` 可选,按已记录连通状态在分页前筛选(包括需重新测试的历史失败),不触发连接测试;省略保持原行为 | 200 `{items: [Source], total}` | 422 `validation_failed`(分页参数不合法,包括 `limit` > 200 或 `offset` 为负) | 一 |"],[510,"| `GET /datasets` | F:`df.catalog.view` | `?space=&kind=&q=&quality_status=&owner_id=&stale=true\\|false&limit=&offset=&sort=full_name\\|-updated_at`;`stale` 可选,仅接受小写 `true`/`false`,不传不筛选;`false` 仅表示未标记过旧,不代表“最新”;空值、其它值或重复 `stale` 返回 422 `validation_failed` | 200 `{items: [Dataset(不带 columns)], total}`(只列可发现的) | — | 一 |","| `GET /datasets` | F:`df.catalog.view` | `?space=&kind=&q=&quality_status=&owner_id=&stale=true\\|false&limit=&offset=&sort=full_name\\|-updated_at`;`limit` 缺省 50、范围 1–200(含两端),`offset` 缺省 0 且非负(§1.7 已发布例外);`stale` 可选,仅接受小写 `true`/`false`,不传不筛选;`false` 仅表示未标记过旧,不代表“最新”;空值、其它值或重复 `stale` 返回 422 `validation_failed` | 200 `{items: [Dataset(不带 columns)], total}`(只列可发现的) | 422 `validation_failed`(分页参数不合法,包括 `limit` > 200 或 `offset` 为负) | 一 |"],[1053,"| `bad_request` | 400 | JSON 不合法或超 1 MiB、参数类型或取值非法、分页参数非法、路径或查询含空字符、请求体有未知键 | 主程序契约§1.9 |","| `bad_request` | 400 | JSON 不合法或超 1 MiB、参数类型或取值非法、分页参数非法(§1.7 明定返回 422 的两个列表除外)、路径或查询含空字符、请求体有未知键 | 主程序契约§1.9 |"],[1366,"7. **12-07** 分页:管理类列表返回 `{items,total}`;`limit` 超上限 400 不截断;排序稳定;`offset` 越界返回空 `items` 与正确 `total`。","7. **12-07** 分页:管理类列表返回 `{items,total}`;通用 `limit` 超上限 400 `bad_request` 不截断;仅 `GET /sources` 和 `GET /datasets` 按 §1.7 已发布例外:缺省 50、上限 200,超限 422 `validation_failed`,不截断;排序稳定;合法的非负 `offset` 越过末页返回空 `items` 与正确 `total`。"]]''')
+          def emit(kind,value):
+              print('C73_'+kind+' '+json.dumps(value,sort_keys=True,separators=(',',':')))
+          def git(*args,data=None):
+              return subprocess.check_output(['git','--no-optional-locks',*args],input=data,stderr=subprocess.DEVNULL,timeout=20)
+          def tree(ref):
+              found={}
+              for record in git('ls-tree','-rz',ref).split(b'\0'):
+                  if not record:
+                      continue
+                  meta,name=record.split(b'\t',1)
+                  mode,kind,sha=meta.decode('ascii').split()
+                  path=name.decode('utf-8')
+                  assert mode in ('100644','100755') and kind=='blob'
+                  assert path not in found and '\n' not in path and '\r' not in path
+                  found[path]=(mode,sha)
+              return found
+          def clean():
+              return not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching')
+          def dump(value):
+              return ast.dump(value,include_attributes=False)
+          def expression(text):
+              return ast.parse(text,mode='eval').body
+          def function(module,name,owner=None):
+              nodes=module.body
+              if owner is not None:
+                  classes=[node for node in nodes if isinstance(node,ast.ClassDef) and node.name==owner]
+                  assert len(classes)==1
+                  nodes=classes[0].body
+              matches=[node for node in nodes if isinstance(node,ast.AsyncFunctionDef) and node.name==name]
+              assert len(matches)==1
+              return matches[0]
+          def defaults(fn):
+              positional=fn.args.posonlyargs+fn.args.args
+              found=dict(zip([arg.arg for arg in positional[-len(fn.args.defaults):]],fn.args.defaults,strict=True)) if fn.args.defaults else {}
+              found.update((arg.arg,value) for arg,value in zip(fn.args.kwonlyargs,fn.args.kw_defaults,strict=True) if value is not None)
+              annotations={arg.arg:arg.annotation for arg in positional+fn.args.kwonlyargs}
+              for name,value in [('limit',50),('offset',0)]:
+                  assert isinstance(found[name],ast.Constant) and type(found[name].value) is int and found[name].value==value
+                  assert isinstance(annotations[name],ast.Name) and annotations[name].id=='int'
+              return 2
+          phase='source'
+          try:
+              assert sys.version_info[:2]==(3,12)
+              assert os.environ['GITHUB_ACTIONS']=='true' and os.environ['RUNNER_ENVIRONMENT']=='github-hosted'
+              assert os.environ['GITHUB_REPOSITORY']=='tempforAI/DataFoundation'
+              assert os.environ['GITHUB_EVENT_NAME']=='push'
+              assert os.environ['GITHUB_REF']=='refs/heads/codex/public-pagination-contract-doc-c73-7fd6b84'
+              head=os.environ['GITHUB_SHA']
+              assert re.fullmatch(r'[0-9a-f]{40}',head)
+              assert git('rev-parse','HEAD').decode('ascii').strip()==head
+              assert git('show','-s','--format=%P',head).decode('ascii').strip()==BASE
+              assert git('rev-parse',BASE+'^{tree}').decode('ascii').strip()==BASE_TREE
+              original=tree(BASE);current=tree(head)
+              additions=set(current)-set(original)
+              modifications={path for path,item in original.items() if current.get(path)!=item}
+              assert len(original)==1446 and len(current)==1447
+              assert set(current)==set(original)|{FLOW} and additions=={FLOW} and modifications=={DOC}
+              assert current[FLOW][0]=='100644' and original[DOC]==('100644',OLD) and current[DOC]==('100644',NEW)
+              assert len(PINS)==6
+              for path,sha in PINS.items():
+                  assert original[path]==('100644',sha)
+                  if path!=DOC:
+                      assert current[path]==original[path]
+                  assert git('hash-object','--no-filters','--',path).decode('ascii').strip()==current[path][1]
+              assert git('hash-object','--no-filters','--',FLOW).decode('ascii').strip()==current[FLOW][1]
+              assert clean()
+              emit('SOURCE',{'original_blobs':len(original),'current_blobs':len(current),'added':len(additions),'modified':len(modifications),'frozen_pins':len(PINS),'all_other_original_blobs_preserved':len(original)-len(modifications),'sole_parent':1})
+              phase='document'
+              before=git('show',BASE+':'+DOC).decode('utf-8')
+              after=Path(DOC).read_text(encoding='utf-8')
+              old_lines=before.split('\n');new_lines=after.split('\n')
+              assert len(old_lines)==len(new_lines)==1384
+              changed=[index+1 for index,(old,new) in enumerate(zip(old_lines,new_lines,strict=True)) if old!=new]
+              assert changed==[133,480,510,1053,1366]
+              assert len(CHANGES)==5 and [entry[0] for entry in CHANGES]==changed
+              forward=before;reverse=after
+              for number,old,new in CHANGES:
+                  assert old_lines[number-1]==old and new_lines[number-1]==new
+                  assert forward.count(old)==1 and reverse.count(new)==1
+                  forward=forward.replace(old,new)
+                  reverse=reverse.replace(new,old)
+              assert forward==after and reverse==before
+              generic='`limit` 缺省 20、上限 100(审计与运行记录上限 200),超过上限 400 `bad_request`,不静默截断'
+              assert generic in old_lines[132] and generic in new_lines[132]
+              assert old_lines[133:137]==new_lines[133:137]
+              detail_phrase='`limit` 缺省 50、范围 1–200(含两端),`offset` 缺省 0 且非负(§1.7 已发布例外)'
+              error_phrase='422 `validation_failed`(分页参数不合法,包括 `limit` > 200 或 `offset` 为负)'
+              matched_details=sum(detail_phrase in new_lines[index-1] and error_phrase in new_lines[index-1] for index in (480,510))
+              assert matched_details==2
+              assert '仅 `GET /sources` 和 `GET /datasets` 例外:' in new_lines[132]
+              assert '§1.7 明定返回 422 的两个列表除外' in new_lines[1052]
+              assert '仅 `GET /sources` 和 `GET /datasets` 按 §1.7 已发布例外:缺省 50、上限 200,超限 422 `validation_failed`,不截断' in new_lines[1365]
+              assert '合法的非负 `offset` 越过末页返回空 `items` 与正确 `total`' in new_lines[1365]
+              emit('DOC',{'same_line_count':len(new_lines),'exact_changed_lines':changed,'exact_replacements':len(CHANGES),'forward_matches':int(forward==after),'reverse_matches':int(reverse==before),'specific_endpoint_rows':matched_details,'general_and_audit_rule_preserved':int(generic in new_lines[132]),'unchanged_sort_filter_result_rules':int(old_lines[133:137]==new_lines[133:137]),'old_specific_exception_rows':sum(detail_phrase in old_lines[index-1] for index in (480,510)),'old_general_rule_without_two_exceptions':int(generic in old_lines[132] and '仅 `GET /sources` 和 `GET /datasets` 例外:' not in old_lines[132])})
+              phase='ast'
+              paths={'source':'server/datafoundation/connect/source_routes.py','catalog_route':'server/datafoundation/connect/catalog_routes.py','catalog_service':'server/datafoundation/connect/catalog_read.py'}
+              modules={name:ast.parse(Path(path).read_text(encoding='utf-8'),filename=path) for name,path in paths.items()}
+              routes=[('/sources',function(modules['source'],'list_sources')),('/datasets',function(modules['catalog_route'],'list_datasets'))]
+              services=[
+                  (function(modules['source'],'list','SourceCatalog'),'SourcesOut','(lambda row: (row.name.casefold(), str(row.id))) if sort == "name" else (lambda row: (-row.updated_at.timestamp(), str(row.id)))'),
+                  (function(modules['catalog_service'],'list','CatalogRead'),'DatasetList','(lambda v: (v.full_name, str(v.id))) if sort == "full_name" else (lambda v: (-v.updated_at.timestamp(), str(v.id)))'),
+              ]
+              default_fields=route_paths=pass_through=route_translations=error_helpers=limit_guards=offset_guards=conflict_raises=stable_sorts=slices=totals=0
+              for path,fn in routes:
+                  default_fields+=defaults(fn)
+                  decorators=[node for node in fn.decorator_list if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id=='page_route']
+                  assert len(decorators)==1
+                  args=decorators[0].args
+                  assert len(args)>=3 and isinstance(args[1],ast.Constant) and args[1].value=='GET' and isinstance(args[2],ast.Constant) and args[2].value==path
+                  route_paths+=1
+                  calls=[node for node in ast.walk(fn) if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and node.func.attr=='list']
+                  assert len(calls)==1
+                  kwargs={item.arg:item.value for item in calls[0].keywords if item.arg is not None}
+                  assert all(isinstance(kwargs[name],ast.Name) and kwargs[name].id==name for name in ('limit','offset'))
+                  pass_through+=1
+                  handlers=[node for node in ast.walk(fn) if isinstance(node,ast.ExceptHandler) and isinstance(node.type,ast.Tuple) and dump(node.type)==dump(expression('(SourceConflict, PolicyError)'))]
+                  assert len(handlers)==1 and handlers[0].name=='exc' and len(handlers[0].body)==1
+                  rejection=handlers[0].body[0]
+                  assert isinstance(rejection,ast.Raise) and dump(rejection.exc)==dump(expression('_error(exc)'))
+                  assert isinstance(rejection.cause,ast.Constant) and rejection.cause.value is None
+                  route_translations+=1
+              for module in (modules['source'],modules['catalog_route']):
+                  helpers=[node for node in module.body if isinstance(node,ast.FunctionDef) and node.name=='_error']
+                  assert len(helpers)==1 and isinstance(helpers[0].body[-1],ast.Return)
+                  assert dump(helpers[0].body[-1].value)==dump(expression('ApiError(code if code in ERROR_STATUS else "permission_denied")'))
+                  codes=[node for node in ast.walk(helpers[0]) if isinstance(node,ast.Assign) and len(node.targets)==1 and isinstance(node.targets[0],ast.Name) and node.targets[0].id=='code' and dump(node.value)==dump(expression('str(exc)'))]
+                  assert len(codes)==1
+                  error_helpers+=1
+              for fn,model,key_text in services:
+                  default_fields+=defaults(fn)
+                  guard=fn.body[0]
+                  assert isinstance(guard,ast.If) and isinstance(guard.test,ast.BoolOp) and isinstance(guard.test.op,ast.Or)
+                  assert dump(guard.test.values[0])==dump(expression('not 1 <= limit <= 200'))
+                  limit_guards+=1
+                  assert dump(guard.test.values[1])==dump(expression('offset < 0'))
+                  offset_guards+=1
+                  assert len(guard.body)==1 and not guard.orelse and isinstance(guard.body[0],ast.Raise)
+                  assert dump(guard.body[0].exc)==dump(expression('SourceConflict("validation_failed")'))
+                  conflict_raises+=1
+                  sort_calls=[node for node in ast.walk(fn) if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and isinstance(node.func.value,ast.Name) and node.func.value.id=='items' and node.func.attr=='sort']
+                  assert len(sort_calls)==1
+                  keys={item.arg:item.value for item in sort_calls[0].keywords}
+                  assert len(keys)==1 and dump(keys['key'])==dump(expression(key_text))
+                  stable_sorts+=1
+                  returns=[node for node in ast.walk(fn) if isinstance(node,ast.Return)]
+                  assert len(returns)==1 and isinstance(returns[0].value,ast.Call)
+                  call=returns[0].value
+                  assert isinstance(call.func,ast.Name) and call.func.id==model
+                  kwargs={item.arg:item.value for item in call.keywords}
+                  assert set(kwargs)=={'items','total'}
+                  assert dump(kwargs['items'])==dump(expression('items[offset:offset + limit]'))
+                  slices+=1
+                  assert dump(kwargs['total'])==dump(expression('len(items)'))
+                  totals+=1
+              emit('AST',{'route_paths':route_paths,'service_functions':len(services),'default_fields':default_fields,'route_paging_passthrough':pass_through,'limit_1_to_200_guards':limit_guards,'negative_offset_guards':offset_guards,'validation_failed_raises':conflict_raises,'stable_sort_keys':stable_sorts,'same_items_slices':slices,'same_items_totals':totals,'existing_route_conflict_translations':route_translations,'existing_code_passthrough_helpers':error_helpers})
+              phase='codes'
+              error_tree=ast.parse(Path('server/datafoundation/api/error_codes.py').read_text(encoding='utf-8'))
+              assignments=[node for node in error_tree.body if isinstance(node,ast.AnnAssign) and isinstance(node.target,ast.Name) and node.target.id=='ERROR_STATUS']
+              assert len(assignments)==1 and isinstance(assignments[0].value,ast.Dict)
+              mapping=assignments[0].value
+              pairs=[(key.value,value.value) for key,value in zip(mapping.keys,mapping.values,strict=True) if isinstance(key,ast.Constant) and isinstance(value,ast.Constant)]
+              statuses={name:[value for key,value in pairs if key==name] for name in ('bad_request','validation_failed')}
+              assert statuses=={'bad_request':[400],'validation_failed':[422]}
+              emit('ERROR_CODES',{'checked':len(statuses),'bad_request':statuses['bad_request'][0],'validation_failed':statuses['validation_failed'][0]})
+              phase='openapi'
+              schema=json.loads(Path('web/src/api/openapi.json').read_text(encoding='utf-8'))
+              endpoint_reports=[]
+              for path in ('/api/v1/sources','/api/v1/datasets'):
+                  endpoint=schema['paths'][path]['get']
+                  values={}
+                  bound_fields=0
+                  for name,expected_default in (('limit',50),('offset',0)):
+                      parameters=[item for item in endpoint['parameters'] if item.get('name')==name and item.get('in')=='query']
+                      assert len(parameters)==1 and parameters[0]['required'] is False
+                      parameter=parameters[0]['schema']
+                      assert parameter['type']=='integer' and type(parameter['default']) is int and parameter['default']==expected_default
+                      bound_fields+=sum(key in parameter for key in ('minimum','maximum','exclusiveMinimum','exclusiveMaximum','multipleOf'))
+                      values[name]=parameter['default']
+                  assert bound_fields==0 and set(endpoint['responses'])=={'200','422'}
+                  endpoint_reports.append({'limit_default':values['limit'],'offset_default':values['offset'],'optional_integer_parameters':len(values),'validation_status':422,'schema_bound_fields':bound_fields})
+              emit('OPENAPI',{'endpoints':len(endpoint_reports),'observed':endpoint_reports,'bounds_proven_by_existing_service_ast_not_schema':1})
+              assert clean()
+              emit('RESULT',{'documentation_consistent':int(forward==after and reverse==before),'api_source_unchanged':int(all(current[path]==original[path] for path in PINS if path not in (DOC,'web/src/api/openapi.json'))),'generated_openapi_unchanged':int(current['web/src/api/openapi.json']==original['web/src/api/openapi.json'])})
+              print('C73_SCOPE documentation_consistency_and_read_only_AST_OpenAPI_only_not_runtime_API_or_whole_12_07_acceptance')
+          except Exception as exc:
+              allowed={'AssertionError','KeyError','ValueError','SyntaxError','OSError','UnicodeError','TimeoutExpired','CalledProcessError'}
+              category=type(exc).__name__
+              emit('INVALID',{'phase':phase,'category':category if category in allowed else 'Other'})
+              raise SystemExit(1)
+          PY
+      - name: Always confirm no generated or source files remain
+        if: always() && steps.checkout.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python -I -B - <<'PY'
+          import json,os,subprocess
+          try:
+              def git(*args):
+                  return subprocess.check_output(['git','--no-optional-locks',*args],stderr=subprocess.DEVNULL,timeout=20)
+              same_head=git('rev-parse','HEAD').decode('ascii').strip()==os.environ['GITHUB_SHA']
+              clean=not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching')
+              print('C73_CLEAN '+json.dumps({'same_head':int(same_head),'source_and_ignored_clean':int(clean)},sort_keys=True,separators=(',',':')))
+              assert same_head and clean
+          except Exception:
+              print('C73_CLEAN_INVALID 1')
+              raise SystemExit(1)
+          PY
