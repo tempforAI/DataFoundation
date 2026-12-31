@@ -96,9 +96,7 @@ def _exercise(
         {"name": "event_at", "type": timestamp_kind, "logical_type": timestamp_kind},
         {"name": "amount", "type": "decimal", "logical_type": "decimal(7,3)"},
     ]
-    preview = _preview(
-        root, extensions, tenant, version, preview_job, len(data), digest, options
-    )
+    preview = _preview(root, extensions, tenant, version, preview_job, len(data), digest, options)
     expected_preview = (
         "csv",
         "utf-8",

@@ -241,11 +241,19 @@ def _csv_rows_with_truncation(
 _INTEGER = re.compile(r"^-?\d{1,18}$", re.ASCII)
 _DECIMAL = re.compile(r"^-?\d{1,20}\.\d{1,10}$", re.ASCII)
 _IDENT = re.compile(r"^-?(?:0\d+|\d{16,})$", re.ASCII)
-_DATE = re.compile(r"^(\d{4})(?:-|/|年)(\d{1,2})(?:-|/|月)(\d{1,2})(?:日)?$")
+_DATE = (
+    re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$"),
+    re.compile(r"^(\d{4})/(\d{1,2})/(\d{1,2})$"),
+    re.compile(r"^(\d{4})年(\d{1,2})月(\d{1,2})日$"),
+)
 
 
 def _is_date(value: str) -> bool:
-    match = _DATE.fullmatch(value)
+    match = None
+    for pattern in _DATE:
+        match = pattern.fullmatch(value)
+        if match:
+            break
     if not match:
         return False
     try:

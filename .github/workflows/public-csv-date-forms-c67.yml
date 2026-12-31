@@ -59,7 +59,11 @@ jobs:
               base_tree='504b6defb6438c3c6d6b0da5a510a9d28a46cdd9'
               flow='.github/workflows/public-csv-date-forms-c67.yml'
               test='server/tests/connect/test_csv_date_format_preservation.py'
-              test_sha='594142e8f74364df8f2fc1fdbf97513bb79d9c62'
+              old_test='594142e8f74364df8f2fc1fdbf97513bb79d9c62'
+              test_sha='a1528166a76d00282831605e5c804f25cbe31e7d'
+              baseline='f1e9eeba858c9bad617fb85f908650d6f2c31d43'
+              baseline_tree='87bcbd951b749d1c341a30918ce3502d4356b9f4'
+              baseline_flow='4b223e7da1f116ebfcce1025827885f966fbdb9f'
               product='server/datafoundation/connect/files/preflight.py'
               old_sha='5c84fc57c3ffbc6358146aec552c58f69f692c3d'
               new_sha='1b575e0c12389de628a4e8841a26792fe23dca4f'
@@ -71,27 +75,28 @@ jobs:
               ancestry=parents(head)
               assert len(ancestry)==1
               direct=ancestry[0]
-              baseline=head if direct==base else direct
-              assert parents(baseline)==[base]
+              assert direct==baseline and head!=baseline and parents(baseline)==[base]
+              assert git('rev-parse',baseline+'^{tree}').decode('ascii').strip()==baseline_tree
               original=tree(base);first=tree(baseline);current=tree(head)
               assert len(original)==1436 and len(first)==len(current)==1438
               assert flow not in original and test not in original
               assert set(first)-set(original)=={flow,test} and set(first)==set(current)
               assert all(first[path]==entry for path,entry in original.items())
-              assert first[flow][:2]==('100644','blob')
-              assert first[test]==('100644','blob',test_sha)
+              assert first[flow]==('100644','blob',baseline_flow)
+              assert first[test]==('100644','blob',old_test)
               assert original[product]==('100644','blob',old_sha)
               assert len(pins)==12
               assert all(original[path]==(mode,'blob',sha) for path,(mode,sha) in pins.items())
-              if direct==base:
-                  assert head==baseline and current==first
-                  stage='baseline'
-              else:
-                  assert direct==baseline and head!=baseline
-                  assert {path for path in first if first[path]!=current[path]}=={product}
-                  assert current[product]==('100644','blob',new_sha)
-                  stage='product'
-              assert current[flow]==first[flow] and current[test]==first[test]
+              assert {path for path in first if first[path]!=current[path]}=={product,flow,test}
+              assert current[product]==('100644','blob',new_sha)
+              assert current[flow][:2]==('100644','blob') and current[test]==('100644','blob',test_sha)
+              old_source=git('show',baseline+':'+test).decode('utf-8')
+              new_source=Path(test).read_text(encoding='utf-8')
+              old_call='    preview = _preview(\n        root, extensions, tenant, version, preview_job, len(data), digest, options\n    )'
+              new_call='    preview = _preview(root, extensions, tenant, version, preview_job, len(data), digest, options)'
+              assert old_source.count(old_call)==1 and new_source.count(new_call)==1
+              assert old_source.replace(old_call,new_call)==new_source and new_source.replace(new_call,old_call)==old_source
+              stage='product'
               for path in {*pins,flow,test,product}:
                   assert git('hash-object','--no-filters','--',path).decode('ascii').strip()==current[path][2]
               assert not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching')
