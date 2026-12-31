@@ -53,12 +53,9 @@ function TaskDetail({id,changed}:{id:string;changed:()=>void}):ReactElement {
  const lifecycle=useRef<object|null>(null);const sending=useRef(false);const generation=useRef(0);const prompt=useRef<CancelPrompt|null>(null);
  useLayoutEffect(()=>{const mounted={};lifecycle.current=mounted;return()=>{if(lifecycle.current===mounted)lifecycle.current=null;prompt.current=null;};},[]);
  useLayoutEffect(()=>{current.current={scope,job,jobKey,canCancel};},[scope,job,jobKey,canCancel]);
- useLayoutEffect(()=>{
-  prompt.current=confirmation;
-  if(confirmation!==null&&(!canCancel||confirmation.scope!==scope||confirmation.jobKey!==jobKey)){
-   prompt.current=null;setConfirmation(null);
-  }
- },[confirmation,canCancel,scope,jobKey]);
+ const currentConfirmation=confirmation!==null&&canCancel&&confirmation.scope===scope&&confirmation.jobKey===jobKey?confirmation:null;
+ if(confirmation!==currentConfirmation)setConfirmation(currentConfirmation);
+ useLayoutEffect(()=>{prompt.current=currentConfirmation;},[currentConfirmation]);
  function openCancel(open:boolean,expectedGeneration:number):void {
   if(generation.current!==expectedGeneration)return;
   const observed=current.current;
