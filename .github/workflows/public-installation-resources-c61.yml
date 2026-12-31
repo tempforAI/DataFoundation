@@ -1,0 +1,248 @@
+name: Verify the three fresh installation resource profiles without starting services
+'on':
+  push:
+    branches: ['codex/public-installation-resources-c61-1c06e97']
+permissions:
+  contents: read
+jobs:
+  profiles:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out the public candidate without persistent credentials
+        id: checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Freeze the complete C54 tree and identify the actual installation stage
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = 'tempforAI/DataFoundation'
+          test "$GITHUB_REF" = 'refs/heads/codex/public-installation-resources-c61-1c06e97'
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(['git', '--no-optional-locks', *args])
+          def tree(rev):
+              return {path.decode(): tuple(header.decode().split()) for record in git('ls-tree','-rz',rev).split(b'\0') if record for header,path in [record.split(b'\t',1)]}
+          def parents(rev):
+              return [x.split()[1].decode() for x in git('cat-file','-p',rev).split(b'\n\n',1)[0].splitlines() if x.startswith(b'parent ')]
+          base='1c06e97c4eee4cfdd39c12885e0e67ed572fc4de'; head=os.environ['GITHUB_SHA']; flow='.github/workflows/public-installation-resources-c61.yml'; test='server/tests/gate/installation_profile_resources.py'
+          assert git('rev-parse','HEAD').decode().strip()==head and git('rev-parse',base+'^{tree}').decode().strip()=='c2572c7c46abe371fc8ddc3618d6da9e263cd578'
+          old=tree(base); current=tree(head)
+          assert len(old)==1430 and len(current)==1432 and set(current)-set(old)=={flow,test}
+          assert current[flow][:2]==('100644','blob') and current[test]==('100644','blob','4b59027aa157793ac38fb5598f93d764a2e4fcb1')
+          pins=json.loads(r'''{"scripts/init-env.sh":["100755","6914bdf7b5fab4a89c00ee734b5a593ffe8f0412"],"scripts/init_env.py":["100755","89882f00fd1b3f449df9c9146e23fbc6da4c84c0"],"scripts/env-example.template":["100644","4cd86774ad6648bb25b7e396d5cf325dec0c1aa9"],"deploy/.env.example":["100644","4cd86774ad6648bb25b7e396d5cf325dec0c1aa9"],"deploy/docker-compose.yml":["100644","536cce143bdae9363ca4ca514424156e73054638"],"deploy/docker-compose.https.yml":["100644","d4c2ef94e3e06318ab7dd59d405cbb63b9463185"],"deploy/docker-compose.datadisk.yml":["100644","9f37ceff984fd7063082bf21904bc9d7686f821f"],"deploy/docker-compose.logship.yml":["100644","23ff91c941aa5d0953a28c43ee1f48d51c575865"],"server/datafoundation/config.py":["100644","53dc29de7adde05c1c7fb9c0b49d6e2a41a4ff60"],"server/datafoundation/jobs/runtime.py":["100644","eb24aeb2759bb4bbae709350647a137967d4239d"],"server/datafoundation/jobs/executor.py":["100644","315e7d5c558ec9ac5b8198337651c853c4d87fd9"],"server/tests/gate/test_init_env.py":["100644","ff96c3c9b50a5e894531dddfd04e2995d4b5b365"],"server/tests/conftest.py":["100644","3491daf33bcb7a95e40188d18619396c44b94d63"],"server/requirements.lock":["100644","8715f1d6a98e44898f924381a493d9bb86cc045a"],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255"],"server/pyproject.toml":["100644","4dc522adcba641a2ecc3ae7f7867258094affb7e"],"docs/14-部署运维与配置.md":["100644","046c2919c58381c150c68dcee4e16c9a5c24452c"],".github/workflows/public-csv-landing-labels-c47.yml":["100644","ec9588a2a166e63b42bc3c977bcd2271af715fd8"],"deploy/Caddyfile":["100644","55aa9a5805c19a5d34fcfba24e871a0d0416d816"],"deploy/pg-init/01-app-role.sh":["100755","9407dfc4743cef47ffe5d7158d6141e00b2d9b38"]}''')
+          assert len(pins)==20
+          for path,(mode,sha) in pins.items():
+              assert old[path]==(mode,'blob',sha)
+          original=old|{flow:current[flow],test:current[test]}
+          change={'scripts/init_env.py':'62660dbe41272522c2040b30667e786c0d7b86ca','docs/14-部署运维与配置.md':'0ee00ed0b2f481c0ad43304001aef81c0fd7752a'}
+          pre=parents(head); assert len(pre)==1
+          if current==original:
+              assert pre==[base]; stage='original'
+          else:
+              fixed=original|{path:(old[path][0],'blob',sha) for path,sha in change.items()}
+              assert current==fixed and tree(pre[0])==original and parents(pre[0])==[base]
+              stage='light-worker'
+              for path,(before,after) in json.loads(r'''{"scripts/init_env.py":["        }\n        if a.external_pg:\n","        }\n        if a.tier == \"1\" and not a.no_worker:\n            vals.update(\n                DF_WORKER_MEM_LIMIT=\"1g\",\n                DF_WORKER_CPUS=\"1.0\",\n                DF_WORKER_CONCURRENCY=\"1\",\n            )\n        if a.external_pg:\n"],"docs/14-部署运维与配置.md":["`DF_JOBS_EMBEDDED=false`,按需叠加数据盘覆盖文件","`DF_JOBS_EMBEDDED=false`;若采用档 2 默认资源,先人工核对配置来源,可移除确认由档 1 上传初始化生成且未自定义的 `DF_WORKER_MEM_LIMIT`、`DF_WORKER_CPUS`、`DF_WORKER_CONCURRENCY` 三项轻量覆盖;运维自定值由操作者决定保留或调整,不能仅凭数值相等判定来源;按需叠加数据盘覆盖文件"]}''').items():
+                  text=git('show',base+':'+path).decode()
+                  assert text.count(before)==1 and text.replace(before,after,1).encode()==Path(path).read_bytes()
+          for path in [*pins,flow,test]:
+              assert git('hash-object','--',path).decode().strip()==current[path][2]
+          assert not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching')
+          for f in (Path('.env'),Path('deploy/.env')):
+              assert not f.exists() and not f.is_symlink()
+          ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+          tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          assert ws==Path.cwd().resolve(strict=True) and not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+          run=os.environ['GITHUB_RUN_ID']; attempt=os.environ['GITHUB_RUN_ATTEMPT']
+          assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+          own=tmp/f'df-c61-install-{run}-{attempt}'
+          os.umask(0o077)
+          assert not own.exists() and not own.is_symlink()
+          own.mkdir(mode=0o700)
+          for name in ('home','tmp','docker'):
+              (own/name).mkdir(mode=0o700)
+          with open(os.environ['GITHUB_ENV'],'a') as env:
+              print('OWN='+str(own),file=env); print('C61_STAGE='+stage,file=env)
+          print('C61_SOURCE',stage,'frozen_parent=1430 current=1432 pins=20 new_cases=3 original_cases=1')
+          PY
+      - name: Set up the original Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+      - name: Install the original hash-locked wheels and identify the preinstalled Compose CLI
+        id: deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$OWN/venv"
+          "$OWN/venv/bin/python" -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          "$OWN/venv/bin/python" -m pip check
+          "$OWN/venv/bin/python" - <<'PY'
+          import os, re, subprocess, sys
+          from pathlib import Path
+          assert sys.version_info[:2]==(3,12)
+          own=Path(os.environ['OWN']); sock=own/'no-daemon.sock'
+          assert not sock.exists() and not sock.is_symlink()
+          env={'PATH':os.environ['PATH'],'HOME':str(own/'home'),'TMPDIR':str(own/'tmp'),'DOCKER_CONFIG':str(own/'docker'),'DOCKER_HOST':'unix://'+str(sock),'LC_ALL':'C.UTF-8'}
+          probe=subprocess.run(['docker','compose','version','--short'],cwd=own,env=env,capture_output=True,stdin=subprocess.DEVNULL,timeout=20,check=False)
+          version=probe.stdout.decode('ascii').strip()
+          assert probe.returncode==0 and re.fullmatch(r'v?[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?',version)
+          print('C61_RUNTIME python='+sys.version.split()[0]+' compose='+version+' daemon_not_used_for_render=required')
+          PY
+      - name: Check the original Python formatting, lint and type gates
+        id: static
+        shell: bash
+        run: |
+          set -euo pipefail
+          fmt=0; lint=0; typ=0
+          "$OWN/venv/bin/ruff" format --check --no-cache server scripts >"$OWN/format.log" 2>&1 || fmt=$?
+          "$OWN/venv/bin/ruff" check --no-cache server scripts >"$OWN/lint.log" 2>&1 || lint=$?
+          (cd server && "$OWN/venv/bin/mypy" --cache-dir "$OWN/mypy") >"$OWN/types.log" 2>&1 || typ=$?
+          echo "C61_STATIC format=$fmt lint=$lint mypy=$typ"
+          "$OWN/venv/bin/python" - <<'PY'
+          import os,re
+          from pathlib import Path
+          own=Path(os.environ['OWN'])
+          names=('installation_profile_resources.py','init_env.py')
+          for gate,filename in [('format','format.log'),('lint','lint.log'),('mypy','types.log')]:
+              lines=(own/filename).read_text(errors='replace').splitlines()
+              for name in names:
+                  whitelisted=sorted({n for line in lines for n in re.findall(r'\b'+re.escape(name)+r':([0-9]+)',line)},key=int)
+                  if whitelisted or any(('Would reformat:' in l or 'would reformat' in l) and name in l for l in lines):
+                      print('C61_STATIC_LOC',gate,name,','.join(whitelisted) or 'format')
+              if gate=='lint':
+                  codes=sorted({m.group(1) for l in lines if (m:=re.match(r'^([A-Z]{1,8}[0-9]{2,4})\b',l))})
+                  if codes: print('C61_LINT_CODES',','.join(codes))
+              if gate=='mypy':
+                  for line in lines:
+                      if re.fullmatch(r'Success: no issues found in [0-9]+ source files?',line): print(line)
+          PY
+          test "$fmt" -eq 0 && test "$lint" -eq 0 && test "$typ" -eq 0
+      - name: Exercise only the three generated deployment profiles and the original example
+        id: cases
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          umask 077
+          rc=0
+          env -i "PATH=$OWN/venv/bin:$PATH" "HOME=$OWN/home" "TMPDIR=$OWN/tmp" \
+            "DOCKER_CONFIG=$OWN/docker" "DOCKER_HOST=unix://$OWN/no-daemon.sock" \
+            PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PIP_NO_INDEX=1 DF_TEST_GATE=1 LC_ALL=C.UTF-8 \
+            timeout 240s "$OWN/venv/bin/python" -m pytest -q -s --tb=line --show-capture=no \
+            -p no:cacheprovider --basetemp="$OWN/cases" --junitxml="$OWN/cases.xml" \
+            'tests/gate/installation_profile_resources.py::test_tier1_without_worker_resources' \
+            'tests/gate/installation_profile_resources.py::test_tier1_upload_worker_resources' \
+            'tests/gate/installation_profile_resources.py::test_tier2_default_worker_resources' \
+            'tests/gate/test_init_env.py::test_example_is_generated' >"$OWN/cases.log" 2>&1 || rc=$?
+          printf '%s\n' "$rc" >"$OWN/test.rc"
+          echo "C61_TEST_RC $rc"
+          exit "$rc"
+      - name: Independently check the four exact JUnit identities and the measured resource rows
+        if: always() && !cancelled() && steps.deps.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$OWN/venv/bin/python" - <<'PY'
+          import json,math,os,re
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          own=Path(os.environ['OWN']); stage=os.environ['C61_STAGE']
+          ids=["tests/gate/installation_profile_resources.py::test_tier1_without_worker_resources","tests/gate/installation_profile_resources.py::test_tier1_upload_worker_resources","tests/gate/installation_profile_resources.py::test_tier2_default_worker_resources","tests/gate/test_init_env.py::test_example_is_generated"]
+          expected=set()
+          for ident in ids:
+              mod,name=ident.split('::')
+              expected.add((mod.removesuffix('.py').replace('/','.'),name))
+          assert len(expected)==4
+          xml=own/'cases.xml'; log=own/'cases.log'; rcfile=own/'test.rc'
+          assert xml.is_file() and log.is_file() and rcfile.is_file()
+          text_rc=rcfile.read_text().strip(); assert re.fullmatch(r'[0-9]{1,3}',text_rc)
+          rc=int(text_rc); seen={}; root=ET.parse(xml).getroot()
+          for tc in root.iter('testcase'):
+              key=(tc.attrib.get('classname'),tc.attrib.get('name'))
+              assert key in expected and key not in seen
+              bad=[node for node in tc if node.tag in ('failure','error','skipped')]
+              assert len(bad)<=1
+              state='pass' if not bad else bad[0].tag
+              seen[key]=state
+              print('C61_CASE',key[1],state)
+              if bad:
+                  locs=sorted(set(re.findall(r'\b(installation_profile_resources\.py|init_env\.py|test_init_env\.py):([0-9]+)',bad[0].text or '')))
+                  if locs: print('C61_CASE_LOC',key[1],','.join(a+':'+b for a,b in locs))
+          for key in sorted(expected-set(seen)): print('C61_CASE',key[1],'not-run')
+          passed=sum(x=='pass' for x in seen.values())
+          print('C61_JUNIT',json.dumps({'phase':stage,'selected':4,'other_old_module_nodes_not_selected':2,'seen':len(seen),'passed':passed,'failure':sum(x=='failure' for x in seen.values()),'error':sum(x=='error' for x in seen.values()),'skipped':sum(x=='skipped' for x in seen.values()),'not_run':4-len(seen),'pytest_rc':rc},sort_keys=True,separators=(',',':')))
+          columns={'case','active','service_mib','service_cpu','steady_mib','worker_concurrency','task_mib','init_mib','init_cpu','tools_mib','tools_cpu','caddy_mib','caddy_cpu'}
+          cases={'tier1-no-worker':None,'tier1-upload':(1024,1,1),'tier2':(1536,2,2)}
+          allowed={'df-init','df-postgres','df-server','df-worker'}
+          def integer(value,maximum=1048576):
+              return type(value) is int and 0<value<=maximum
+          def number(value):
+              return type(value) in (int,float) and math.isfinite(value) and 0<value<=1024
+          rows={}
+          for line in log.read_text(errors='replace').splitlines():
+              match=re.fullmatch(r'[.FE]*\s*C61_PROFILE (\{[^\r\n]+\})',line)
+              if not match: continue
+              row=json.loads(match.group(1)); assert type(row) is dict and set(row)==columns
+              label=row['case']; assert label in cases and label not in rows
+              active=row['active']; assert isinstance(active,list) and all(type(s) is str and s in allowed for s in active) and sorted(set(active))==sorted(active)
+              mem=row['service_mib']; cpu=row['service_cpu']
+              assert type(mem) is dict and type(cpu) is dict and set(mem)==set(cpu)==set(active)
+              assert all(integer(i) for i in mem.values()) and all(number(i) for i in cpu.values())
+              for k in ('steady_mib','init_mib','tools_mib','caddy_mib'): assert integer(row[k])
+              for k in ('init_cpu','tools_cpu','caddy_cpu'): assert number(row[k])
+              for k in ('worker_concurrency','task_mib'): assert row[k] is None or integer(row[k])
+              assert row['steady_mib']==sum(mem[n] for n in active if n!='df-init') and mem.get('df-init')==row['init_mib'] and cpu.get('df-init')==row['init_cpu']
+              rows[label]=row
+              print('C61_MEASURED',json.dumps(row,sort_keys=True,separators=(',',':')))
+          matches={}
+          for label,worker in cases.items():
+              row=rows.get(label)
+              if row is None: matches[label]=False; continue
+              target_mem={'df-init':128,'df-postgres':512,'df-server':1024}; target_cpu={'df-init':0.5,'df-postgres':1,'df-server':2}
+              if worker is not None:
+                  target_mem['df-worker']=worker[0]; target_cpu['df-worker']=worker[1]
+              matches[label]=(set(row['active'])==set(target_mem) and row['service_mib']==target_mem and row['service_cpu']==target_cpu and row['steady_mib']==sum(n for s,n in target_mem.items() if s!='df-init') and row['worker_concurrency']==(None if worker is None else worker[2]) and row['task_mib']==(None if worker is None else 512) and (row['init_mib'],row['init_cpu'],row['tools_mib'],row['tools_cpu'],row['caddy_mib'],row['caddy_cpu'])==(128,0.5,1024,1,128,0.5))
+          exact_measurements=(set(rows)==set(cases) and all(matches.values()))
+          print('C61_PROFILE_MATCHES',json.dumps({'observed':len(rows),'matched':matches},sort_keys=True,separators=(',',':')))
+          assert set(seen)==expected and passed==4 and rc==0 and exact_measurements, 'C61 selected cases or profile limits did not all match'
+          PY
+      - name: Verify the checkout is unchanged and remove every private generated configuration
+        if: always() && steps.checkout.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,re,shutil,subprocess
+          from pathlib import Path
+          ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True); tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          assert ws==Path.cwd().resolve(strict=True) and not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+          run=os.environ['GITHUB_RUN_ID']; attempt=os.environ['GITHUB_RUN_ATTEMPT']; assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+          own=tmp/f'df-c61-install-{run}-{attempt}'
+          assert own.parent==tmp and not own.is_symlink()
+          published=os.environ.get('OWN'); has=own.exists()
+          valid=(published==str(own) and has and own.is_dir())
+          badsock=(own/'no-daemon.sock').exists() or (own/'no-daemon.sock').is_symlink()
+          if has:
+              assert own.is_dir() and own.resolve()==own and shutil.rmtree.avoids_symlink_attacks
+              shutil.rmtree(own)
+          removed=not own.exists() and not own.is_symlink()
+          def git(*args):
+              return subprocess.check_output(['git','--no-optional-locks',*args])
+          clean=git('rev-parse','HEAD').decode().strip()==os.environ['GITHUB_SHA'] and not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching')
+          noenv=all(not x.exists() and not x.is_symlink() for x in (ws/'.env',ws/'deploy/.env'))
+          print('C61_CLEAN',f'owned_scope={int(valid)} removed={int(removed)} source_clean={int(bool(clean))} no_checkout_env={int(noenv)} no_owned_socket={int(not badsock)}')
+          assert valid and removed and clean and noenv and not badsock
+          PY
