@@ -88,8 +88,8 @@ function input(): HTMLElement {
 function noEmptyConclusion(): void {
   expect(screen.queryByText('没有符合条件的数据源', { exact: true })).toBeNull();
   expect(screen.queryByText('还没有数据源，或你无权查看', { exact: true })).toBeNull();
-  expect(screen.queryByRole('button', { name: '清除筛选', exact: true })).toBeNull();
-  expect(screen.queryByRole('button', { name: '返回第一页', exact: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: (name) => name === '清除筛选' })).toBeNull();
+  expect(screen.queryByRole('button', { name: (name) => name === '返回第一页' })).toBeNull();
 }
 function HistoryControls(): ReactElement {
   const location = useLocation(), navigate = useNavigate();
@@ -133,10 +133,10 @@ it('clears only the original filters after a real zero result and restores the a
 
   await screen.findByText('没有符合条件的数据源', { exact: true });
   expect(input()).toHaveProperty('value', 'missing');
-  expect(screen.queryByRole('button', { name: '返回第一页', exact: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: (name) => name === '返回第一页' })).toBeNull();
   expectPaths([filtered]);
 
-  fireEvent.click(screen.getByRole('button', { name: '清除筛选', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: (name) => name === '清除筛选' }));
   await screen.findByText(PRESENT.name);
   expect(locationParams()).toEqual({ limit: '50', sort: '-updated_at', view: 'compact' });
   expect(input()).toHaveProperty('value', '');
@@ -146,14 +146,14 @@ it('clears only the original filters after a real zero result and restores the a
   noEmptyConclusion();
   expectPaths([filtered, cleared]);
 
-  fireEvent.click(screen.getByRole('button', { name: '返回上一筛选', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: (name) => name === '返回上一筛选' }));
   await screen.findByText('没有符合条件的数据源', { exact: true });
   expect(locationParams()).toEqual({ q: 'missing', type: 'file', lifecycle: 'draft', connectivity: 'unknown', offset: '50', limit: '50', sort: '-updated_at', view: 'compact' });
   expect(input()).toHaveProperty('value', 'missing');
   expect(screen.getByText('文件', { selector: '.ant-select-selection-item' })).toBeTruthy();
   expect(screen.getByText('草稿', { selector: '.ant-select-selection-item' })).toBeTruthy();
   expect(screen.getByText('未知', { selector: '.ant-select-selection-item' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: '清除连通筛选', exact: true })).toBeTruthy();
+  expect(screen.getByRole('button', { name: (name) => name === '清除连通筛选' })).toBeTruthy();
   expectPaths([filtered, cleared, filtered]);
 });
 
@@ -178,7 +178,7 @@ it('does not claim zero matches while pending or failed and keeps the original m
 
   fireEvent.click(screen.getByRole('button', { name: /^重\s*试$/ }));
   await screen.findByText('没有符合条件的数据源', { exact: true });
-  expect(screen.getByRole('button', { name: '清除筛选', exact: true })).toBeTruthy();
+  expect(screen.getByRole('button', { name: (name) => name === '清除筛选' })).toBeTruthy();
   expect(screen.queryByText('未取得数据源列表', { exact: true })).toBeNull();
   expectPaths([path, path]);
 });
@@ -191,15 +191,15 @@ it('distinguishes a valid empty page from zero matches and returns to page one o
 
   await screen.findByText('当前页没有数据源', { exact: true });
   expect(screen.queryByText('没有符合条件的数据源', { exact: true })).toBeNull();
-  expect(screen.queryByRole('button', { name: '清除筛选', exact: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: (name) => name === '清除筛选' })).toBeNull();
   expect(input()).toHaveProperty('value', 'alpha');
   expectPaths([beyond]);
 
-  fireEvent.click(screen.getByRole('button', { name: '返回第一页', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: (name) => name === '返回第一页' }));
   await screen.findByText(FIRST.name);
   expect(locationParams()).toEqual({ q: 'alpha', type: 'file', lifecycle: 'draft', connectivity: 'unknown', sort: '-updated_at', limit: '20', view: 'compact' });
   expect(input()).toHaveProperty('value', 'alpha');
-  expect(screen.getByRole('button', { name: '清除连通筛选', exact: true })).toBeTruthy();
+  expect(screen.getByRole('button', { name: (name) => name === '清除连通筛选' })).toBeTruthy();
   noEmptyConclusion();
   expectPaths([beyond, first]);
 });
@@ -215,8 +215,8 @@ it('preserves the original neutral wording and default request for a successful 
   });
   await screen.findByText('还没有数据源，或你无权查看', { exact: true });
   expect(screen.queryByText('没有符合条件的数据源', { exact: true })).toBeNull();
-  expect(screen.queryByRole('button', { name: '清除筛选', exact: true })).toBeNull();
-  expect(screen.queryByRole('button', { name: '返回第一页', exact: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: (name) => name === '清除筛选' })).toBeNull();
+  expect(screen.queryByRole('button', { name: (name) => name === '返回第一页' })).toBeNull();
   expect(input()).toHaveProperty('value', '');
   expectPaths([path]);
 });
@@ -230,12 +230,12 @@ it('restores committed search text on Back and Forward without an unfiltered req
   await screen.findByText(BETA.name);
   expect(input()).toHaveProperty('value', 'beta');
   expectPaths([beta]);
-  fireEvent.click(screen.getByRole('button', { name: '返回上一筛选', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: (name) => name === '返回上一筛选' }));
   await screen.findByText(ALPHA.name);
   expect(input()).toHaveProperty('value', 'alpha');
   expect(locationParams()).toEqual({ q: 'alpha', type: 'file' });
   expectPaths([beta, alpha]);
-  fireEvent.click(screen.getByRole('button', { name: '前进下一筛选', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: (name) => name === '前进下一筛选' }));
   await screen.findByText(BETA.name);
   expect(input()).toHaveProperty('value', 'beta');
   expect(locationParams()).toEqual({ q: 'beta', type: 'file' });
@@ -258,7 +258,7 @@ it('keeps an unsubmitted search draft when only the page changes and never searc
   expect(locationParams()).toEqual({ q: 'alpha', type: 'file', limit: '20', offset: '20' });
   expectPaths([first, second]);
 
-  fireEvent.click(screen.getByRole('button', { name: '返回上一筛选', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: (name) => name === '返回上一筛选' }));
   await screen.findByText(FIRST.name);
   expect(input()).toHaveProperty('value', 'unsubmitted alpha draft');
   expect(locationParams()).toEqual({ q: 'alpha', type: 'file', limit: '20' });
@@ -276,7 +276,7 @@ it('aborts the replaced list and ignores its late zero result without clearing t
   const signal = mock.request.mock.calls[0]?.[2]?.signal;
   if (signal === undefined) throw new Error('Missing original list abort signal');
 
-  fireEvent.click(screen.getByRole('button', { name: '打开固定新筛选', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: (name) => name === '打开固定新筛选' }));
   await screen.findByText(PRESENT.name);
   expect(signal.aborted).toBe(true);
   expect(input()).toHaveProperty('value', 'present');
