@@ -75,6 +75,9 @@ class SqlQuery:
             tuple(c["name"] for c in result.columns),
             result.rows,
             result.row_count,
+            truncated=result.truncated,
+            truncated_by=result.truncated_by,
+            result_code=result.result_code,
         )
 
 

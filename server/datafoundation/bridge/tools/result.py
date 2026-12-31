@@ -22,6 +22,9 @@ class Output:
     total: int = 0
     preview: dict[str, Any] | None = None
     clarification: bool = False
+    truncated: bool = False
+    truncated_by: str | None = None
+    result_code: str | None = None
 
 
 class ToolError(Exception):
@@ -133,6 +136,81 @@ def _preview(raw: dict[str, Any]) -> dict[str, Any]:
     return {**raw, "rows": [[_cell(c) for c in r] for r in rows]}
 
 
+def _sql_result(output: Output) -> dict[str, Any]:
+    if (
+        not output.columns
+        or len(output.columns) > 200
+        or any(not isinstance(c, str) or len(c) > 200 for c in output.columns)
+    ):
+        raise ValueError("invalid result columns")
+    if type(output.total) is not int or output.total < len(output.rows):
+        raise ValueError("invalid total")
+    rows: list[list[object]] = []
+    for row in output.rows[:200]:
+        if len(row) != len(output.columns):
+            raise ValueError("invalid result row")
+        rows.append([_cell(c) for c in row])
+
+    source_truncated = output.truncated or output.total > len(output.rows)
+    row_bound: int | None = None
+    if output.truncated and output.truncated_by == "rows" and output.rows:
+        row_bound = len(output.rows)
+    elif len(output.rows) > 200:
+        row_bound = 200
+
+    def assemble(count: int, width: int) -> dict[str, Any]:
+        omitted = len(output.columns) - width
+        truncated = source_truncated or count < len(output.rows) or omitted > 0
+        identifier = f"结果编号 {output.result_code} · " if output.result_code else ""
+        heading = f"【df__sql_query 结果】{identifier}"
+        if truncated:
+            if row_bound is not None:
+                heading += f"超过 {row_bound} 行 · "
+            heading += f"表格给出前 {count} 行(已截断)"
+        else:
+            heading += f"共 {count} 行 · 表格给出 {count} 行"
+        lines = [heading]
+        if truncated:
+            lines.append("结果已截断。")
+        if omitted:
+            lines.append(f"另有 {omitted} 列未在表格中给出。")
+        # Retain the original text ceiling, including its permission and result notices.
+        lines.append(output.text[:4000])
+        table: dict[str, Any] = {
+            "columns": list(output.columns[:width]),
+            "rows": [row[:width] for row in rows[:count]],
+        }
+        if not truncated:
+            table["total"] = count
+        return {
+            "content": [{"type": "text", "text": "\n".join(lines)}],
+            "isError": False,
+            "structuredContent": table,
+        }
+
+    def fits(payload: dict[str, Any]) -> bool:
+        text = payload["content"][0]["text"]
+        table = payload["structuredContent"]
+        return _size({"text": text, "table": table}) <= 30000 and _size(payload) <= 32768
+
+    width = min(len(output.columns), 50)
+    payload = assemble(len(rows), width)
+    if fits(payload):
+        return payload
+    if width > 30 and not fits(assemble(min(1, len(rows)), width)):
+        width = 30
+    if not fits(assemble(0, width)):
+        raise ValueError("result budget exceeded")
+    low, high = 0, len(rows)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if fits(assemble(middle, width)):
+            low = middle
+        else:
+            high = middle - 1
+    return assemble(low, width)
+
+
 def render(name: str, output: Output) -> dict[str, Any]:
     if not isinstance(output.text, str):
         raise ValueError("invalid text")
@@ -149,7 +227,9 @@ def render(name: str, output: Output) -> dict[str, Any]:
     if output.clarification:
         if name != "api_fetch" or output.columns or output.rows or output.total:
             raise ValueError("invalid clarification")
-    elif name in {"sql_query", "api_fetch"}:
+    elif name == "sql_query":
+        return _sql_result(output)
+    elif name == "api_fetch":
         if (
             not output.columns
             or len(output.columns) > 200
