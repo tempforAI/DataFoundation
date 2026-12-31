@@ -1,0 +1,325 @@
+name: Verify ordinary own-task URL state and navigation without changing task scope
+'on':
+  push:
+    branches: ['codex/public-my-tasks-url-state-c71-f686617']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONNOUSERSITE: '1'
+    steps:
+      - name: Check out only this exact public candidate
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Freeze the real product parent and only the two reviewed phases
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = tempforAI/DataFoundation
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = 'refs/heads/codex/public-my-tasks-url-state-c71-f686617'
+          python3 -I -B - <<'PY'
+          import json,os,re,stat,subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(['git','--no-optional-locks',*args],stderr=subprocess.DEVNULL)
+          def tree(ref):
+              found={}
+              for row in git('ls-tree','-rz',ref).split(b'\0'):
+                  if not row:
+                      continue
+                  meta,name=row.split(b'\t',1)
+                  mode,kind,sha=meta.decode('ascii').split()
+                  path=name.decode('utf-8')
+                  assert path not in found and '\n' not in path and '\r' not in path
+                  assert mode in ('100644','100755') and kind=='blob'
+                  found[path]=(mode,kind,sha)
+              return found
+          def parents(ref):
+              return git('show','-s','--format=%P',ref).decode('ascii').strip().split()
+          def blob(sha):
+              return ('100644','blob',sha)
+          try:
+              base='f686617bda3557efd2b625654962993c54393e45';base_tree='a3cd20f81cfb9b7f729281f9edaaca1d59f66236';base_count=1443
+              head=os.environ['GITHUB_SHA']
+              assert re.fullmatch(r'[0-9a-f]{40}',base) and re.fullmatch(r'[0-9a-f]{40}',base_tree)
+              flow='.github/workflows/public-my-tasks-url-state-c71.yml'
+              test='web/src/features/tasks/Tasks.urlState.test.tsx'
+              product='web/src/features/tasks/Tasks.tsx'
+              helper='web/src/features/tasks/taskListUrl.ts'
+              old='c5f89d711fb8c2060b1fb5c0235242a1630dd937'
+              new='7064651d98007e6b0eaf7bed6c9849dbac1f4dbe'
+              helper_sha='e542c1cf7fe6551f53127546fa8073e72a162198'
+              test_sha='195598a82161da039909281a5258aeb4d0746d2b'
+              assert git('rev-parse','HEAD').decode('ascii').strip()==head
+              assert git('rev-parse',base+'^{tree}').decode('ascii').strip()==base_tree
+              orig=tree(base);here=tree(head);up=parents(head)
+              assert len(orig)==base_count
+              assert flow not in orig and test not in orig and helper not in orig and orig[product]==blob(old)
+              assert here[flow][:2]==('100644','blob') and here[test]==blob(test_sha)
+              baseline=orig|{flow:here[flow],test:blob(test_sha)}
+              if up==[base]:
+                  assert len(here)==base_count+2 and here==baseline
+                  phase='baseline'
+              else:
+                  assert len(up)==1 and parents(up[0])==[base]
+                  assert tree(up[0])==baseline
+                  assert len(here)==base_count+3 and here==baseline|{product:blob(new),helper:blob(helper_sha)}
+                  phase='product'
+              frozen=json.loads(r'''{"web/package.json":"8c5f0f840f91eac285d5eb8f7c3662f410354b74","web/package-lock.json":"0f653ffe0b91994b6090f4a6482cf3ad01eeb583","web/tsconfig.json":"58ec6ef3518356c7c916c33bbbfa898165678940","web/vite.config.ts":"68184d069b95eb956a96c6e8190f7217fb64ebe9","web/eslint.config.js":"4ded14860402274adf58defb1a7c376a3cd49c7f","web/index.html":"f7250b571e6928bef687b400ea14a53b17fcc566","web/scripts/check-startup-budget.mjs":"87aebf6f202243f939e77e7a07c98d6a46cdd37a","web/scripts/measure-startup-budget.mjs":"4e1cdd36ea91126c177e8f3a55b4164566243f62","web/scripts/arch-check.mjs":"af6d10662551785a785504d8b6de902035bdc898","web/src/main.tsx":"b5c8f173b2e66a0fc61c55bf05ff60bea3c8d57e","web/src/app/router.tsx":"992958afbc4a5a3760a763b5344739b3efa1708c","web/src/app/App.tsx":"5ce9e1a11643ec806b1a49caf494534b12feda87","web/src/app/Home.tsx":"2fb74382e08b8d437b3e9b8639b15be055feaedd","web/src/app/session.tsx":"28dd71b760178ef9951b17e53f5225a5ae9e8252","web/src/api/client.ts":"82ba5441f056ef18ea227c740737714feb1da9b0","web/src/api/schema.d.ts":"68d82acf82b1ce7bed3c671bab1ff512756f6151","web/src/shared/RequestState.tsx":"db4dfcac8d62f9f11a545e98131fc8378cb032bf","web/src/shared/useRequest.ts":"ebd62f391146f27ba41bd1b5f6650130c4da6964","web/src/shared/businessDateTime.ts":"8365c017dc0009a129f61bb11854f878a52cac57","web/src/features/tasks/workTimeQuery.ts":"5c3b0343a2bb621d8b75b8719dfd871fe972112e","web/src/features/tasks/workModel.ts":"64bf98f138c5d77e110490402d2dfba58be04c1f","web/src/features/tasks/useTrackedJob.ts":"ac6ac757e21741c5bf74383b4e3a3a0be5983798","web/src/features/tasks/TaskBusinessTime.test.tsx":"8f7e7dce889e5a644dfdcb890798eaabc291c0bd","docs/13-前端页面规范.md":"d8a8f942631603c3b97c7136a9a763822e0e9afa"}''')
+              for path,sha in frozen.items():
+                  assert orig[path]==here[path]==blob(sha)
+              for path in [flow,test,product,*frozen]+([helper] if phase=='product' else []):
+                  assert git('hash-object','--',path).decode('ascii').strip()==here[path][2]
+              assert not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching')
+              ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+              tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+              assert ws==Path.cwd().resolve(strict=True)
+              assert not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+              run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+              assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+              own=tmp/f'df-c71-my-tasks-url-{run}-{attempt}'
+              assert not own.exists() and not own.is_symlink()
+              own.mkdir(mode=0o700)
+              info=own.lstat()
+              assert stat.S_ISDIR(info.st_mode) and info.st_uid==os.geteuid()
+              assert stat.S_IMODE(info.st_mode)==0o700 and not own.is_symlink()
+              with open(os.environ['GITHUB_ENV'],'a',encoding='utf-8') as out:
+                  print('OWN='+str(own),file=out)
+                  for key,value in [('OWN_DEV',info.st_dev),('OWN_INO',info.st_ino),('OWN_UID',info.st_uid)]:
+                      print(f'{key}={value}',file=out)
+              with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as out:
+                  print('phase='+phase,file=out)
+              print('C71_SOURCE '+json.dumps({'base_files':len(orig),'current_files':len(here),'pins':len(frozen),'phase':phase},sort_keys=True,separators=(',',':')))
+          except Exception:
+              print('C71_SOURCE_INVALID 1')
+              raise SystemExit(1)
+          PY
+      - name: Select the unchanged Node build series
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install only the repository locked web dependencies
+        id: install
+        shell: bash
+        working-directory: web
+        run: |
+          set -euo pipefail
+          set +x
+          test "$(node -p process.versions.node)" = '24.22.3'
+          npm ci --no-audit --no-fund
+      - name: Run full real typecheck and original lint architecture chain
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          type_rc=0; lint_rc=0
+          npm run typecheck >"$OWN/typecheck.log" 2>&1 || type_rc=$?
+          npm run lint >"$OWN/lint.log" 2>&1 || lint_rc=$?
+          printf '%s\n' "$type_rc" >"$OWN/typecheck.rc"
+          printf '%s\n' "$lint_rc" >"$OWN/lint.rc"
+          echo "C71_STATIC typecheck=$type_rc lint_arch_chain=$lint_rc"
+          test "$type_rc" -eq 0 && test "$lint_rc" -eq 0
+      - name: Run seven new own-task URL cases and one unchanged Shanghai regression only
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          rc=0
+          timeout 175s npm test -- 'src/features/tasks/Tasks.urlState.test.tsx' 'src/features/tasks/TaskBusinessTime.test.tsx' -t '^(?:restores a directly shared second page and its applied controls without an unfiltered read|keeps explicit draft application pagination and detail history on the same mine list|reopens the same applied link in a fresh mount and retains the original bare job link|preserves an unedited explicit New York offset through pagination and a new manual application|holds malformed duplicate and out of range link values until an explicit clear|repairs an invalid link through the original explicit form without a default list request|aborts a replaced mine list and ignores its late rows without reading another endpoint|keeps Shanghai task time bounds and target through server pagination)$' --reporter=default --reporter=json --outputFile="$OWN/cases.json" >"$OWN/cases.log" 2>&1 || rc=$?
+          printf '%s\n' "$rc" >"$OWN/cases.rc"
+          echo "C71_TEST_RC actual=$rc"
+          exit "$rc"
+      - name: Independently verify all eight selected identities and the two unselected registrations
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        env:
+          C71_PHASE: ${{ steps.source.outputs.phase }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          node --input-type=commonjs <<'JS'
+          const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+          try{
+          const registry={"src/features/tasks/Tasks.urlState.test.tsx":["restores a directly shared second page and its applied controls without an unfiltered read","keeps explicit draft application pagination and detail history on the same mine list","reopens the same applied link in a fresh mount and retains the original bare job link","preserves an unedited explicit New York offset through pagination and a new manual application","holds malformed duplicate and out of range link values until an explicit clear","repairs an invalid link through the original explicit form without a default list request","aborts a replaced mine list and ignores its late rows without reading another endpoint"],"src/features/tasks/TaskBusinessTime.test.tsx":["keeps Shanghai task time bounds and target through server pagination","interprets an optional New York task end using its actual winter offset","keeps task winter and summer offsets and clears optional bounds"]};
+          const selected={"src/features/tasks/Tasks.urlState.test.tsx":["restores a directly shared second page and its applied controls without an unfiltered read","keeps explicit draft application pagination and detail history on the same mine list","reopens the same applied link in a fresh mount and retains the original bare job link","preserves an unedited explicit New York offset through pagination and a new manual application","holds malformed duplicate and out of range link values until an explicit clear","repairs an invalid link through the original explicit form without a default list request","aborts a replaced mine list and ignores its late rows without reading another endpoint"],"src/features/tasks/TaskBusinessTime.test.tsx":["keeps Shanghai task time bounds and target through server pagination"]};
+          const own=process.env.OWN,newFile='src/features/tasks/Tasks.urlState.test.tsx';
+          function emit(label,value){console.log('C71_'+label,JSON.stringify(value));}
+          function key(file,title){return JSON.stringify([file,title]);}
+          const counts={new:{passed:0,failed:0,not_run:0},original:{passed:0,failed:0,not_run:0},unselected:0,unselected_executed:0,unexpected:0,duplicate:0};
+          const actual=new Map(),status=new Map();
+          for(const [file,titles] of Object.entries(selected))for(const title of titles)status.set(key(file,title),'not_run');
+          let available=0,valid=0,structural=0,reportedSuccess=false,registered=0;
+          try{
+            const f=path.join(own,'cases.json');
+            if(fs.existsSync(f)){
+              const info=fs.lstatSync(f);
+              assert(info.isFile()&&!info.isSymbolicLink()&&info.size<=8*1024*1024&&info.uid===process.getuid());
+              available=1;
+              const report=JSON.parse(fs.readFileSync(f,'utf8'));
+              assert(Array.isArray(report.testResults));
+              assert.deepEqual(report.testResults.map(suite=>path.relative(process.cwd(),suite.name)).sort(),Object.keys(registry).sort());
+              for(const suite of report.testResults){
+                const file=path.relative(process.cwd(),suite.name);
+                assert(Array.isArray(suite.assertionResults));
+                const seen=new Set();
+                for(const item of suite.assertionResults){
+                  registered++;
+                  if(!registry[file].includes(item.title)){counts.unexpected++;continue;}
+                  const id=key(file,item.title);
+                  if(seen.has(item.title)){counts.duplicate++;continue;}
+                  seen.add(item.title);
+                  actual.set(id,item);
+                  if(!selected[file].includes(item.title)){
+                    counts.unselected++;
+                    if(!['skipped','pending','disabled'].includes(item.status))counts.unselected_executed++;
+                    emit('UNSELECTED',{file,title:item.title,status:['skipped','pending','disabled'].includes(item.status)?item.status:'unexpected_executed'});
+                    continue;
+                  }
+                  const locations=[...new Set((item.failureMessages||[]).flatMap(message=>String(message).match(/(?:Tasks(?:\.urlState\.test)?|TaskBusinessTime\.test|taskListUrl|workTimeQuery|businessDateTime)\.tsx?:[0-9]+/g)||[]))].sort();
+                  if(locations.length)emit('LOC',{file,title:item.title,locations});
+                  status.set(id,item.status==='passed'?'passed':item.status==='failed'?'failed':'not_run');
+                }
+                assert.deepEqual([...seen].sort(),[...registry[file]].sort());
+              }
+              reportedSuccess=report.success===true;
+              valid=1;
+            }
+          }catch{structural++;}
+          for(const [file,titles] of Object.entries(selected))for(const title of titles){
+            const result=status.get(key(file,title)),group=file===newFile?'new':'original';
+            counts[group][result]++;
+            emit('CASE',{group,file,title,status:result});
+          }
+          const rcPath=path.join(own,'cases.rc');
+          let actualRc=null;
+          if(fs.existsSync(rcPath)){
+            const item=fs.lstatSync(rcPath),value=fs.readFileSync(rcPath,'ascii').trim();
+            if(item.isFile()&&!item.isSymbolicLink()&&item.size<=16&&item.uid===process.getuid()&&/^[0-9]{1,3}$/.test(value)&&Number(value)<=255)actualRc=Number(value);
+          }
+          emit('TESTS',{phase:process.env.C71_PHASE,expected_new:7,expected_original:1,registered,selected:8,unselected_expected:2,available,valid,structural,counts,rc:actualRc,reported_success:reportedSuccess});
+          assert(['baseline','product'].includes(process.env.C71_PHASE));
+          assert.equal(available,1);assert.equal(valid,1);assert.equal(structural,0);
+          assert.deepEqual(counts,{new:{passed:7,failed:0,not_run:0},original:{passed:1,failed:0,not_run:0},unselected:2,unselected_executed:0,unexpected:0,duplicate:0});
+          assert.equal(registered,10);assert.equal(actual.size,10);assert.equal(actualRc,0);assert.equal(reportedSuccess,true);
+          }catch{console.log('C71_EVIDENCE_INVALID 1');process.exitCode=1;}
+          JS
+      - name: Run the unchanged standard production build
+        id: normal
+        if: always() && !cancelled() && steps.install.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          rc=0
+          timeout 210s npm run build >"$OWN/normal.log" 2>&1 || rc=$?
+          printf '%s\n' "$rc" >"$OWN/normal.rc"
+          echo "C71_STANDARD_BUILD_RC actual=$rc"
+          exit "$rc"
+      - name: Independently compare production assets and measure the exact startup graph
+        id: observed
+        if: always() && !cancelled() && steps.install.outcome == 'success' && steps.normal.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          rc=0
+          timeout 240s node scripts/measure-startup-budget.mjs >"$OWN/observation.log" 2>&1 || rc=$?
+          printf '%s\n' "$rc" >"$OWN/observation.rc"
+          echo "C71_OBSERVER_RC actual=$rc"
+          exit "$rc"
+      - name: Compare both real byte counts and the unchanged hard startup budget
+        if: always() && !cancelled() && steps.install.outcome == 'success' && steps.normal.outcome == 'success'
+        working-directory: web
+        env:
+          C71_PHASE: ${{ steps.source.outputs.phase }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          node --input-type=commonjs <<'JS'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+          try{
+          const phase=process.env.C71_PHASE,owned=process.env.OWN;
+          function records(file,prefix){
+            const filePath=path.join(owned,file),item=fs.lstatSync(filePath);
+            assert(item.isFile()&&!item.isSymbolicLink()&&item.uid===process.getuid()&&item.size<=8*1024*1024);
+            return fs.readFileSync(filePath,'utf8').split(/\r?\n/).map(line=>line.replace(/\x1b\[[0-9;]*m/g,'')).filter(line=>line.startsWith(prefix+' ')).map(line=>JSON.parse(line.slice(prefix.length+1)));
+          }
+          const standard=records('normal.log','DF_STARTUP_BUDGET'),observations=records('observation.log','DF_STARTUP_OBSERVATION');
+          assert.equal(observations.length,1);const independent=observations[0];
+          assert.equal(independent.stage,'production-output-compared-with-diagnostic-output');
+          assert.equal(independent.equivalentOutputs.exact,true);
+          assert(independent.equivalentOutputs.allArtifactCount>=independent.equivalentOutputs.htmlJsCssCount&&independent.equivalentOutputs.htmlJsCssCount>=2);
+          const required=['src/main.tsx','src/app/router.tsx','src/app/App.tsx','src/app/Home.tsx'],settings='src/features/settings/GeneralSettings.tsx';
+          function shape(report,independentMeter){
+            assert.equal(report.base,'/app/');assert.equal(report.gzipLevel,6);assert.equal(report.limitBytes,350000);assert.equal(report.kiBLimitBytes,358400);
+            assert(Array.isArray(report.assets)&&report.assets.length>0);
+            const byUrl=report.assets.map(a=>{const file=independentMeter?a.file:a.fileName;assert.equal(a.url,'/app/'+file);assert(Number.isSafeInteger(a.rawBytes)&&a.rawBytes>0&&Number.isSafeInteger(a.gzipBytes)&&a.gzipBytes>0);return [a.url,a.rawBytes,a.gzipBytes];}).sort(([a],[b])=>a<b?-1:a>b?1:0);
+            const urls=new Set(byUrl.map(a=>a[0]));assert.equal(urls.size,byUrl.length);
+            assert.equal(report.totalRawBytes,byUrl.reduce((s,a)=>s+a[1],0));assert.equal(report.totalGzipBytes,byUrl.reduce((s,a)=>s+a[2],0));
+            assert.equal(report.withinDecimalBudget,report.totalGzipBytes<=350000);assert.equal(report.withinKiBBudget,report.totalGzipBytes<=358400);
+            const actual={};for(const id of required){const paths=report.moduleFiles[id];assert(Array.isArray(paths));actual[id]=paths.map(p=>independentMeter?'/app/'+p:p).filter(p=>urls.has(p)).sort();assert(actual[id].length>0);}
+            const settingsFiles=(independentMeter?report.moduleFiles[settings].map(p=>'/app/'+p):report.settingsFiles).slice().sort();assert(settingsFiles.length>0);
+            assert.equal(report.settingsInStartup,settingsFiles.some(p=>urls.has(p)));
+            return {assets:byUrl,raw:report.totalRawBytes,gzip:report.totalGzipBytes,fitSI:report.withinDecimalBudget,fitKiB:report.withinKiBBudget,owners:actual,settingsFiles,settingsInStartup:report.settingsInStartup,deferred:(independentMeter?report.deferredRouteFiles.map(p=>'/app/'+p):report.excludedRouteFiles).slice().sort()};
+          }
+          const a=shape(independent,true);
+          assert(['baseline','product'].includes(phase));assert.equal(standard.length,1);assert.deepEqual(shape(standard[0],false),a);assert.equal(a.settingsInStartup,false);
+          console.log('C71_BUDGET',JSON.stringify({phase,independent:true,defaultBuildGuard:standard.length===1,assetCount:a.assets.length,raw:a.raw,gzip:a.gzip,limit:350000,withinSI:a.fitSI,kiBLimit:358400,withinKiB:a.fitKiB,settingsInStartup:a.settingsInStartup,requiredModules:required.length,deferredRoutes:a.deferred.length,identicalArtifacts:independent.equivalentOutputs.allArtifactCount,identicalHtmlJsCss:independent.equivalentOutputs.htmlJsCssCount}));
+          assert(a.fitSI);
+          }catch{console.log('C71_BUDGET_INVALID 1');process.exitCode=1;}
+          JS
+      - name: Remove only this run's private outputs and verify the unchanged source
+        if: always() && steps.source.outcome == 'success'
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python3 -I -B - <<'PY'
+          import json,os,re,shutil,stat,subprocess
+          from pathlib import Path
+          try:
+              ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+              tmp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+              assert not tmp.is_relative_to(ws) and not ws.is_relative_to(tmp)
+              run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+              assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+              own=tmp/f'df-c71-my-tasks-url-{run}-{attempt}'
+              assert os.environ['OWN']==str(own)
+              item=own.lstat()
+              assert stat.S_ISDIR(item.st_mode) and not own.is_symlink() and own.resolve(strict=True)==own
+              assert item.st_uid==os.geteuid() and stat.S_IMODE(item.st_mode)==0o700
+              identity=tuple(int(os.environ[k]) for k in ('OWN_DEV','OWN_INO','OWN_UID'))
+              assert (item.st_dev,item.st_ino,item.st_uid)==identity and shutil.rmtree.avoids_symlink_attacks
+              shutil.rmtree(own)
+              removed=not own.exists() and not own.is_symlink()
+              def git(*args):
+                  return subprocess.check_output(['git','--no-optional-locks',*args],stderr=subprocess.DEVNULL)
+              clean=(git('rev-parse','HEAD').decode('ascii').strip()==os.environ['GITHUB_SHA'] and not git('status','--porcelain=v1','--untracked-files=all'))
+              print('C71_CLEAN '+json.dumps({'owned_removed':int(removed),'source_clean':int(bool(clean))},sort_keys=True,separators=(',',':')))
+              assert removed and clean
+          except Exception:
+              print('C71_CLEAN_INVALID 1')
+              raise SystemExit(1)
+          PY
