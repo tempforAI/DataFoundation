@@ -33,8 +33,7 @@ _SETUP_SKIP = (
     "    assert ordinary_setup is None\n"
 )
 _MODULE_SKIP = (
-    "import pytest\n"
-    "pytest.skip('ordinary module collector fixture', allow_module_level=True)\n"
+    "import pytest\npytest.skip('ordinary module collector fixture', allow_module_level=True)\n"
 )
 _TWO_SKIPS = (
     "import pytest\n\n"
@@ -43,7 +42,7 @@ _TWO_SKIPS = (
     "def test_ordinary_second_skip():\n"
     "    pytest.skip('ordinary second call-phase fixture')\n"
 )
-_PASS = "def test_ordinary_pass():\n    assert 2 + 2 == 4\n"
+_SUCCESS_CASE_SOURCE = "def test_ordinary_pass():\n    assert 2 + 2 == 4\n"
 _FAIL = "def test_ordinary_failure():\n    assert 2 + 2 == 5\n"
 
 # Only the original layer/step/summary functions run.  Their state and files are
@@ -114,9 +113,7 @@ def _run_layer(
         encoding="utf-8",
     )
     (project / "pytest.ini").write_text(
-        "[pytest]\n"
-        "addopts = --strict-markers --strict-config\n"
-        "xfail_strict = true\n",
+        "[pytest]\naddopts = --strict-markers --strict-config\nxfail_strict = true\n",
         encoding="utf-8",
     )
     for name, source in sources.items():
@@ -280,7 +277,7 @@ def test_two_original_skips_fail_one_step_and_are_counted_once_each(tmp_path: Pa
 @pytest.mark.parametrize(
     ("source", "gate", "stats", "child_rc"),
     [
-        pytest.param(_PASS, True, (1, 0, 0, 0), 0, id="plain-pass"),
+        pytest.param(_SUCCESS_CASE_SOURCE, True, (1, 0, 0, 0), 0, id="plain-pass"),
         pytest.param(_FAIL, True, (0, 1, 0, 0), 1, id="plain-failure"),
         pytest.param(_RUNTIME_SKIP, False, (0, 0, 1, 0), 0, id="non-gate-skip"),
     ],
@@ -315,7 +312,7 @@ def test_controls_do_not_inflate_original_skip_counts(
 def test_layer_sums_real_sessions_without_carrying_session_state(tmp_path: Path) -> None:
     sources = {
         "test_first_skip.py": _RUNTIME_SKIP,
-        "test_middle_pass.py": _PASS,
+        "test_middle_pass.py": _SUCCESS_CASE_SOURCE,
         "test_later_skips.py": _TWO_SKIPS,
         "test_final_failure.py": _FAIL,
     }

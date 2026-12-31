@@ -16,7 +16,7 @@ jobs:
       - name: Check out the exact public candidate without persistent credentials
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Select the repository Python series
         id: python
@@ -62,7 +62,11 @@ jobs:
               assert type(original_count) is int and original_count>=1436
               flow='.github/workflows/public-original-skip-reporting-c70.yml'
               test='server/tests/gate/test_original_skip_reporting.py'
-              test_sha='a852a976fc5a425ea790a0976f6665fe173a9e43'
+              old_test_sha='a852a976fc5a425ea790a0976f6665fe173a9e43'
+              test_sha='da59eeeb3b682e0b4f8f133c12378490b9a2983c'
+              first_red='fc7868431199a87dfe8825acb1622c0d912136d3'
+              first_red_tree='351398f8c80340ebc20c85b2f2554779215d2bd1'
+              first_red_flow='d806963cd2b6d300db0c70d909a05f4857b801f9'
               products={
                   'server/tests/conftest.py':('100644','3491daf33bcb7a95e40188d18619396c44b94d63','460807479ff274d3abc43c5766fceb2ea4080741'),
                   'scripts/gate.sh':('100755','b2f09849803eb16acb982d3746218615a845c1eb','628b4445c5793bd12d6b3eb311b21242c3571934'),
@@ -76,18 +80,28 @@ jobs:
               ancestry=parents(head)
               assert len(ancestry)==1
               direct=ancestry[0]
-              baseline=head if direct==base else direct
-              assert parents(baseline)==[base]
-              original=tree(base);first=tree(baseline);current=tree(head)
-              assert len(original)==original_count and len(first)==len(current)==original_count+2
+              baseline=head if direct==first_red else direct
+              assert parents(first_red)==[base] and parents(baseline)==[first_red]
+              assert git('rev-parse',first_red+'^{tree}').decode('ascii').strip()==first_red_tree
+              original=tree(base);prior=tree(first_red);first=tree(baseline);current=tree(head)
+              assert len(original)==original_count and len(prior)==len(first)==len(current)==original_count+2
               assert flow not in original and test not in original
-              assert set(first)-set(original)=={flow,test} and set(first)==set(current)
-              assert all(first[path]==entry for path,entry in original.items())
-              assert first[flow][:2]==('100644','blob')
-              assert first[test]==('100644','blob',test_sha)
+              assert set(prior)-set(original)=={flow,test} and set(prior)==set(first)==set(current)
+              assert all(prior[path]==entry and first[path]==entry for path,entry in original.items())
+              assert prior[flow]==('100644','blob',first_red_flow) and prior[test]==('100644','blob',old_test_sha)
+              assert {path for path in prior if prior[path]!=first[path]}=={flow,test}
+              assert first[flow][:2]==('100644','blob') and first[test]==('100644','blob',test_sha)
+              old_source=git('show',first_red+':'+test).decode('utf-8')
+              new_source=Path(test).read_text(encoding='utf-8')
+              revised=old_source
+              for old_text,new_text in [["    \"import pytest\\n\"\n    \"pytest.skip('ordinary module collector fixture', allow_module_level=True)\\n\"","    \"import pytest\\npytest.skip('ordinary module collector fixture', allow_module_level=True)\\n\""],["        \"[pytest]\\n\"\n        \"addopts = --strict-markers --strict-config\\n\"\n        \"xfail_strict = true\\n\",","        \"[pytest]\\naddopts = --strict-markers --strict-config\\nxfail_strict = true\\n\","]]:
+                  assert revised.count(old_text)==1
+                  revised=revised.replace(old_text,new_text)
+              revised,renames=re.subn(r'\b_PASS\b','_SUCCESS_CASE_SOURCE',revised)
+              assert renames==3 and revised==new_source
               assert all(original[path]==(mode,'blob',old) for path,(mode,old,new) in products.items())
               assert all(original[path]==(mode,'blob',sha) for path,(mode,sha) in pins.items())
-              if direct==base:
+              if direct==first_red:
                   assert head==baseline and current==first
                   stage='baseline'
               else:
