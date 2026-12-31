@@ -60,7 +60,15 @@ class SqlQuery:
             )
         except GatewayError as exc:
             raise _error(exc) from None
-        text = f"查询目的：{args['purpose']}。结果已按当前数据权限过滤。"
+        permission_text = "权限说明未返回。"
+        if isinstance(result.applied, Mapping):
+            filtered = result.applied.get("filtered")
+            summary = result.applied.get("summary")
+            if filtered is True and isinstance(summary, str) and summary == "已按权限过滤数据":
+                permission_text = summary
+            elif filtered is False and isinstance(summary, str) and summary == "":
+                permission_text = "已按你的权限计算:涉及的数据没有行过滤或脱敏。"
+        text = f"查询目的：{args['purpose']}。\n{permission_text}\n"
         if result.truncated:
             text += "网关结果已截断；此处行数不是完整结果总数。"
         if result.source_changed:
