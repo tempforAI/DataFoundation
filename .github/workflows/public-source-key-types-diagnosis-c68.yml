@@ -1,0 +1,143 @@
+name: Diagnose only real C68 source-key type errors
+'on':
+  push:
+    branches: ['codex/public-source-key-types-diagnosis-c68-5edaed2']
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Freeze actual product and the single diagnostic workflow addition
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_EVENT_NAME" = push && test "$GITHUB_REF" = 'refs/heads/codex/public-source-key-types-diagnosis-c68-5edaed2'
+          python3 -I -B - <<'PY'
+          import os,re,stat,subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(['git','--no-optional-locks',*args],stderr=subprocess.DEVNULL)
+          def tree(rev):
+              result={}
+              for item in git('ls-tree','-rz',rev).split(b'\0'):
+                  if item:
+                      meta,path=item.split(b'\t',1)
+                      mode,kind,sha=meta.decode('ascii').split()
+                      assert kind=='blob' and mode in ('100644','100755') and path not in result
+                      result[path.decode('utf-8')]=(mode,sha)
+              return result
+          base='5edaed2736fbbc4a6b47c383b060f47d31ba5b5f'
+          base_tree='e4d02e5e1445e399de7a1e27ac05280254f7309c'
+          flow='.github/workflows/public-source-key-types-diagnosis-c68.yml'
+          assert git('rev-parse','HEAD').decode().strip()==os.environ['GITHUB_SHA']
+          assert git('show','-s','--format=%P','HEAD').decode().strip()==base
+          assert git('rev-parse',base+'^{tree}').decode().strip()==base_tree
+          orig=tree(base);current=tree('HEAD')
+          assert len(orig)==1440 and len(current)==1441 and set(current)-set(orig)=={flow}
+          assert all(current[k]==v for k,v in orig.items()) and current[flow][0]=='100644'
+          pins={
+              'web/src/features/sources/SourceNew.tsx':'a38dca1decd35fd2dcc426c3da32c21833e0cefd',
+              'web/src/features/sources/SourceNew.keyValidation.test.tsx':'01aa2968037c8b651a040936b388bf8915ffd213',
+              'web/package.json':'8c5f0f840f91eac285d5eb8f7c3662f410354b74',
+              'web/package-lock.json':'0f653ffe0b91994b6090f4a6482cf3ad01eeb583',
+              'web/tsconfig.json':'58ec6ef3518356c7c916c33bbbfa898165678940',
+              '.github/workflows/public-source-key-wizard-c68.yml':'a4ef1dabb4be89e1a25fe9a2d6d9682c0c0704ac',
+          }
+          assert all(orig[k]==('100644',v) and git('hash-object','--no-filters','--',k).decode().strip()==v for k,v in pins.items())
+          assert not git('status','--porcelain=v1','--untracked-files=all','--ignored=matching')
+          ws=Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
+          temp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          assert ws==Path.cwd().resolve(strict=True) and not temp.is_relative_to(ws) and not ws.is_relative_to(temp)
+          run=os.environ['GITHUB_RUN_ID'];attempt=os.environ['GITHUB_RUN_ATTEMPT']
+          assert re.fullmatch(r'[0-9]+',run) and re.fullmatch(r'[0-9]+',attempt)
+          own=temp/f'df-c68-types-{run}-{attempt}'
+          own.mkdir(mode=0o700)
+          st=own.lstat()
+          assert stat.S_ISDIR(st.st_mode) and not own.is_symlink() and st.st_uid==os.geteuid() and stat.S_IMODE(st.st_mode)==0o700
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              f.write(f'OWN={own}\nOWN_DEV={st.st_dev}\nOWN_INO={st.st_ino}\nOWN_UID={st.st_uid}\n')
+          print('C68_TYPES_SOURCE original=1440 current=1441 only_new_workflow=1 exact_pins=6')
+          PY
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install only original Web locked dependencies
+        id: install
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$(node -p process.versions.node)" = '24.22.3'
+          npm ci --no-audit --no-fund >"$OWN/install.log" 2>&1
+          node -e "const assert=require('node:assert/strict');assert.equal(require('typescript/package.json').version,'5.9.3');assert.equal(require('antd/package.json').version,'5.29.3');console.log('C68_TYPES_LOCK typescript=5.9.3 antd=5.29.3')"
+      - name: Execute only real original full typecheck and report fixed new-file error locations
+        working-directory: web
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          rc=0
+          timeout 175s npm run typecheck >"$OWN/typecheck.log" 2>&1 || rc=$?
+          export TYPE_RC="$rc"
+          python3 -I -B - <<'PY'
+          import json,os,re,stat
+          from pathlib import Path
+          path=Path(os.environ['OWN'])/'typecheck.log'
+          st=path.lstat()
+          assert stat.S_ISREG(st.st_mode) and path.is_file() and not path.is_symlink() and st.st_uid==os.geteuid() and st.st_size<=8*1024*1024
+          raw=path.read_text(encoding='utf-8',errors='replace')
+          rc=int(os.environ['TYPE_RC'])
+          all_errors=list(re.finditer(r'(?m)^([^\n(]+)\(([0-9]+),([0-9]+)\): error TS([0-9]+):[^\n]*',raw))
+          target='src/features/sources/SourceNew.tsx'
+          other=sum(m.group(1)!=target for m in all_errors)
+          specific=[]
+          for index,m in enumerate(all_errors):
+              if m.group(1)!=target:
+                  continue
+              line,col,code=map(int,m.groups()[1:])
+              assert 1<=line<=200 and 1<=col<=1000 and 1000<=code<=99999
+              stop=all_errors[index+1].start() if index+1<len(all_errors) else len(raw)
+              block=raw[m.start():stop]
+              data={'line':line,'column':col,'code':code,'mentions_validateStatus':int('validateStatus' in block),'mentions_undefined':int('undefined' in block),'mentions_exactOptionalPropertyTypes':int('exactOptionalPropertyTypes' in block)}
+              specific.append(data)
+              print('C68_TYPES_LOCATION '+json.dumps(data,sort_keys=True,separators=(',',':')))
+          print('C68_TYPES_COUNTS '+json.dumps({'actual_rc':rc,'parsed':len(all_errors),'target':len(specific),'other':other},sort_keys=True,separators=(',',':')))
+          assert rc==2 and len(specific)>=1 and other==0
+          PY
+      - name: Always remove own output and confirm no tracked or nonignored source changes
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python3 -I -B - <<'PY'
+          import os,shutil,stat,subprocess
+          from pathlib import Path
+          temp=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          own=temp/f"df-c68-types-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+          assert os.environ['OWN']==str(own)
+          st=own.lstat()
+          assert stat.S_ISDIR(st.st_mode) and not own.is_symlink() and own.resolve(strict=True)==own
+          assert stat.S_IMODE(st.st_mode)==0o700 and st.st_uid==os.geteuid() and (st.st_dev,st.st_ino,st.st_uid)==tuple(int(os.environ[k]) for k in ('OWN_DEV','OWN_INO','OWN_UID'))
+          assert shutil.rmtree.avoids_symlink_attacks
+          shutil.rmtree(own)
+          removed=not own.exists() and not own.is_symlink()
+          clean=not subprocess.check_output(['git','--no-optional-locks','status','--porcelain=v1','--untracked-files=all'])
+          print(f'C68_TYPES_CLEAN owned_removed={int(removed)} source_clean={int(clean)}')
+          assert removed and clean
+          PY
