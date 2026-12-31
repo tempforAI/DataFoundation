@@ -18,7 +18,7 @@ from fastapi import FastAPI, Request
 from datafoundation.connect import catalog_read as read
 from datafoundation.connect import catalog_routes as routes
 from datafoundation.tenancy.principal import Principal
-from tests.connect.test_catalog_keyword_ranking import NOW, P, CatalogFixture, dataset
+from tests.connect.test_catalog_keyword_ranking import NOW, CatalogFixture, P, dataset
 from tests.connect.test_catalog_keyword_ranking import catalog as catalog
 
 
