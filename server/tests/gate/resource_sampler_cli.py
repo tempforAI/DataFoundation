@@ -629,8 +629,7 @@ def test_owned_termination_during_a_fixed_command_removes_private_state(tmp_path
                 process.returncode == 143, "C75 termination must preserve its actual signal code"
             )
             _require(
-                stdout == b""
-                and stderr == b"DF_MEASURE_ERROR category=terminated cli_rc=-1\n",
+                stdout == b"" and stderr == b"DF_MEASURE_ERROR category=terminated cli_rc=-1\n",
                 "C75 termination must not publish raw output or a success announcement",
             )
             finished, _write, _error = select.select([child_fd], [], [], 2)

@@ -46,16 +46,28 @@ jobs:
           assert git('rev-parse','HEAD').decode().strip()==head
           assert git('rev-parse',base+'^{tree}').decode().strip()==base_tree
           parent=[line.split()[1].decode() for line in git('cat-file','-p',head).split(b'\n\n',1)[0].splitlines() if line.startswith(b'parent ')]
-          assert parent==[base]
+          first_head='f1ef12c198d329c400d59bb68a3b7625389a8c98'
+          first_tree='a0d8299b90ca3ae29fc6f9e539243947eba06af9'
+          assert parent==[first_head]
+          first_parents=git('show','-s','--format=%P',first_head).decode().strip().split()
+          assert first_parents==[base] and git('rev-parse',first_head+'^{tree}').decode().strip()==first_tree
           original=tree(base);current=tree(head)
           assert len(original)==1449 and len(current)==1452
           assert set(current)-set(original)=={flow,test,script}
           assert current[flow][:2]==('100644','blob')
           assert current[script]==('100755','blob','b9df8be11424a149474532381edfe570c1b55e02')
-          assert current[test]==('100644','blob','9792fc1def46ff0b6b67727e02f1c32decb49e73')
+          assert current[test]==('100644','blob','f3e955d24a9e089c274175136e62ca54b2007c40')
           assert original[doc]==('100644','blob','4e59cf81782586ed85ad0633530b923d087c1161')
           assert current[doc]==('100644','blob','48769d45d1ffb2c7917f706984a24efd54f38437')
-          assert current==original|{flow:current[flow],test:current[test],script:current[script],doc:current[doc]}
+          baseline=original|{flow:('100644','blob','30258e42a491a7e6bb03f896fbe90ef38d111d8c'),test:('100644','blob','9792fc1def46ff0b6b67727e02f1c32decb49e73'),script:current[script],doc:current[doc]}
+          assert tree(first_head)==baseline
+          assert current==baseline|{flow:current[flow],test:current[test]} and current[flow]!=baseline[flow]
+          old_source=git('show',first_head+':'+test).decode('utf-8')
+          new_source=Path(test).read_text(encoding='utf-8')
+          old_line="                stdout == b\"\"\n                and stderr == b\"DF_MEASURE_ERROR category=terminated cli_rc=-1\\n\","
+          new_line="                stdout == b\"\" and stderr == b\"DF_MEASURE_ERROR category=terminated cli_rc=-1\\n\","
+          assert old_source.count(old_line)==new_source.count(new_line)==1
+          assert old_source.replace(old_line,new_line)==new_source and new_source.replace(new_line,old_line)==old_source
           pins=json.loads(r'''{"server/pyproject.toml":["100644","4dc522adcba641a2ecc3ae7f7867258094affb7e"],"server/requirements.lock":["100644","8715f1d6a98e44898f924381a493d9bb86cc045a"],"server/requirements-dev.lock":["100644","8f9d43149dc7c471e772897b6435081ac193b255"],"server/tests/conftest.py":["100644","460807479ff274d3abc43c5766fceb2ea4080741"],"server/tests/gate/__init__.py":["100644","e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"],"scripts/ruff.toml":["100644","d8085b7fe82436cd807f918a3d46fa29502341d0"],"deploy/docker-compose.yml":["100644","536cce143bdae9363ca4ca514424156e73054638"],"deploy/docker-compose.https.yml":["100644","d4c2ef94e3e06318ab7dd59d405cbb63b9463185"]}''')
           assert len(pins)==8
           for path,(mode,sha) in pins.items():
@@ -93,7 +105,7 @@ jobs:
           with open(os.environ['GITHUB_ENV'],'a') as handle:
               print('OWN='+str(own),file=handle)
               for key,value in [('OWN_DEV',item.st_dev),('OWN_INO',item.st_ino),('OWN_UID',item.st_uid)]: print(f'{key}={value}',file=handle)
-          print('C75_SOURCE original=1449 current=1452 original_pins=8 additions=3 modifications=1 doc_inverse=1 test_nodes=9')
+          print('C75_SOURCE original=1449 current=1452 original_pins=8 additions=3 modifications=1 doc_inverse=1 exact_format_inverse=1 test_nodes=9')
           PY
       - name: Set up the original locked Python series
         uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
