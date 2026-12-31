@@ -1,0 +1,241 @@
+name: Public C55 embedded-only execution and owner upload rejection
+'on':
+  push:
+    branches:
+      - codex/public-embedded-owner-s10-c55-1c06e97
+    paths:
+      - .github/workflows/public-embedded-owner-s10-c55.yml
+      - scripts/ci-public-embedded-owner-s10-c55.sh
+      - server/tests/live/connect/embedded_owner_upload_s10.py
+permissions:
+  contents: read
+jobs:
+  embedded-owner-s10:
+    if: github.repository == 'tempforAI/DataFoundation' && github.event.repository.private == false && github.ref == 'refs/heads/codex/public-embedded-owner-s10-c55-1c06e97'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out this public commit only
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify sole C54 parent and the three isolated additions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          test "$GITHUB_REPOSITORY" = tempforAI/DataFoundation
+          test "$GITHUB_REF" = refs/heads/codex/public-embedded-owner-s10-c55-1c06e97
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git cat-file -p HEAD | grep '^parent ')" = "parent 1c06e97c4eee4cfdd39c12885e0e67ed572fc4de"
+          test "$(git rev-parse HEAD^)" = "1c06e97c4eee4cfdd39c12885e0e67ed572fc4de"
+          test "$(git rev-parse HEAD^1^{tree})" = "c2572c7c46abe371fc8ddc3618d6da9e263cd578"
+          expected="$(printf 'A\t%s\nA\t%s\nA\t%s' '.github/workflows/public-embedded-owner-s10-c55.yml' 'scripts/ci-public-embedded-owner-s10-c55.sh' 'server/tests/live/connect/embedded_owner_upload_s10.py')"
+          test "$(git diff --no-renames --name-status HEAD^ HEAD)" = "$expected"
+          test "$(git ls-tree -r HEAD^ | wc -l)" -eq 1430
+          test "$(git ls-tree -r HEAD | wc -l)" -eq 1433
+          for p in .github/workflows/public-embedded-owner-s10-c55.yml scripts/ci-public-embedded-owner-s10-c55.sh server/tests/live/connect/embedded_owner_upload_s10.py; do
+            test "$(git ls-tree HEAD -- "$p" | awk '{print $1}')" = 100644
+          done
+          test "$(git rev-parse HEAD:scripts/ci-public-embedded-owner-s10-c55.sh)" = "49c97e7f91df42808c40f12f67ffea2ca0ba8add"
+          test "$(git hash-object scripts/ci-public-embedded-owner-s10-c55.sh)" = "49c97e7f91df42808c40f12f67ffea2ca0ba8add"
+          # Exact sole parent, parent tree and additions-only diff freeze all 1430 original paths.
+          # Restore the independently read C48 runner's three identities and two summary statements.
+          test "$(grep -Fxc '[[ "${GITHUB_REF:-}" == refs/heads/codex/public-embedded-owner-s10-c55-1c06e97 ]]' scripts/ci-public-embedded-owner-s10-c55.sh)" -eq 1
+          test "$(grep -Fc 'tests/live/connect/embedded_owner_upload_s10.py::test_owner_upload_rejected_while_embedded_only' scripts/ci-public-embedded-owner-s10-c55.sh)" -eq 1
+          test "$(grep -Fxc 'expected = [("tests.live.connect.embedded_owner_upload_s10", "test_owner_upload_rejected_while_embedded_only")]' scripts/ci-public-embedded-owner-s10-c55.sh)" -eq 1
+          test "$(grep -Fc 'Original selected embedded-only S-10 lifecycle returned RC=%s.' scripts/ci-public-embedded-owner-s10-c55.sh)" -eq 1
+          test "$(grep -Fxc 'print("1 embedded-only owner rejection lifecycle passed; only S-10 and the no-worker upload subclause.")' scripts/ci-public-embedded-owner-s10-c55.sh)" -eq 1
+          test "$(sed \
+            -e 's|refs/heads/codex/public-embedded-owner-s10-c55-1c06e97|refs/heads/codex/public-csv-label-catalog-c48-303c45b|' \
+            -e 's|tests/live/connect/embedded_owner_upload_s10\.py::test_owner_upload_rejected_while_embedded_only|tests/live/connect/owner_csv_header_labels_catalog.py::test_owner_csv_first_landing_returns_original_column_labels|' \
+            -e 's|("tests\.live\.connect\.embedded_owner_upload_s10", "test_owner_upload_rejected_while_embedded_only")|("tests.live.connect.owner_csv_header_labels_catalog", "test_owner_csv_first_landing_returns_original_column_labels")|' \
+            -e 's|Original selected embedded-only S-10 lifecycle returned RC=%s\.|Original selected owner CSV lifecycle returned RC=%s.|' \
+            -e 's|1 embedded-only owner rejection lifecycle passed; only S-10 and the no-worker upload subclause\.|1 owner CSV ASGI/PG/native Parquet lifecycle passed; not full C-30 or L2.|' \
+            scripts/ci-public-embedded-owner-s10-c55.sh | git hash-object --stdin)" = "4bc06cfff6f52baf2fd2165b0a4ae99bfaacfd04"
+          # Pin the original fixture, runtime, maintenance, route and unit/doc inputs at C54.
+          while read -r want path; do
+            test "$(git rev-parse "HEAD:$path")" = "$want"
+          done <<'PINS'
+          104a71cf83914169d9f401ae27a2e97dff4c9d1a deploy/docker-compose.test-deps.yml
+          4dc522adcba641a2ecc3ae7f7867258094affb7e server/pyproject.toml
+          8f9d43149dc7c471e772897b6435081ac193b255 server/requirements-dev.lock
+          8715f1d6a98e44898f924381a493d9bb86cc045a server/requirements.lock
+          9682a92d6d7fa0ea45a3ae4b6ff1d7ba7832ed60 server/migrations
+          3491daf33bcb7a95e40188d18619396c44b94d63 server/tests/conftest.py
+          551e91da924fc61b1d0c174d30954aed251a9cad server/tests/live/connect/conftest.py
+          12d30085fd3b2dc7b95645b78a9130579ac09bee server/tests/live/connect/test_file_ingest.py
+          29c2540143f27681447fe7c324681b40666b4e82 server/tests/live/connect/test_file_routes.py
+          c43f26bc6eab070fada555d2622511bc6f028836 server/tests/live/connect/test_xlsx_snapshot.py
+          062ee494d5e2bbcc341b976960a13719b95e222f server/tests/connect/test_file_task_unit.py
+          23daf211bb35cdca5db26c3135f33d46af4bc4d1 server/tests/support/metadb_fixtures.py
+          85e0754cd7441f80c9bb0a2a0d9124dee8be9a5b server/tests/support/metadb.py
+          bb47c415ff8df7746da84633a5b85b7309766a9d server/tests/support/tenants.py
+          69e72d88856837b213409fa21c557b16de896caa server/tests/support/env.py
+          17f421690b0d35f54554678d47b1cc15c2316e97 server/tests/support/apptest.py
+          0d5b42bb161ecf7fc9c28cbe77bde2cc621b8209 server/datafoundation/store/migrate.py
+          5fd8f6d06f5fafcfcaeaec702d92f80ddd7c362f server/datafoundation/store/db.py
+          eafd45b0bc1a8a42a1655b95331fa694274c183d server/datafoundation/store/selfcheck.py
+          3b6d280b36f6a4325240109c48c04b599c118422 server/datafoundation/store/sql
+          53dc29de7adde05c1c7fb9c0b49d6e2a41a4ff60 server/datafoundation/config.py
+          537c6ce1ea411694d9b907384ff318be73a9251a server/datafoundation/tenancy/provision.py
+          b6f7796001261256d03d0fabee41e8ad096981c6 server/datafoundation/tenancy/principal.py
+          4cded82cfa3c3f9390aafdd98e6278d423072f9c server/datafoundation/policy/decision.py
+          c52fb8401560ff548c5e3d68b790e0c2ddc9e83d server/datafoundation/policy/repository.py
+          93cbe3e287a1735bb72b4d42771aefc20f0646b2 server/datafoundation/api/app.py
+          03ee20815ecafff956a1d419d702424964e0bf2b server/datafoundation/api/routes.py
+          63f9d4928a6c314ff8575d1cc208ddf2672ea288 server/datafoundation/connect/egress.py
+          060d73bba7eaa8942efe3649d83ea28143ac337f server/datafoundation/connect/service.py
+          c0ad0beff676a67ecb6b3363aae65c6e2d81b0fc server/datafoundation/connect/repository.py
+          cb52117891e43e8170d159bd2e7a7de663fc8195 server/datafoundation/connect/source_routes.py
+          bf5918f4b109d4ee19f92d6e2478eab40971c141 server/datafoundation/connect/source_projection.py
+          f00e22364921e0bb9290d99813b9ff69f08c3828 server/datafoundation/connect/file_http_source.py
+          d81ba9cc8ddbffb5fbd278f9a64086b1381c3cf9 server/datafoundation/connect/files/routes.py
+          4b7542df1b662979b6777233f674f31561fb3323 server/datafoundation/connect/files/service.py
+          76088b0841b51c6a19a89007420d3f1978b6a54a server/datafoundation/connect/files/task.py
+          5c84fc57c3ffbc6358146aec552c58f69f692c3d server/datafoundation/connect/files/preflight.py
+          7a5edf9048514090ea7b5bd06cb5d564b554a188 server/datafoundation/connect/files/snapshot.py
+          7b5fa4f9316bc4970ecc0af3804ae3ee1565a67f server/datafoundation/jobs/queue.py
+          7854512bda0e64174a4df19020fe490486830d6d server/datafoundation/jobs/registry.py
+          315e7d5c558ec9ac5b8198337651c853c4d87fd9 server/datafoundation/jobs/executor.py
+          c594a5fc434d0bc973d761f6dd65d560c3d09801 server/datafoundation/engine/factory.py
+          989bcaf5b94acc10bf45916575613fcd890ab14f server/datafoundation/engine/worker.py
+          a6f293b666b53fc423f0ee58f3f2962cd920bc34 server/datafoundation/pipeline/lineage_read.py
+          152efcfa262555ef63fbb436a1f5a6bdee71d71e deploy/duckdb-extensions.lock
+          31e259e2022901f3a013a01721d1d5fca1c6fc7b deploy/install-extensions.py
+          f3defdbe006743130c95271d907b75b14dd917e8 server/tests/live/connect/test_file_owner_csv.py
+          9baba2d8cab9c6ea5139aa33b76cf5af62acbd18 server/datafoundation/connect/http/dataset_routes.py
+          ca9cdbce3d476e2d184dbe536e7993147540687c server/datafoundation/connect/http/datasets.py
+          884e379f7dbac7a8ee0f0993fceab8f67331d985 server/datafoundation/connect/catalog_read.py
+          ebfa53c1ed248794c20364efea3085920743422b server/datafoundation
+          c56af73d5da1d1b17a07f2ca7942e72852f59321 server/tests/support
+          a6a077fa28e902651a811496912fcfee8f8e9353 server/tests/jobs/test_kinds.py
+          e7c9cb1586f7c1b3b38c956e19478e3c594c9929 server/tests/jobs/test_executor_unit.py
+          dfa72c6a697e1cc4985f2c02090d564dd1967f19 server/datafoundation/jobs/kinds.py
+          eb24aeb2759bb4bbae709350647a137967d4239d server/datafoundation/jobs/runtime.py
+          d521e5c81552291b8d3070b7f85283206f3d5d1d server/datafoundation/jobs/maintenance.py
+          3d20376dc40c17dc84113abe43211df6948920b3 server/datafoundation/jobs/retention.py
+          fd0f66e2e95744b46b0efa6bb16d50ebd7fdb546 server/datafoundation/jobs/schedule.py
+          c03db4a1123fcd15b6bff34bff0eb40445605311 server/datafoundation/startup.py
+          e23f1b421e2f8f57648fcce80f4f000db9c1cad2 server/datafoundation/entrypoints.py
+          7a42b42cab3b0438ffb7bb40789f7074315c332b server/datafoundation/clock.py
+          e968dc7f6eb1689703f8c755feb3cc26f5d7dfed server/datafoundation/store/maintenance.py
+          ac586840f485aea7fd78ad3a5c77a2f9147c56d0 server/datafoundation/store/backup.py
+          21e901888d5a7a73589e3b02a788af4f48a8075f server/datafoundation/store/backup_retention.py
+          ea5a3070a6f067e98a2202b4eeb39de9c953b3b8 server/datafoundation/api/middleware.py
+          b776549c0f3d33992044dcf1fb351aa37459a8c1 server/datafoundation/api/errors.py
+          5dd96b43972d5ac5c99c1615c344d9e198f04aa7 docs/08-存储计算与建模.md
+          8e5278349447c4848cd607207dcdf5b869f0c8c8 docs/06-连接器规范.md
+          edf051b61a929da9f58db08f58f63bcc0e827528 docs/17-测试与验收策略.md
+          cd6af9fb88f404bd26ba0e94a63f720254e1eaaf server/tests/live/connect/embedded_owner_upload_s10.py
+          PINS
+          git diff --quiet HEAD^ HEAD -- server/datafoundation server/migrations server/tests server/requirements.lock server/requirements-dev.lock deploy ':(exclude)server/tests/live/connect/embedded_owner_upload_s10.py'
+          git rev-parse HEAD
+      - name: Set up locked Python series
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.12'
+          check-latest: false
+      - name: Install hash-locked public Python wheels only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -c 'import sys; assert sys.version_info[:2] == (3,12)'
+          python -m venv server/.venv
+          server/.venv/bin/python -m pip --isolated install --disable-pip-version-check --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r server/requirements-dev.lock
+          server/.venv/bin/python -m pip check
+      - name: Check full ordinary server and scripts with the locked tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          server/.venv/bin/ruff format --check --no-cache server scripts
+          server/.venv/bin/ruff check --no-cache server scripts
+          server/.venv/bin/python -c 'import duckdb; assert duckdb.__version__ == "2.0.1"; print("DuckDB", duckdb.__version__)'
+          cd server
+          .venv/bin/mypy
+      - name: Verify the two original embedded admission unit cases separately
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test -d "$RUNNER_TEMP"
+          test ! -L "$RUNNER_TEMP"
+          owned="$(mktemp -d "$RUNNER_TEMP/df-s10-unit.XXXXXXXX")"
+          cleanup_units() {
+            local rc=$? clean=0
+            trap - EXIT
+            set +e
+            if [[ "$owned" == "$RUNNER_TEMP"/df-s10-unit.* && -d "$owned" && ! -L "$owned" && -O "$owned" ]]; then
+              rm -rf -- "$owned" || clean=1
+              [[ ! -e "$owned" ]] || clean=1
+            else
+              clean=1
+            fi
+            if [[ "$clean" != 0 ]]; then
+              echo 'Owned unit fixture cleanup did not verify; job failed.'
+              exit 1
+            fi
+            echo 'Owned unit reports and logs removed.'
+            exit "$rc"
+          }
+          trap cleanup_units EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          cd server
+          export DF_TEST_GATE=1
+          unset DF_REQ_INDEX
+          unset DF_TEST_META_PG_URL DF_TEST_SRC_PG16_URL DF_TEST_SRC_PG12_URL DF_TEST_SRC_MYSQL_URL DF_TEST_SRC_MSSQL_URL
+          rc=0
+          .venv/bin/python -m pytest -q -p no:cacheprovider --basetemp="$owned/pytest-tmp" \
+            --junitxml="$owned/units.xml" \
+            tests/jobs/test_kinds.py::test_embedded_kinds_match_08_section_2_7_row \
+            tests/jobs/test_executor_unit.py::test_embedded_executor_claims_only_the_listed_kinds_one_at_a_time \
+            >"$owned/pytest.log" 2>&1 || rc=$?
+          printf 'Original selected embedded unit cases returned RC=%s.\n' "$rc"
+          .venv/bin/python - "$owned/units.xml" "$rc" <<'PY'
+          import sys
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          p = Path(sys.argv[1])
+          rc = int(sys.argv[2])
+          if not p.is_file():
+              print("No terminal unit JUnit report; not passed.")
+              raise SystemExit(1)
+          try:
+              cases = ET.parse(p).findall(".//testcase")
+          except ET.ParseError:
+              print("Unit JUnit report incomplete; not passed.")
+              raise SystemExit(1) from None
+          counts = {k: sum(c.find(k) is not None for c in cases) for k in ("failure", "error", "skipped")}
+          print(f"Unit JUnit: cases={len(cases)}, failures={counts['failure']}, errors={counts['error']}, skipped={counts['skipped']}.")
+          expected = [
+              ("tests.jobs.test_kinds", "test_embedded_kinds_match_08_section_2_7_row"),
+              ("tests.jobs.test_executor_unit", "test_embedded_executor_claims_only_the_listed_kinds_one_at_a_time"),
+          ]
+          observed = [(c.get("classname"), c.get("name")) for c in cases]
+          assert observed == expected
+          for case, (_, name) in zip(cases, expected, strict=True):
+              status = next((k for k in counts if case.find(k) is not None), "passed")
+              print(f"Original synthetic unit {name}: {status}.")
+          assert rc == 0 and len(cases) == 2 and not any(counts.values())
+          assert all(len(c) == 0 for c in cases)
+          print("2 original synthetic embedded admission unit cases passed; not PostgreSQL cases.")
+          PY
+      - name: Run the single embedded-only and owner upload rejection lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/ci-public-embedded-owner-s10-c55.sh
+          bash scripts/ci-public-embedded-owner-s10-c55.sh
+      - name: Verify source and locks unchanged
+        if: always()
+        shell: bash
+        run: git diff --quiet HEAD --
